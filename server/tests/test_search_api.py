@@ -52,6 +52,17 @@ def test_search_endpoint(client) -> None:
     assert any(item["path"] == "工作/项目.md" for item in body["items"])
 
 
+def test_search_prefers_file_names(client) -> None:
+    client.post("/api/files", json={"path": "Alpha.md", "content": "正文 beta\n"})
+    client.post("/api/files", json={"path": "Beta.md", "content": "正文 alpha\n"})
+    client.app.state.index_service.scan()
+
+    response = client.get("/api/search", params={"q": "alpha"})
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert items[0]["path"] == "Alpha.md"
+
+
 def test_tags_endpoints(client) -> None:
     tags = client.get("/api/tags").json()["items"]
     assert "project" in {item["name"] for item in tags}

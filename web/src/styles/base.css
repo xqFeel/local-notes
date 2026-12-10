@@ -1,3 +1,22 @@
+/* Vue command palette: map its theme to the app color tokens. */
+html:root {
+  --cmdk-font: inherit;
+  --cmdk-bg: var(--bg-elevated);
+  --cmdk-bg-sunken: var(--surface);
+  --cmdk-bg-hover: var(--surface-hover);
+  --cmdk-fg: var(--text);
+  --cmdk-fg-muted: var(--text-muted);
+  --cmdk-fg-faint: var(--text-faint);
+  --cmdk-border: var(--border);
+  --cmdk-border-strong: var(--border-strong);
+  --cmdk-accent: var(--accent);
+  --cmdk-accent-fg: var(--accent-text);
+  --cmdk-badge-bg: var(--tag-bg);
+  --cmdk-badge-fg: var(--tag-text);
+  --cmdk-overlay: rgb(0 0 0 / 0.38);
+  --cmdk-shadow: 0 24px 64px -12px rgb(0 0 0 / 0.32);
+}
+
 *,
 *::before,
 *::after {
@@ -217,6 +236,16 @@ button:disabled {
 .settings-list dd {
   margin: 0;
   word-break: break-all;
+}
+
+.bs-drag-guide {
+  position: fixed;
+  z-index: 9999;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+  pointer-events: none;
 }
 
 .sr-only {

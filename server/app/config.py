@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8787
     log_level: str = "info"
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origins: str = "http://localhost:9876,http://127.0.0.1:9876"
     max_asset_mb: int = 20
     ignore_dirs: str = ".git,node_modules"
     index_on_startup: bool = True

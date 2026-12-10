@@ -50,3 +50,13 @@
 .bs-editor-host .affine-edgeless-viewport {
   background: var(--bg);
 }
+
+/* Use the available width and keep the right gutter for the outline rail. */
+.bs-editor-host .affine-page-root-block-container {
+  width: 100%;
+  max-width: 100%;
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: 80px;
+  padding-right: calc(clamp(24px, 2vw, 30px) + clamp(16px, 2vw, 24px) + 15px);
+}

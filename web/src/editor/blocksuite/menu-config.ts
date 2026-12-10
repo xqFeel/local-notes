@@ -36,12 +36,6 @@ const KEEP_NAMES = new Set([
   'Link',
   'Attachment',
   'Equation',
-  // Database
-  '表格视图',
-  '看板视图',
-  'Table View',
-  'Kanban View',
-  'Todo',
   // Actions
   '删除',
   'Delete',
@@ -70,6 +64,11 @@ interface StdLike {
   get: (id: unknown) => unknown
 }
 
+interface CommandChain {
+  pipe: (...args: unknown[]) => CommandChain
+  run: () => unknown
+}
+
 export function configureSlashMenu(std: unknown) {
   const extension = (std as StdLike).get(SlashMenuExtension) as {
     config: {
@@ -85,7 +84,9 @@ export function configureSlashMenu(std: unknown) {
 }
 
 import { updateBlockType } from '@blocksuite/affine-block-note'
+import { insertTableBlockCommand } from '@blocksuite/affine-block-table'
 import { textConversionConfigs } from '@blocksuite/affine-rich-text'
+import { getSelectedModelsCommand } from '@blocksuite/affine-shared/commands'
 import {
   ActionPlacement,
   ToolbarRegistryIdentifier,
@@ -115,6 +116,32 @@ export function configureToolbar(std: unknown) {
   }
   const config = registry.getModuleBy('affine:note')
   if (!config) return
+
+  const databaseTable = config.actions.findIndex(
+    (action) => action.id === 'd.convert-to-database',
+  )
+  if (databaseTable >= 0) {
+    const original = config.actions[databaseTable]
+    config.actions.splice(databaseTable, 1, {
+      ...original,
+      id: 'custom:insert-table',
+      tooltip: 'Create Table',
+      run: ({
+        std,
+      }: {
+        std: { command: { chain: () => CommandChain } }
+      }) => {
+        std.command
+          .chain()
+          .pipe(getSelectedModelsCommand)
+          .pipe(insertTableBlockCommand, {
+            place: 'after',
+            removeEmptyLine: true,
+          })
+          .run()
+      },
+    })
+  }
 
   const moved = textConversionConfigs.filter((item) =>
     MOVED_CONVERSIONS.has(conversionKey(item)),

@@ -3,9 +3,12 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
-import SidebarPanel from '@/components/SidebarPanel.vue'
+import DocumentOutline from '@/components/DocumentOutline.vue'
+import DocumentTopbar, { type ViewMode } from '@/components/DocumentTopbar.vue'
+import TextPromptDialog from '@/components/TextPromptDialog.vue'
 import type { WikiLinkParts } from '@/editor/blocksuite/document'
-import { splitFrontmatter } from '@/editor/blocksuite/frontmatter'
+import { setFrontmatterTitle, splitFrontmatter } from '@/editor/blocksuite/frontmatter'
+import { extractOutline, type OutlineItem } from '@/editor/blocksuite/outline'
 import { useEventsStore } from '@/stores/events'
 import { useTreeStore } from '@/stores/tree'
 
@@ -25,6 +28,8 @@ interface EditorHandle {
   ensureBlockKey?: () => string | null
   scrollToAnchor?: (anchor: string) => Promise<boolean>
   exportMarkdown?: () => Promise<string>
+  getScrollContainer?: () => HTMLElement | null
+  getOutlinePositions?: () => Array<{ level: number; text: string; top: number }>
 }
 
 interface DocWarning {
@@ -74,25 +79,23 @@ const saving = ref(false)
 const error = ref('')
 const notice = ref('')
 const warnings = ref<DocWarning[]>([])
-const showGraph = ref(true)
 const externalChange = ref(false)
 const conflict = ref(false)
 const autosave = ref(false)
-const mode = ref<'edit' | 'source'>('edit')
-const currentBlockKey = ref<string | null>(null)
+const hasSaved = ref(false)
+const view = ref<ViewMode>('document')
+const prompt = ref<'title' | 'rename' | null>(null)
 const editorRef = ref<EditorHandle | null>(null)
+const outline = computed<OutlineItem[]>(() => extractOutline(content.value))
+const activeOutlineId = ref('')
 
 let ignoreSelfSaveUntil = 0
 let saveTimer: number | undefined
 let noticeTimer: number | undefined
+let outlineFrame = 0
+let outlineContainer: HTMLElement | null = null
 
 const dirty = computed(() => content.value !== savedContent.value)
-const saveStatus = computed(() => {
-  if (saving.value) return '保存中…'
-  if (conflict.value) return '冲突：未写入'
-  if (dirty.value) return '未保存'
-  return '已保存'
-})
 
 async function loadDoc() {
   if (!path.value) {
@@ -100,6 +103,7 @@ async function loadDoc() {
     savedContent.value = ''
     baseHash.value = ''
     error.value = ''
+    hasSaved.value = false
     return
   }
 
@@ -107,7 +111,7 @@ async function loadDoc() {
   error.value = ''
   externalChange.value = false
   conflict.value = false
-  mode.value = 'edit'
+  view.value = 'document'
   window.clearTimeout(saveTimer)
   try {
     const data = await api.get<FileContent>(
@@ -116,12 +120,14 @@ async function loadDoc() {
     content.value = data.content
     savedContent.value = data.content
     baseHash.value = data.hash
+    hasSaved.value = false
     void loadDocumentMeta()
   } catch (err) {
     error.value = err instanceof Error ? err.message : '读取文件失败'
     content.value = ''
     savedContent.value = ''
     baseHash.value = ''
+    hasSaved.value = false
   } finally {
     loading.value = false
   }
@@ -137,9 +143,6 @@ async function loadDoc() {
 }
 
 watch(path, loadDoc, { immediate: true })
-watch(path, () => {
-  currentBlockKey.value = null
-})
 watch(
   () => route.query.line,
   () => {
@@ -213,7 +216,7 @@ async function scrollBlockSuite(
 }
 
 async function jumpToLine(lineNumber: number) {
-  mode.value = 'edit'
+  view.value = 'document'
   await nextTick()
   const found = await scrollBlockSuite('scrollToLine', lineNumber)
   if (!found) error.value = `未定位到第 ${lineNumber} 行对应的块`
@@ -223,7 +226,7 @@ async function jumpToAnchor() {
   const target = anchor.value
   if (!target || !path.value || loading.value) return
 
-  mode.value = 'edit'
+  view.value = 'document'
   await nextTick()
   const found = await scrollBlockSuite('scrollToAnchor', target)
   if (!found) error.value = `未找到锚点：${target}`
@@ -269,8 +272,8 @@ async function save(force = false) {
     baseHash.value = data.hash
     externalChange.value = false
     conflict.value = false
+    hasSaved.value = true
     ignoreSelfSaveUntil = Date.now() + 1500
-    showNotice('已保存')
     window.setTimeout(() => {
       void loadDocumentMeta()
     }, 600)
@@ -286,56 +289,6 @@ async function save(force = false) {
   } finally {
     saving.value = false
   }
-}
-
-async function copyText(value: string) {
-  try {
-    await navigator.clipboard.writeText(value)
-    return true
-  } catch {
-    const textarea = document.createElement('textarea')
-    textarea.value = value
-    textarea.style.position = 'fixed'
-    textarea.style.opacity = '0'
-    document.body.appendChild(textarea)
-    textarea.select()
-    const copied = document.execCommand('copy')
-    textarea.remove()
-    return copied
-  }
-}
-
-async function copyBlockLink() {
-  if (!path.value) return
-
-  if (mode.value !== 'edit') mode.value = 'edit'
-  await nextTick()
-
-  let key: string | null = null
-  for (let index = 0; index < 12; index += 1) {
-    if (typeof editorRef.value?.ensureBlockKey === 'function') {
-      key = editorRef.value.ensureBlockKey()
-      break
-    }
-    await new Promise((resolve) => window.setTimeout(resolve, 100))
-  }
-
-  if (!key) {
-    error.value = '请将光标放在有文字的正文块上，再生成块链接'
-    return
-  }
-
-  if (typeof editorRef.value?.exportMarkdown === 'function') {
-    const markdown = await editorRef.value.exportMarkdown()
-    content.value = markdown
-  }
-  if (dirty.value && !conflict.value) {
-    await save()
-  }
-
-  const link = `[[${path.value}#^${key}]]`
-  const copied = await copyText(link)
-  showNotice(copied ? `已复制块链接：${link}` : `块链接：${link}`)
 }
 
 async function onOpenWikiLink(link: WikiLinkParts) {
@@ -391,13 +344,37 @@ function goTo(pathValue: string) {
   void router.push({ name: 'document', params: { pathMatch: pathValue.split('/') } })
 }
 
-async function renameCurrent() {
+const promptTitle = computed(() =>
+  prompt.value === 'title' ? '修改标题' : '修改文件名',
+)
+const promptInitial = computed(() =>
+  prompt.value === 'title' ? displayTitle.value : path.value,
+)
+
+function openTitlePrompt() {
   if (!path.value) return
+  prompt.value = 'title'
+}
 
-  const input = window.prompt('重命名或移动（相对 Vault）', path.value)
-  if (!input) return
+function openRenamePrompt() {
+  if (!path.value) return
+  prompt.value = 'rename'
+}
 
-  let target = input.trim()
+async function confirmPrompt(value: string) {
+  const mode = prompt.value
+  prompt.value = null
+  if (!mode || !path.value) return
+
+  if (mode === 'title') {
+    const next = value.trim()
+    if (!next || next === displayTitle.value) return
+    content.value = setFrontmatterTitle(content.value, next)
+    if (!conflict.value) await save()
+    return
+  }
+
+  let target = value.trim()
   if (!target || target === path.value) return
   if (!target.endsWith('.md') && !target.endsWith('.markdown')) {
     target += '.md'
@@ -425,6 +402,107 @@ async function deleteCurrent() {
   }
 }
 
+function changeView(next: ViewMode) {
+  view.value = next
+  if (next === 'document') {
+    void nextTick(setupOutlineTracking)
+  } else {
+    stopOutlineTracking()
+  }
+}
+
+async function downloadCurrent() {
+  let markdown = content.value
+  if (view.value === 'document' && typeof editorRef.value?.exportMarkdown === 'function') {
+    markdown = await editorRef.value.exportMarkdown()
+    content.value = markdown
+  }
+  const name = (displayTitle.value || 'note')
+    .replace(/[\\/:*?"<>|]/g, '-')
+    .trim()
+  const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `${name || 'note'}.md`
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
+  showNotice('已下载 Markdown')
+}
+
+function stopOutlineTracking() {
+  if (outlineFrame) {
+    window.cancelAnimationFrame(outlineFrame)
+    outlineFrame = 0
+  }
+  outlineContainer?.removeEventListener('scroll', onOutlineScroll)
+  outlineContainer = null
+}
+
+function onOutlineScroll() {
+  if (outlineFrame) return
+  outlineFrame = window.requestAnimationFrame(() => {
+    outlineFrame = 0
+    syncOutline()
+  })
+}
+
+function syncOutline() {
+  if (!outline.value.length) {
+    activeOutlineId.value = ''
+    return
+  }
+  const positions = editorRef.value?.getOutlinePositions?.() ?? []
+  if (!positions.length) {
+    activeOutlineId.value = outline.value[0]?.id ?? ''
+    return
+  }
+  const threshold = (outlineContainer?.scrollTop ?? 0) + 96
+  let index = 0
+  positions.forEach((position, positionIndex) => {
+    if (position.top <= threshold) index = positionIndex
+  })
+  activeOutlineId.value = outline.value[index]?.id ?? outline.value[0]?.id ?? ''
+}
+
+function setupOutlineTracking() {
+  stopOutlineTracking()
+  if (view.value !== 'document') return
+  void nextTick(() => {
+    const container = editorRef.value?.getScrollContainer?.()
+    if (!container) return
+    outlineContainer = container
+    container.addEventListener('scroll', onOutlineScroll, { passive: true })
+    syncOutline()
+  })
+}
+
+function onEditorReady() {
+  setupOutlineTracking()
+}
+
+async function selectOutline(item: OutlineItem) {
+  activeOutlineId.value = item.id
+  await editorRef.value?.scrollToLine?.(item.line)
+}
+
+watch(outline, (items) => {
+  if (!items.length) {
+    activeOutlineId.value = ''
+    return
+  }
+  if (!items.some((item) => item.id === activeOutlineId.value)) {
+    activeOutlineId.value = items[0]?.id ?? ''
+  }
+})
+
+watch(view, (next) => {
+  if (next === 'document') void nextTick(setupOutlineTracking)
+  else stopOutlineTracking()
+})
+
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('beforeunload', onBeforeUnload)
@@ -438,163 +516,124 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.clearTimeout(saveTimer)
   window.clearTimeout(noticeTimer)
+  stopOutlineTracking()
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('beforeunload', onBeforeUnload)
 })
 </script>
 
 <template>
-  <section class="page">
-    <aside class="sidebar">
-      <SidebarPanel :path="path" :block-key="currentBlockKey ?? undefined" />
-    </aside>
+  <section class="doc-view">
+    <template v-if="path">
+      <DocumentTopbar
+        :view="view"
+        :title="displayTitle"
+        :dirty="dirty"
+        :saving="saving"
+        :conflict="conflict"
+        :has-saved="hasSaved"
+        :can-download="!!path"
+        @change-view="changeView"
+        @edit-title="openTitlePrompt"
+        @download="downloadCurrent"
+        @rename="openRenamePrompt"
+        @delete="deleteCurrent"
+      />
 
-    <div class="doc-content">
-      <template v-if="path">
-        <div class="doc-toolbar">
-          <div class="doc-title" :title="path">
-            <span>{{ title }}</span>
-            <span v-if="dirty" class="dirty-dot" title="未保存" />
-          </div>
-          <span class="doc-status" :class="{ 'doc-status-warn': dirty || conflict }">
-            {{ saveStatus }}
-          </span>
-          <button :disabled="!dirty || saving || conflict" @click="save()">保存</button>
-          <label class="doc-toggle">
-            <input v-model="autosave" type="checkbox">
-            自动保存
-          </label>
-          <button class="secondary" :disabled="saving" @click="copyBlockLink">块链接</button>
-          <button class="secondary" @click="mode = mode === 'edit' ? 'source' : 'edit'">
-            {{ mode === 'edit' ? '源码' : '编辑' }}
+      <p v-if="error" class="doc-error">{{ error }}</p>
+      <p v-if="notice" class="doc-notice success">{{ notice }}</p>
+      <p v-if="warnings.length" class="doc-notice">
+        <span v-for="warning in warnings" :key="`${warning.code}:${warning.line}`">
+          {{ warning.message }}
+          <button class="link-button" @click="jumpToLine(warning.line)">
+            第 {{ warning.line }} 行
           </button>
-          <button class="secondary" @click="showGraph = !showGraph">
-            {{ showGraph ? '隐藏图谱' : '显示图谱' }}
-          </button>
-          <button class="secondary" @click="renameCurrent">重命名</button>
-          <button class="danger" @click="deleteCurrent">删除</button>
-        </div>
+        </span>
+      </p>
+      <p v-if="externalChange" class="doc-notice">
+        磁盘内容已更新，当前有未保存修改。
+        <button class="link-button" @click="loadDoc">重新加载</button>
+        <button class="link-button" @click="externalChange = false">保留修改</button>
+      </p>
+      <p v-if="conflict" class="doc-notice">
+        磁盘内容已被外部修改，自动保存已暂停。
+        <button class="link-button" @click="save(true)">用当前内容覆盖磁盘</button>
+        <button class="link-button" @click="reloadFromConflict">重新加载磁盘内容</button>
+      </p>
 
-        <p v-if="error" class="doc-error">{{ error }}</p>
-        <p v-if="notice" class="doc-notice success">{{ notice }}</p>
-        <p v-if="warnings.length" class="doc-notice">
-          <span v-for="warning in warnings" :key="`${warning.code}:${warning.line}`">
-            {{ warning.message }}
-            <button class="link-button" @click="jumpToLine(warning.line)">
-              第 {{ warning.line }} 行
-            </button>
-          </span>
-        </p>
-        <p v-if="externalChange" class="doc-notice">
-          磁盘内容已更新，当前有未保存修改。
-          <button class="link-button" @click="loadDoc">重新加载</button>
-          <button class="link-button" @click="externalChange = false">保留修改</button>
-        </p>
-        <p v-if="conflict" class="doc-notice">
-          磁盘内容已被外部修改，自动保存已暂停。
-          <button class="link-button" @click="save(true)">用当前内容覆盖磁盘</button>
-          <button class="link-button" @click="reloadFromConflict">重新加载磁盘内容</button>
-        </p>
-
-        <div v-if="loading" class="doc-empty">加载中…</div>
-        <div v-else class="doc-editor">
-          <pre v-if="mode === 'source'" class="doc-source-view">{{ content }}</pre>
+      <div v-if="loading" class="doc-empty">加载中…</div>
+      <div v-else class="doc-body">
+        <div v-if="view === 'document'" class="doc-main">
           <BlockSuiteEditor
-            v-else
             ref="editorRef"
             :key="path"
             :markdown="content"
             :path="path"
             :title="displayTitle"
             :autofocus="true"
+            @ready="onEditorReady"
             @update:markdown="onBlockSuiteUpdate"
-            @block-key-change="currentBlockKey = $event"
             @open-wiki-link="onOpenWikiLink"
           />
         </div>
-      </template>
+        <pre v-else-if="view === 'source'" class="doc-main doc-source-view">{{ content }}</pre>
+        <div v-else class="doc-main doc-graph-main">
+          <GraphCanvas scope="local" :path="path" :depth="1" />
+        </div>
 
-      <div v-else class="doc-empty">
-        <h1>文档</h1>
-        <p class="placeholder">从左侧选择一篇笔记，或新建笔记。</p>
+        <DocumentOutline
+          v-if="view === 'document'"
+          :items="outline"
+          :active-id="activeOutlineId"
+          @select="selectOutline"
+        />
       </div>
+    </template>
+
+    <div v-else class="doc-empty">
+      <h1>文档</h1>
+      <p class="placeholder">从左侧选择一篇笔记，或新建笔记。</p>
     </div>
 
-    <aside v-if="showGraph && path" class="doc-graph">
-      <GraphCanvas scope="local" :path="path" :depth="1" />
-    </aside>
+    <TextPromptDialog
+      :open="!!prompt"
+      :title="promptTitle"
+      :initial="promptInitial"
+      :confirm-text="prompt === 'title' ? '保存' : '重命名'"
+      @confirm="confirmPrompt"
+      @cancel="prompt = null"
+    />
   </section>
 </template>
 
 <style scoped>
-.doc-content {
+.doc-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.doc-body {
+  position: relative;
   display: flex;
   flex: 1;
-  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.doc-main {
+  display: flex;
+  flex: 1;
+  width: 100%;
   min-width: 0;
   min-height: 0;
 }
 
-.doc-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  flex: none;
-}
-
-.doc-title {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  margin-right: auto;
+.doc-main > * {
+  flex: 1;
   min-width: 0;
-  overflow: hidden;
-  font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.dirty-dot {
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: var(--warning);
-  flex: none;
-}
-
-.doc-status {
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  white-space: nowrap;
-}
-
-.doc-status-warn {
-  color: var(--warning);
-}
-
-.doc-toggle {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  white-space: nowrap;
-}
-
-.doc-toolbar button {
-  font-size: 0.75rem;
-}
-
-.doc-toolbar .secondary {
-  color: var(--text-muted);
-}
-
-.doc-toolbar .danger {
-  color: var(--danger);
 }
 
 .doc-error {
@@ -632,11 +671,6 @@ onBeforeUnmount(() => {
   font-size: inherit;
 }
 
-.doc-editor {
-  flex: 1;
-  min-height: 0;
-}
-
 .doc-source-view {
   height: 100%;
   margin: 0;
@@ -651,33 +685,10 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 
-.doc-graph {
-  flex: 0 1 clamp(16rem, 32vw, 30rem);
-  min-width: 14rem;
-  min-height: 0;
-  border-left: 1px solid var(--border);
-  background: var(--bg);
-}
-
-@media (max-width: 1100px) {
-  .doc-graph {
-    flex-basis: 38%;
-  }
-}
-
-@media (max-width: 720px) {
-  .doc-graph {
-    flex: 0 0 auto;
-    min-width: 0;
-    max-height: 40vh;
-    border-left: none;
-    border-top: 1px solid var(--border);
-  }
-}
-
 .doc-empty {
   flex: 1;
   padding: clamp(1rem, 2.5vw, 1.5rem);
   overflow: auto;
 }
+
 </style>

@@ -42,6 +42,8 @@ distributing builds.
 | `katex` | 0.16.x | MIT |
 | `markdown-it` | 15.x | MIT |
 | `force-graph` | 1.52.x | MIT |
+| `floating-vue` | 5.x | MIT |
+| `vue-cmdk-palette` | 1.x | MIT |
 
 ## Backend
 

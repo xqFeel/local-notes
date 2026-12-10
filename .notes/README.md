@@ -22,7 +22,7 @@
 }
 ```
 
-规则与 token 白名单见 [docs/build-doc/05-theming.md](../docs/build-doc/05-theming.md)。
+规则与 token 白名单见 [实现概览](../docs/implementation.md)。
 
 ## 索引
 

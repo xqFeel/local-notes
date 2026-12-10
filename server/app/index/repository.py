@@ -492,22 +492,30 @@ def search_documents(
     offset = max(0, offset)
     joins, filter_params, where = _filters(tag, folder)
 
+    like = f"%{q}%"
+
     if len(q) >= 3:
         fts_query = '"' + q.replace('"', '""') + '"'
         extra = (" AND " + where.removeprefix(" WHERE ")) if where else ""
         match = f" WHERE docs_fts MATCH ?{extra}"
+        title_rank = (
+            "CASE WHEN d.stem LIKE ? THEN 0 "
+            "WHEN d.title LIKE ? THEN 1 "
+            "WHEN d.path LIKE ? THEN 2 ELSE 3 END"
+        )
         sql = f"""
             SELECT d.id, d.title, d.path,
                    snippet(docs_fts, 2, '<em>', '</em>', '…', 12) AS snippet,
-                   bm25(docs_fts) AS rank
+                   bm25(docs_fts) AS rank,
+                   {title_rank} AS title_rank
               FROM docs_fts
               JOIN documents d ON d.id = docs_fts.doc_id
               {joins}
               {match}
-             ORDER BY rank
+             ORDER BY title_rank, rank
              LIMIT ? OFFSET ?
         """
-        params = [fts_query, *filter_params, limit, offset]
+        params = [like, like, like, fts_query, *filter_params, limit, offset]
         try:
             rows = connection.execute(sql, params).fetchall()
             count_sql = f"""
@@ -536,18 +544,20 @@ def search_documents(
         except sqlite3.OperationalError:
             pass
 
-    like = f"%{q}%"
     extra = (" AND " + where.removeprefix(" WHERE ")) if where else ""
     match = f" WHERE (d.title LIKE ? OR d.body_text LIKE ?){extra}"
     sql = f"""
-        SELECT d.id, d.title, d.path, substr(d.body_text, 1, 200) AS body
+        SELECT d.id, d.title, d.path, substr(d.body_text, 1, 200) AS body,
+               CASE WHEN d.stem LIKE ? THEN 0
+                    WHEN d.title LIKE ? THEN 1
+                    WHEN d.path LIKE ? THEN 2 ELSE 3 END AS title_rank
           FROM documents d
           {joins}
           {match}
-         ORDER BY d.title COLLATE NOCASE
+         ORDER BY title_rank, d.title COLLATE NOCASE
          LIMIT ? OFFSET ?
     """
-    params = [like, like, *filter_params, limit, offset]
+    params = [like, like, like, like, like, *filter_params, limit, offset]
     rows = connection.execute(sql, params).fetchall()
     count_sql = f"SELECT COUNT(*) AS total FROM documents d {joins} {match}"
     total = int(connection.execute(count_sql, [like, like, *filter_params]).fetchone()["total"])

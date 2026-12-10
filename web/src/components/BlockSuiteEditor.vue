@@ -5,8 +5,6 @@ import 'katex/dist/katex.min.css'
 import '@/editor/blocksuite/theme.css'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-import { cleanSpecifiedTail, getInlineEditorByModel } from '@blocksuite/affine-rich-text'
-import { SlashMenuExtension, type SlashMenuItem } from '@blocksuite/affine-widget-slash-menu'
 import { TextSelection } from '@blocksuite/std'
 
 import { api } from '@/api/client'
@@ -60,11 +58,15 @@ let hostInputHandler: (() => void) | null = null
 let hostPasteHandler: ((event: ClipboardEvent) => void) | null = null
 let hostDropHandler: ((event: DragEvent) => void) | null = null
 let hostDragOverHandler: ((event: DragEvent) => void) | null = null
+let hostDragStartHandler: ((event: DragEvent) => void) | null = null
+let hostBlockDragOverHandler: ((event: DragEvent) => void) | null = null
+let hostBlockDragLeaveHandler: ((event: DragEvent) => void) | null = null
+let hostBlockDropHandler: ((event: DragEvent) => void) | null = null
+let documentDragOverHandler: ((event: DragEvent) => void) | null = null
+let documentDragEndHandler: (() => void) | null = null
+let dragGuide: HTMLDivElement | null = null
+let draggingBlock = false
 let selectionHandler: (() => void) | null = null
-let slashKeyHandler: ((event: KeyboardEvent) => void) | null = null
-let slashMenu: HTMLElement | null = null
-let slashAbort: AbortController | null = null
-let slashTimer: number | undefined
 let selectionTimer: number | undefined
 let lastBlockKey: string | null = null
 let userEdited = false
@@ -119,12 +121,6 @@ function destroySession() {
     document.removeEventListener('selectionchange', selectionHandler)
     selectionHandler = null
   }
-  if (slashKeyHandler) {
-    host.value?.removeEventListener('keydown', slashKeyHandler, true)
-    slashKeyHandler = null
-  }
-  closeSlashMenu()
-  window.clearTimeout(slashTimer)
   if (hostPasteHandler) {
     host.value?.removeEventListener('paste', hostPasteHandler, true)
     hostPasteHandler = null
@@ -137,6 +133,31 @@ function destroySession() {
     host.value?.removeEventListener('dragover', hostDragOverHandler, true)
     hostDragOverHandler = null
   }
+  if (hostDragStartHandler) {
+    host.value?.removeEventListener('dragstart', hostDragStartHandler, true)
+    hostDragStartHandler = null
+  }
+  if (hostBlockDragOverHandler) {
+    host.value?.removeEventListener('dragover', hostBlockDragOverHandler, true)
+    hostBlockDragOverHandler = null
+  }
+  if (hostBlockDragLeaveHandler) {
+    host.value?.removeEventListener('dragleave', hostBlockDragLeaveHandler, true)
+    hostBlockDragLeaveHandler = null
+  }
+  if (hostBlockDropHandler) {
+    host.value?.removeEventListener('drop', hostBlockDropHandler, true)
+    hostBlockDropHandler = null
+  }
+  if (documentDragOverHandler) {
+    document.removeEventListener('dragover', documentDragOverHandler, true)
+    documentDragOverHandler = null
+  }
+  if (documentDragEndHandler) {
+    document.removeEventListener('dragend', documentDragEndHandler, true)
+    documentDragEndHandler = null
+  }
+  hideDragGuide()
   window.clearTimeout(selectionTimer)
 
   editor?.remove()
@@ -213,14 +234,6 @@ async function rebuild(markdown: string) {
     next.host.classList.add('bs-editor-instance')
     const viewport = document.createElement('div')
     viewport.className = 'affine-page-viewport'
-
-    // The 0.22 doc-title fragment is mounted by the host application rather
-    // than by the page editor itself.
-    const titleElement = document.createElement('doc-title') as HTMLElement & {
-      doc: DocumentSession['store']
-    }
-    titleElement.doc = next.store
-    viewport.appendChild(titleElement)
     viewport.appendChild(next.host)
 
     host.value?.appendChild(viewport)
@@ -236,9 +249,6 @@ async function rebuild(markdown: string) {
       host.value.addEventListener('pointerdown', hostInputHandler, true)
       host.value.addEventListener('keydown', hostInputHandler, true)
 
-      slashKeyHandler = onSlashKey
-      host.value.addEventListener('keydown', slashKeyHandler, true)
-
       selectionHandler = handleSelectionChange
       document.addEventListener('selectionchange', selectionHandler)
 
@@ -248,6 +258,19 @@ async function rebuild(markdown: string) {
       host.value.addEventListener('paste', hostPasteHandler, true)
       host.value.addEventListener('drop', hostDropHandler, true)
       host.value.addEventListener('dragover', hostDragOverHandler, true)
+
+      hostDragStartHandler = handleBlockDragStart
+      hostBlockDragOverHandler = handleBlockDragOver
+      hostBlockDragLeaveHandler = handleBlockDragLeave
+      hostBlockDropHandler = endBlockDrag
+      documentDragOverHandler = handleBlockDragOver
+      documentDragEndHandler = endBlockDrag
+      host.value.addEventListener('dragstart', hostDragStartHandler, true)
+      host.value.addEventListener('dragover', hostBlockDragOverHandler, true)
+      host.value.addEventListener('dragleave', hostBlockDragLeaveHandler, true)
+      host.value.addEventListener('drop', hostBlockDropHandler, true)
+      document.addEventListener('dragover', documentDragOverHandler, true)
+      document.addEventListener('dragend', documentDragEndHandler, true)
     }
     lastBlockKey = null
     emit('block-key-change', null)
@@ -371,6 +394,81 @@ function handleDragOver(event: DragEvent) {
   event.dataTransfer.dropEffect = 'copy'
 }
 
+function hideDragGuide() {
+  dragGuide?.remove()
+  dragGuide = null
+}
+
+function showDragGuide(left: number, top: number, width: number) {
+  if (!dragGuide) {
+    dragGuide = document.createElement('div')
+    dragGuide.className = 'bs-drag-guide'
+    document.body.append(dragGuide)
+  }
+  dragGuide.style.left = `${Math.max(0, left)}px`
+  dragGuide.style.top = `${Math.max(0, top)}px`
+  dragGuide.style.width = `${Math.max(0, width)}px`
+}
+
+function handleBlockDragStart(event: DragEvent) {
+  if (!host.value || !(event.target instanceof Node) || !host.value.contains(event.target)) return
+  if (event.dataTransfer?.types.includes('Files')) return
+  draggingBlock = true
+}
+
+function handleBlockDragOver(event: DragEvent) {
+  if (!host.value) return
+  const widget = document.querySelector('affine-drag-handle-widget') as
+    | { dragging?: boolean }
+    | null
+  if (!draggingBlock && !widget?.dragging) return
+  const target = document.elementFromPoint(event.clientX, event.clientY)
+  let block = target?.closest<HTMLElement>('[data-block-id]') ?? null
+  if (!block || block.tagName === 'AFFINE-NOTE' || !host.value.contains(block)) {
+    const candidates = Array.from(
+      host.value.querySelectorAll<HTMLElement>('[data-block-id]'),
+    ).filter(
+      (element) =>
+        element.tagName !== 'AFFINE-NOTE' &&
+        !element.querySelector('[data-block-id]'),
+    )
+    block =
+      candidates.find((element) => {
+        const rect = element.getBoundingClientRect()
+        return event.clientY >= rect.top && event.clientY <= rect.bottom
+      }) ??
+      candidates.reduce<HTMLElement | null>((closest, element) => {
+        const rect = element.getBoundingClientRect()
+        const distance = Math.abs(event.clientY - (rect.top + rect.height / 2))
+        if (!closest) return element
+        const closestRect = closest.getBoundingClientRect()
+        const closestDistance = Math.abs(
+          event.clientY - (closestRect.top + closestRect.height / 2),
+        )
+        return distance < closestDistance ? element : closest
+      }, null)
+  }
+  if (!block || !host.value.contains(block)) {
+    hideDragGuide()
+    return
+  }
+  const rect = block.getBoundingClientRect()
+  const top =
+    event.clientY < rect.top + rect.height / 2 ? rect.top : rect.bottom
+  showDragGuide(rect.left, top - 1.5, rect.width)
+}
+
+function handleBlockDragLeave(event: DragEvent) {
+  const next = event.relatedTarget
+  if (next instanceof Node && host.value?.contains(next)) return
+  hideDragGuide()
+}
+
+function endBlockDrag() {
+  draggingBlock = false
+  hideDragGuide()
+}
+
 function handleSelectionChange() {
   if (!session) return
   window.clearTimeout(selectionTimer)
@@ -428,100 +526,6 @@ interface BlockText {
   insert: (content: string, index: number) => void
 }
 
-function closeSlashMenu() {
-  slashAbort?.abort()
-  slashAbort = null
-  slashMenu?.remove()
-  slashMenu = null
-}
-
-function openSlashMenu() {
-  if (!session) return
-  const blockId = currentBlockId()
-  if (!blockId) return
-  const model = session.store.getModelById(blockId)
-  if (!model) return
-  const inlineEditor = getInlineEditorByModel(session.std, model)
-  if (!inlineEditor) return
-
-  let items: SlashMenuItem[] = []
-  try {
-    const extension = session.std.get(SlashMenuExtension)
-    const raw =
-      typeof extension.config.items === 'function'
-        ? extension.config.items({ std: session.std, model })
-        : extension.config.items
-    items = Array.isArray(raw) ? raw : []
-  } catch {
-    return
-  }
-
-  const flattened: Array<{ name: string; action: (ctx: never) => void }> = []
-  const push = (item: SlashMenuItem) => {
-    if ('subMenu' in item && Array.isArray(item.subMenu)) {
-      for (const child of item.subMenu) push(child)
-      return
-    }
-    if ('action' in item && typeof item.action === 'function') {
-      flattened.push({ name: item.name, action: item.action as (ctx: never) => void })
-    }
-  }
-  for (const item of items) push(item)
-
-  const menu = document.createElement('div')
-  menu.className = 'bs-custom-slash-menu'
-  menu.innerHTML = '<div class="bs-custom-slash-title">插入</div>'
-  for (const item of flattened) {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.textContent = item.name
-    button.addEventListener('mousedown', (event) => {
-      event.preventDefault()
-      event.stopPropagation()
-      try {
-        cleanSpecifiedTail(session!.std, model, '/')
-        item.action({ std: session!.std, model } as never)
-      } catch (error) {
-        console.error('[slash-menu]', error)
-      }
-      closeSlashMenu()
-    })
-    menu.append(button)
-  }
-  if (!flattened.length) {
-    const empty = document.createElement('div')
-    empty.className = 'bs-custom-slash-empty'
-    empty.textContent = '没有可用命令'
-    menu.append(empty)
-  }
-
-  const selection = window.getSelection()
-  const range = selection?.rangeCount ? selection.getRangeAt(0) : null
-  const rect = range?.getBoundingClientRect()
-  menu.style.position = 'fixed'
-  menu.style.left = `${Math.max(8, rect?.left ?? 80)}px`
-  menu.style.top = `${Math.min(window.innerHeight - 80, (rect?.bottom ?? 200) + 6)}px`
-  menu.style.zIndex = '1000'
-
-  const closeOnOutside = (event: PointerEvent) => {
-    if (menu.contains(event.target as Node)) return
-    closeSlashMenu()
-  }
-  slashAbort = new AbortController()
-  document.addEventListener('pointerdown', closeOnOutside, {
-    capture: true,
-    signal: slashAbort.signal,
-  })
-  document.body.append(menu)
-  slashMenu = menu
-}
-
-function onSlashKey(event: KeyboardEvent) {
-  if (event.key !== '/' || event.isComposing) return
-  window.clearTimeout(slashTimer)
-  slashTimer = window.setTimeout(() => openSlashMenu(), 20)
-}
-
 function currentBlockId(): string | null {
   const selected = session?.std.selection.find(TextSelection)
   if (selected?.blockId) return selected.blockId
@@ -572,6 +576,7 @@ interface BlockItem {
   id: string
   el: HTMLElement
   text: string
+  level: number
 }
 
 function blockItems(): BlockItem[] {
@@ -581,15 +586,35 @@ function blockItems(): BlockItem[] {
     .map((el) => {
       const id = el.getAttribute('data-block-id') ?? ''
       const model = session?.store.getModelById(id) as
-        | { props?: { text?: BlockText } }
+        | { props?: { text?: BlockText; type?: string } }
         | null
+      const type = model?.props?.type ?? ''
+      const level = /^h([1-6])$/.exec(type)?.[1]
       return {
         id,
         el,
         text: model?.props?.text?.toString() ?? el.textContent ?? '',
+        level: level ? Number(level) : 0,
       }
     })
     .filter((item) => item.id)
+}
+
+function getScrollContainer(): HTMLElement | null {
+  return host.value
+}
+
+function getOutlinePositions(): Array<{ level: number; text: string; top: number }> {
+  const container = host.value
+  if (!container) return []
+  const base = container.getBoundingClientRect().top
+  return blockItems()
+    .filter((item) => item.level > 0)
+    .map((item) => ({
+      level: item.level,
+      text: item.text,
+      top: item.el.getBoundingClientRect().top - base + container.scrollTop,
+    }))
 }
 
 function highlightBlock(el: HTMLElement) {
@@ -699,6 +724,8 @@ defineExpose({
   currentBlockId,
   scrollToAnchor,
   scrollToLine,
+  getScrollContainer,
+  getOutlinePositions,
   focus: () => {
     editor?.querySelector<HTMLElement>('.affine-page-root')?.focus()
   },
@@ -773,45 +800,6 @@ defineExpose({
   outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
   outline-offset: 2px;
   transition: background 0.2s ease;
-}
-
-.bs-custom-slash-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 180px;
-  max-height: 320px;
-  padding: 6px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elevated);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
-  color: var(--text);
-  font-size: 13px;
-}
-
-.bs-custom-slash-title {
-  padding: 4px 8px;
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.bs-custom-slash-menu button {
-  padding: 6px 8px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  text-align: left;
-}
-
-.bs-custom-slash-menu button:hover {
-  background: var(--surface-hover);
-}
-
-.bs-custom-slash-empty {
-  padding: 8px;
-  color: var(--text-muted);
 }
 
 .bs-editor-state-error {

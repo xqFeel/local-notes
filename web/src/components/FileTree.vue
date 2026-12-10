@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
 import { useEventsStore } from '@/stores/events'
 import { useTreeStore, type TreeNode } from '@/stores/tree'
 
+import TextPromptDialog from './TextPromptDialog.vue'
 import TreeNodeItem from './TreeNodeItem.vue'
 
 const tree = useTreeStore()
@@ -13,7 +14,19 @@ const events = useEventsStore()
 const router = useRouter()
 const route = useRoute()
 
+const dialog = ref<{ kind: 'folder' | 'doc'; base: string } | null>(null)
+const dialogValue = ref('')
+
 let refreshTimer: number | undefined
+
+const currentPath = computed(() => {
+  const match = route.params.pathMatch
+  return Array.isArray(match) ? match.join('/') : (match ?? '')
+})
+
+const dialogTitle = computed(() =>
+  dialog.value?.kind === 'folder' ? '新建文件夹' : '新建文档',
+)
 
 watch(
   () => events.version,
@@ -27,19 +40,32 @@ watch(
   },
 )
 
-const currentPath = computed(() => {
-  const match = route.params.pathMatch
-  return Array.isArray(match) ? match.join('/') : (match ?? '')
-})
-
-const baseDir = computed(() => {
-  const index = currentPath.value.lastIndexOf('/')
-  return index >= 0 ? currentPath.value.slice(0, index + 1) : ''
-})
-
 onMounted(() => {
   if (!tree.loaded) void tree.load()
 })
+
+function parentPath(path: string): string {
+  const index = path.lastIndexOf('/')
+  return index >= 0 ? path.slice(0, index) : ''
+}
+
+function joinPath(base: string, name: string): string {
+  return base ? `${base}/${name}` : name
+}
+
+function openCreate(kind: 'folder' | 'doc', node?: TreeNode) {
+  const base = node
+    ? node.type === 'dir'
+      ? node.path
+      : parentPath(node.path)
+    : ''
+  dialog.value = { kind, base }
+  dialogValue.value = joinPath(base, kind === 'folder' ? '新文件夹' : '未命名.md')
+}
+
+function openCreateFromNode(kind: 'folder' | 'doc', node: TreeNode) {
+  openCreate(kind, node)
+}
 
 function navigate(path: string) {
   void router.push({ name: 'document', params: { pathMatch: path.split('/') } })
@@ -54,31 +80,34 @@ function onSelect(node: TreeNode) {
   navigate(node.path)
 }
 
-async function createNote() {
-  const input = window.prompt('新建笔记（相对 Vault 的路径）', `${baseDir.value}未命名.md`)
-  if (!input) return
+async function confirmCreate(value: string) {
+  const current = dialog.value
+  if (!current) return
+  dialog.value = null
 
-  let path = input.trim()
+  let path = value.trim()
   if (!path) return
-  if (!path.endsWith('.md') && !path.endsWith('.markdown')) path += '.md'
+  if (current.kind === 'doc' && !path.endsWith('.md') && !path.endsWith('.markdown')) {
+    path += '.md'
+  }
 
   try {
+    if (current.kind === 'folder') {
+      await api.post('/folders', { path })
+      await tree.refresh()
+      return
+    }
     await api.post('/files', { path, content: '' })
     await tree.refresh()
     navigate(path)
   } catch (error) {
-    window.alert(error instanceof Error ? error.message : '新建失败')
+    window.alert(error instanceof Error ? error.message : '创建失败')
   }
 }
 </script>
 
 <template>
   <div class="file-tree">
-    <div class="tree-toolbar">
-      <button @click="createNote">新建笔记</button>
-      <button class="secondary" @click="tree.refresh">刷新</button>
-    </div>
-
     <p v-if="tree.error" class="tree-error">{{ tree.error }}</p>
 
     <ul v-if="tree.nodes.length" class="tree-root">
@@ -88,9 +117,21 @@ async function createNote() {
         :node="node"
         :selected="currentPath"
         @select="onSelect"
+        @create-folder="openCreateFromNode('folder', $event)"
+        @add-doc="openCreateFromNode('doc', $event)"
       />
     </ul>
-    <p v-else-if="!tree.loading" class="placeholder">Vault 为空，点击“新建笔记”。</p>
+    <p v-else-if="!tree.loading" class="placeholder">暂无文档。</p>
+
+    <TextPromptDialog
+      :open="!!dialog"
+      :title="dialogTitle"
+      label="相对 Vault 的路径"
+      :initial="dialogValue"
+      confirm-text="创建"
+      @confirm="confirmCreate"
+      @cancel="dialog = null"
+    />
   </div>
 </template>
 
@@ -100,24 +141,6 @@ async function createNote() {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-}
-
-.tree-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-  margin-bottom: 0.625rem;
-}
-
-.tree-toolbar button {
-  flex: 1;
-  font-size: 0.75rem;
-  padding: 0.25rem 0.375rem;
-}
-
-.tree-toolbar .secondary {
-  flex: none;
-  color: var(--text-muted);
 }
 
 .tree-root {

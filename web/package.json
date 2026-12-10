@@ -47,14 +47,15 @@
     "@blocksuite/std": "0.22.4",
     "@blocksuite/store": "0.22.4",
     "@blocksuite/sync": "0.22.4",
+    "@preact/signals-core": "^1.15.0",
+    "floating-vue": "^5.4.0",
     "force-graph": "^1.49.0",
     "lit": "^3.3.3",
     "markdown-it": "^15.0.3",
     "mermaid": "^11.17.2",
     "pinia": "^3.0.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
     "vue": "^3.5.0",
+    "vue-cmdk-palette": "^1.6.0",
     "vue-router": "^4.5.0"
   },
   "devDependencies": {

@@ -1,63 +1,29 @@
 # custom-notes
 
-纯本地、文件优先的 Markdown 知识库。Markdown 是唯一数据源，SQLite 只做可重建索引；提供双向链接、关系图谱与全文搜索。
+纯本地、文件优先的 Markdown 知识库。`.md` 文件和同级 `assets/` 是唯一数据源；SQLite 只是可删除、可重建的索引。
 
-## 当前状态
+## 功能
 
-阶段 1 / M0–M4 已完成：
-
-- 文件树（整树加载）、BlockSuite 块编辑器、图片粘贴/拖入同级 `assets/`
-- `[[wiki 链接]]`、标签、frontmatter、标题、块标记解析；SQLite 增量索引与全量重建
-- 文件监听 + WebSocket 实时推送；外部修改自动同步与冲突提示
-- 全局 / 局部关系图谱（force-graph，Obsidian Graph 风格）
-- 全文搜索（FTS5 trigram）、标签面板
-- 主题切换（只改颜色，支持 `.notes/themes/*.css`）、Mermaid 预览
-- 生产模式后端托管前端；Dockerfile 草案
-
-阶段 1 已验收；阶段 2（块级引用）已完成：
-
-- 索引 schema v3，`[[note#^blk-001]]` / `[[note#标题]]` 锚点解析入库
-- wiki 链接可点击，路由携带 `#锚点` 并定位/高亮目标块
-- 工具栏「块链接」为当前块生成 `^blk-xxxx` 并复制块引用
-- 侧栏「链接」页：当前块反链、失效锚点、未解析文档、文档反链
-- 重复块 ID 记录警告并在文档顶部提示
-- `![[note#^blk-001]]` 块嵌入只读渲染
-
-编辑器（阶段 3）已完成：
-
-- BlockSuite 0.22.4（AFFiNE 同源）作为唯一编辑器；Markdown 仍是唯一数据源
-- 表格使用原生 `affine:table`（不是 database block），斜杠菜单可插入「表格」
-- 完整往返语料全部通过（当前 22/22）：frontmatter、wiki、块 ID、图片路径/alt/title、表格、任务、代码、公式
-- 自动保存默认关闭（可手动开启）、`Ctrl/Cmd+S`、`base_hash` 冲突、外部 watcher
-- 图片粘贴/拖入上传、Mermaid 原生 Code/Preview、原生 `affine:table`、原生代码块语言选择、`/` 菜单、块拖拽
-- 文档页「源码」只读兜底；`/bs-lab` 保留为开发诊断页
-- 旧 Milkdown `/lab` 与 CodeMirror 主路径已移除
-- 编辑器中文 UI：构建补丁（Vite + esbuild 词典），见 [docs/build-doc/10-blocksuite-zh.md](docs/build-doc/10-blocksuite-zh.md)
-- 菜单裁剪：`/` 菜单只保留文本/列表/页面/内容媒体/数据库/操作的指定项；列表、代码、引用移到格式栏 More 左侧；见 [docs/build-doc/11-editor-menus.md](docs/build-doc/11-editor-menus.md)
-
-> 设计与结果：
-> [docs/build-doc/08-blocksuite-editor.md](docs/build-doc/08-blocksuite-editor.md)、
-> [docs/build-doc/09-blocksuite-spike-results.md](docs/build-doc/09-blocksuite-spike-results.md)、
-> [docs/task-doc/phase-3-blocksuite-editor.md](docs/task-doc/phase-3-blocksuite-editor.md)。
-> 第三方许可证见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
-
-自动化 UI 冒烟（headless Chrome + CDP）：
-
-```bash
-server/.venv/Scripts/python.exe scripts/blocksuite-mainpath-smoke.py
-server/.venv/Scripts/python.exe scripts/blocksuite-m4-smoke.py
-server/.venv/Scripts/python.exe scripts/blocksuite-zh-smoke.py
-server/.venv/Scripts/python.exe scripts/blocksuite-roundtrip.py
-```
-
-## 文档
-
-- 架构与契约：[docs/build-doc/README.md](docs/build-doc/README.md)
-- 阶段 1 任务板：[docs/task-doc/phase-1.md](docs/task-doc/phase-1.md)
+- 左右两栏工作台：左侧工作目录与快速搜索，右侧文档、图谱、源码
+- 文件/文件夹树、树内菜单、创建/重命名/删除、UTF-8 读写
+- `Ctrl/Cmd+K` 命令面板；最近文档与全文搜索
+- 文档目录刻度轨道、HoverCard 摘要、滚动追踪
+- BlockSuite 0.22.4（AFFiNE 同源）块编辑器，Markdown 往返
+- 原生 `affine:table`、图片粘贴/拖入、原生代码块语言选择
+- Mermaid 代码块通过 AFFiNE 原生 Code/Preview 切换预览
+- `[[wiki 链接]]`、标题锚点、块 ID（`^blk-xxxx`）、块反链
+- SQLite 增量索引、FTS5 全文搜索、标签面板
+- 当前文档关联图谱（force-graph，Obsidian 风格）
+- 文件监听 + WebSocket 推送；外部修改提示与保存冲突处理
+- 手动保存、`Ctrl/Cmd+S`；自动保存默认关闭
+- 主题只覆盖颜色 token，支持 `.notes/themes/*.css`
+- 中文界面：构建时补丁翻译 BlockSuite UI
 
 ## 快速开始
 
-### 1. 后端
+要求：Python 3.11+、Node.js 20+（推荐 22）。
+
+### 后端
 
 ```bash
 cd server
@@ -73,22 +39,24 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8787
 
 健康检查：<http://127.0.0.1:8787/api/health>
 
-### 2. 前端
+### 前端
 
 ```bash
 cd web
 npm install
+npm run dev
+```
+
+打开 <http://127.0.0.1:9876>。`dev` 支持热更新，并把 `/api`、`/ws` 代理到 `NOTES_BACKEND_URL`（默认 `http://127.0.0.1:8787`）。
+
+生产模式：
+
+```bash
 npm run build
 npm run preview
 ```
 
-打开 <http://127.0.0.1:5173>。`preview` 会把 `/api`、`/ws` 代理到 8787（本项目当前使用 8788）。
-
-> BlockSuite 0.22 的模块化 dist 目前通过生产构建运行；`npm run dev` 的
-> 无打包 ESM 路径存在循环依赖 TDZ，暂不作为启动方式。修改代码后重新
-> `npm run build` 即可。
-
-### 3. 一键启动
+### 一键启动
 
 ```bash
 # Windows PowerShell
@@ -98,51 +66,48 @@ npm run preview
 ./scripts/dev.sh
 ```
 
+脚本启动后端，构建前端并运行 `vite preview`。没有热更新；修改代码后重新运行脚本。
+
 ## 配置
 
-复制 `.env.example` 为 `.env`（或直接设置环境变量）。常用项：
+复制 `.env.example` 为 `.env` 或直接设置环境变量：
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `NOTES_VAULT` | `<repo>/vault` | Markdown Vault 根目录，首次启动自动创建 |
+| `NOTES_VAULT` | `<repo>/vault` | Markdown Vault；显式设置后优先于界面选择 |
 | `NOTES_APP_DIR` | `<repo>/.notes` | 设置、主题、索引目录 |
-| `NOTES_HOST` | `127.0.0.1` | 监听地址 |
-| `NOTES_PORT` | `8787` | 监听端口 |
+| `NOTES_HOST` / `NOTES_PORT` | `127.0.0.1` / `8787` | 后端监听地址 |
+| `NOTES_INDEX_ON_STARTUP` | `true` | 启动时增量扫描 |
+| `NOTES_WATCH_ENABLED` | `true` | 是否启动文件监听 |
+| `NOTES_WATCH_DEBOUNCE_MS` | `400` | 文件事件去抖 |
+| `NOTES_RECONCILE_SECONDS` | `600` | 全量对账周期 |
+| `NOTES_MAX_ASSET_MB` | `20` | 单张图片上限 |
+| `NOTES_CORS_ORIGINS` | `localhost:9876,127.0.0.1:9876` | 允许的前端来源 |
+| `NOTES_BACKEND_URL` | `http://127.0.0.1:8787` | 前端代理目标 |
 
-完整列表见 [docs/build-doc/06-deploy.md](docs/build-doc/06-deploy.md)。
+完整说明见 [实现概览](docs/implementation.md)。
+
+## 文档
+
+阶段 1 完成情况、风险和建议见 [archive-01-foundation.md](docs/archive-01-foundation.md)。
+
+- [实现概览](docs/implementation.md)：架构、数据契约、API、编辑器、构建、测试
+- [文档索引](docs/README.md)
+- [前端界面重构归档](docs/archive-02-frontend-redesign.md)
+
+第三方许可证见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 
 ## 目录
 
-```
-server/   Python 后端（FastAPI）
-web/      Vue3 + Vite 前端
-.notes/   应用配置、主题、可重建索引
-docs/     架构/契约与任务文档
-```
-
-## 生产模式
-
-```bash
-cd web && npm run build
-cd ../server && uvicorn app.main:app --host 127.0.0.1 --port 8787
+```text
+server/    FastAPI 后端、索引、文件监听
+web/       Vue 3 + Vite 前端、BlockSuite 编辑器和中文补丁
+.notes/    本机配置、主题、可重建索引（settings/index 不入库）
+vault/     Markdown Vault（默认创建，不入库）
+docs/      当前实现文档
+scripts/   核心启动脚本
 ```
 
-后端会托管 `web/dist` 并做 SPA fallback。
+## 安全
 
-## Docker（草案）
-
-```bash
-docker build -f server/Dockerfile -t custom-notes .
-docker run -d --name custom-notes \
-  -p 127.0.0.1:8787:8787 \
-  -v /path/to/vault:/data/vault \
-  -v /path/to/appdata:/data/.notes \
-  custom-notes
-```
-
-端口映射请绑定宿主回环地址；应用无鉴权，不要暴露到公网。
-
-## 性能基线
-
-1000 篇合成语料：首次扫描 6.7s（冷缓存）、全量重建 0.83s、单文件增量 26ms、搜索 1.2ms、局部图谱 1.3ms。
-详见 [docs/build-doc/07-benchmarks.md](docs/build-doc/07-benchmarks.md)。
+应用没有鉴权，设计为单用户本机使用。只监听 `127.0.0.1`，不要把端口暴露到公网；Docker 映射时也绑定宿主回环地址。

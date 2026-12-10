@@ -5,8 +5,9 @@ import {
 import { getInternalStoreExtensions } from '@blocksuite/affine/extensions/store'
 import { getInternalViewExtensions } from '@blocksuite/affine/extensions/view'
 import { MarkdownAdapter } from '@blocksuite/affine-shared/adapters'
-import { DocModeExtension } from '@blocksuite/affine-shared/services'
+import { DocModeExtension, EditorSettingExtension } from '@blocksuite/affine-shared/services'
 import { BlockStdScope } from '@blocksuite/std'
+import { signal } from '@preact/signals-core'
 import { nanoid, type Doc, type Store, type Transformer } from '@blocksuite/store'
 import { TestWorkspace } from '@blocksuite/store/test'
 
@@ -139,9 +140,14 @@ export async function createDocumentSession(
     setPrimaryMode: () => undefined,
     togglePrimaryMode: () => 'page' as const,
   }
+  const editorSetting = { setting$: signal({}) }
   const std = new BlockStdScope({
     store,
-    extensions: [...views.get('page'), DocModeExtension(modeService as never)],
+    extensions: [
+      ...views.get('page'),
+      DocModeExtension(modeService as never),
+      EditorSettingExtension(editorSetting as never),
+    ],
   })
   configureSlashMenu(std)
   configureToolbar(std)

@@ -27,3 +27,29 @@ export function splitFrontmatter(markdown: string): SplitFrontmatter {
 export function joinFrontmatter(raw: string, body: string): string {
   return raw ? raw + body : body
 }
+
+/**
+ * Set `title` in the YAML frontmatter without touching the rest of the block.
+ * Adds a frontmatter block when the document has none.
+ */
+export function setFrontmatterTitle(markdown: string, title: string): string {
+  const value = JSON.stringify(title.replace(/\r?\n/g, ' ').trim())
+  const match = /^---\r?\n([\s\S]*?)\r?\n(---|\.\.\.)(\r?\n|$)/.exec(markdown)
+  if (!match) {
+    return `---\ntitle: ${value}\n---\n${markdown}`
+  }
+
+  const lines = match[1].split(/\r?\n/)
+  let found = false
+  const next = lines.map((line) => {
+    if (/^title\s*:/.test(line)) {
+      found = true
+      return `title: ${value}`
+    }
+    return line
+  })
+  if (!found) next.unshift(`title: ${value}`)
+
+  const rest = markdown.slice(match[0].length)
+  return `---\n${next.join('\n')}\n${match[2]}${match[3]}${rest}`
+}

@@ -66,6 +66,26 @@ function translate(code) {
   return result
 }
 
+/**
+ * Break known ESM cycles that only matter when Vite serves BlockSuite as
+ * unbundled modules. The table UI logic must import the selection module
+ * directly instead of going back through the table barrel.
+ */
+function breakKnownCycles(code, filePath) {
+  const normalized = filePath.replace(/\\/g, '/')
+  if (
+    normalized.endsWith(
+      '/@blocksuite/data-view/dist/view-presets/table/pc-virtual/table-view-ui-logic.js',
+    )
+  ) {
+    return code.replace(
+      'import { TableViewRowSelection } from "../../index.js";',
+      'import { TableViewRowSelection } from "../selection.js";',
+    )
+  }
+  return code
+}
+
 async function walk(dir) {
   const entries = await readdir(dir, { withFileTypes: true })
   for (const entry of entries) {
@@ -82,7 +102,7 @@ async function walk(dir) {
       loader: 'js',
       legalComments: 'none',
     })
-    const next = translate(transpiled.code)
+    const next = breakKnownCycles(translate(transpiled.code), path)
     if (next !== source) {
       await writeFile(path, next)
       patched += 1

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { joinFrontmatter, splitFrontmatter } from './frontmatter'
+import { joinFrontmatter, setFrontmatterTitle, splitFrontmatter } from './frontmatter'
 
 describe('frontmatter', () => {
   it('splits and rejoins without changing bytes', () => {
@@ -20,5 +20,18 @@ describe('frontmatter', () => {
     expect(split.body).toBe('# 正文\n')
     expect(split.title).toBeNull()
     expect(joinFrontmatter(split.raw, split.body)).toBe('# 正文\n')
+  })
+
+  it('updates an existing title and keeps other fields', () => {
+    const source = '---\ntitle: 旧标题\ntags: [a]\n---\n\n# 正文\n'
+    const next = setFrontmatterTitle(source, '新标题')
+    expect(next).toBe('---\ntitle: "新标题"\ntags: [a]\n---\n\n# 正文\n')
+    expect(splitFrontmatter(next).title).toBe('新标题')
+  })
+
+  it('adds frontmatter when the document has none', () => {
+    const next = setFrontmatterTitle('# 正文\n', '带: 冒号')
+    expect(next).toBe('---\ntitle: "带: 冒号"\n---\n# 正文\n')
+    expect(splitFrontmatter(next).title).toBe('带: 冒号')
   })
 })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ForceGraph, { type LinkObject, type NodeObject } from 'force-graph'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
@@ -78,9 +78,7 @@ const events = useEventsStore()
 const container = ref<HTMLDivElement | null>(null)
 const loading = ref(false)
 const error = ref('')
-const truncated = ref(false)
 const nodeCount = ref(0)
-const totalMatching = ref(0)
 const centerNodeId = ref<string | number | null>(null)
 const centerOverride = ref<number | null>(null)
 
@@ -92,8 +90,6 @@ let clickTimer: number | undefined
 let reloadTimer: number | undefined
 
 let colors = readColors()
-
-const title = computed(() => (props.scope === 'local' ? '局部图谱' : '全局图谱'))
 
 function readColors(): GraphColors {
   const style = getComputedStyle(document.documentElement)
@@ -240,9 +236,7 @@ async function load() {
 
     const data = await api.get<GraphResponse>(`/graph?${params.toString()}`)
     centerNodeId.value = data.center ?? null
-    truncated.value = data.truncated
     nodeCount.value = data.nodes.length
-    totalMatching.value = data.stats?.total_matching ?? data.nodes.length
     hoveredId = null
     hoveredNeighbors.clear()
 
@@ -252,7 +246,6 @@ async function load() {
     error.value = err instanceof Error ? err.message : '加载图谱失败'
     graph.graphData({ nodes: [], links: [] })
     nodeCount.value = 0
-    totalMatching.value = 0
   } finally {
     loading.value = false
   }
@@ -364,64 +357,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="graph-view">
-    <div class="graph-toolbar">
-      <span class="graph-title">{{ title }}</span>
-      <span v-if="events.connected" class="graph-hint">实时同步</span>
-      <span v-if="truncated" class="graph-hint">
-        已截断：{{ nodeCount }} / {{ totalMatching }}
-      </span>
-      <button class="graph-refresh" :disabled="loading" @click="load">刷新</button>
-    </div>
-
-    <div class="graph-stage">
-      <div ref="container" class="graph-canvas" />
-      <p v-if="error" class="graph-overlay graph-error">{{ error }}</p>
-      <p v-else-if="loading && nodeCount === 0" class="graph-overlay">加载中…</p>
-      <p v-else-if="nodeCount === 0" class="graph-overlay">暂无关系数据</p>
-    </div>
+  <div class="graph-stage">
+    <div ref="container" class="graph-canvas" />
+    <p v-if="error" class="graph-overlay graph-error">{{ error }}</p>
+    <p v-else-if="loading && nodeCount === 0" class="graph-overlay">加载中…</p>
+    <p v-else-if="nodeCount === 0" class="graph-overlay">暂无关系数据</p>
   </div>
 </template>
 
 <style scoped>
-.graph-view {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-}
-
-.graph-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.375rem 0.75rem;
-  padding: 0.375rem 0.75rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  flex: none;
-}
-
-.graph-title {
-  font-weight: 600;
-  font-size: 0.8125rem;
-}
-
-.graph-hint {
-  color: var(--text-faint);
-  font-size: 0.75rem;
-}
-
-.graph-refresh {
-  margin-left: auto;
-  font-size: 0.75rem;
-  padding: 0.125rem 0.5rem;
-}
-
 .graph-stage {
   position: relative;
   flex: 1;
   min-height: 0;
+  height: 100%;
   overflow: hidden;
   background: var(--graph-bg);
 }
