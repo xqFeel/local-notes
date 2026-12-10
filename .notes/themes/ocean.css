@@ -1,0 +1,34 @@
+/* @name: 海洋 */
+[data-theme='ocean'] {
+  color-scheme: dark;
+
+  --bg: #0b1220;
+  --bg-elevated: #111a2b;
+  --surface: #0f172a;
+  --surface-hover: #16233a;
+  --border: #1f2d45;
+  --border-strong: #2d405f;
+  --text: #dbe6f5;
+  --text-muted: #93a4bd;
+  --text-faint: #6b7c96;
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-text: #0b1220;
+  --link: #7ab8ff;
+  --link-hover: #a9d1ff;
+  --tag-bg: #16324f;
+  --tag-text: #9fc6ff;
+  --code-bg: #0d1524;
+  --code-text: #d6e2f2;
+  --selection: #1d4ed8;
+  --danger: #ff6b6b;
+  --warning: #e3b341;
+  --success: #4ac26b;
+
+  --graph-bg: #0b1220;
+  --graph-node: #6b7c96;
+  --graph-node-current: #60a5fa;
+  --graph-node-tag: #a78bfa;
+  --graph-link: #1f2d45;
+  --graph-label: #dbe6f5;
+}

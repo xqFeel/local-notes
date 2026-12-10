@@ -1,0 +1,15 @@
+.git
+.gitignore
+.venv
+**/.venv
+node_modules
+**/node_modules
+web/dist
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.notes
+vault
+docs
+初始构建计划.md

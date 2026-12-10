@@ -1,0 +1,52 @@
+/*
+ * Bridge the app's semantic color tokens into BlockSuite's `--affine-*` tokens.
+ *
+ * BlockSuite sets its palette on the element that carries `data-theme`, so a
+ * plain declaration on our wrapper would lose to the built-in light/dark rules.
+ * The scoped selector below is more specific and therefore wins.
+ *
+ * Only colors are mapped. Layout, spacing, and typography stay BlockSuite/AFFiNE
+ * defaults; themes remain swappable without touching layout.
+ */
+.bs-editor-host [data-theme] {
+  --affine-background-primary-color: var(--bg);
+  --affine-background-secondary-color: var(--surface);
+  --affine-background-tertiary-color: var(--surface-hover);
+  --affine-background-overlay-panel-color: var(--bg-elevated);
+  --affine-background-modal-color: var(--bg-elevated);
+  --affine-background-code-block: var(--code-bg);
+  --affine-background-success-color: var(--surface);
+  --affine-background-error-color: var(--surface);
+  --affine-background-warning-color: var(--surface);
+  --affine-background-processing-color: var(--surface);
+
+  --affine-text-primary-color: var(--text);
+  --affine-text-secondary-color: var(--text-muted);
+  --affine-text-disable-color: var(--text-faint);
+  --affine-text-emphasis-color: var(--text);
+
+  --affine-border-color: var(--border);
+  --affine-divider-color: var(--border);
+  --affine-hover-color: var(--surface-hover);
+  --affine-hover-color-filled: var(--surface-hover);
+  --affine-icon-color: var(--text-muted);
+  --affine-icon-secondary: var(--text-faint);
+  --affine-link-color: var(--link);
+  --affine-quote-color: var(--border-strong);
+  --affine-list-color: var(--text-muted);
+  --affine-placeholder-color: var(--text-faint);
+
+  --affine-brand-color: var(--accent);
+  --affine-primary-color: var(--accent);
+  --affine-secondary-color: var(--surface);
+  --affine-tertiary-color: var(--surface-hover);
+  --affine-success-color: var(--success);
+  --affine-warning-color: var(--warning);
+  --affine-error-color: var(--danger);
+  --affine-processing-color: var(--accent);
+}
+
+.bs-editor-host .affine-page-viewport,
+.bs-editor-host .affine-edgeless-viewport {
+  background: var(--bg);
+}

@@ -1,0 +1,95 @@
+import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { build, transform } from 'esbuild'
+
+const root = fileURLToPath(new URL('../node_modules/@blocksuite', import.meta.url))
+const dictEntry = fileURLToPath(new URL('../vite-plugins/blocksuite-zh-dict.ts', import.meta.url))
+
+async function loadDictionary() {
+  const result = await build({
+    entryPoints: [dictEntry],
+    bundle: true,
+    format: 'cjs',
+    platform: 'node',
+    write: false,
+    logLevel: 'silent',
+  })
+  const module = { exports: {} }
+  new Function('module', 'exports', 'require', result.outputFiles[0].text)(
+    module,
+    module.exports,
+    () => undefined,
+  )
+  return module.exports
+}
+
+const dictionary = await loadDictionary()
+const replacements = []
+
+function quoteSingle(value) {
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n')}'`
+}
+function quoteTemplate(value) {
+  return `\`${value.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${')}\``
+}
+for (const [english, chinese] of Object.entries(dictionary.BLOCKSUITE_ZH ?? {})) {
+  replacements.push({
+    variants: [JSON.stringify(english), quoteSingle(english), quoteTemplate(english)],
+    chinese,
+  })
+}
+const rawReplacements = Object.entries(dictionary.BLOCKSUITE_ZH_RAW ?? {})
+
+function translate(code) {
+  let result = code
+  for (const { variants, chinese } of replacements) {
+    for (const variant of variants) {
+      if (!result.includes(variant)) continue
+      const target = variant.startsWith('"')
+        ? JSON.stringify(chinese)
+        : variant.startsWith("'")
+          ? quoteSingle(chinese)
+          : quoteTemplate(chinese)
+      if (variant.startsWith('"')) {
+        const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        result = result.replace(new RegExp(`(?<!\\[)${escaped}(?!\\])`, 'g'), target)
+      } else {
+        result = result.split(variant).join(target)
+      }
+    }
+  }
+  for (const [english, chinese] of rawReplacements) {
+    result = result.split(english).join(chinese)
+  }
+  return result
+}
+
+async function walk(dir) {
+  const entries = await readdir(dir, { withFileTypes: true })
+  for (const entry of entries) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      await walk(path)
+      continue
+    }
+    if (!path.endsWith('.js') || path.endsWith('.map')) continue
+    if (!/[\\/]dist[\\/].*\.js$/.test(path)) continue
+    const source = await readFile(path, 'utf8')
+    const transpiled = await transform(source, {
+      target: 'es2020',
+      loader: 'js',
+      legalComments: 'none',
+    })
+    const next = translate(transpiled.code)
+    if (next !== source) {
+      await writeFile(path, next)
+      patched += 1
+    }
+  }
+}
+
+let patched = 0
+await walk(root)
+console.log(`[blocksuite-patch] patched ${patched} dist files`)

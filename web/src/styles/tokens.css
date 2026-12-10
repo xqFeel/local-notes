@@ -1,0 +1,68 @@
+/* Semantic color tokens. Themes may only override these values. */
+:root {
+  color-scheme: light;
+
+  --bg: #ffffff;
+  --bg-elevated: #ffffff;
+  --surface: #f7f7f8;
+  --surface-hover: #ececef;
+  --border: #e3e3e6;
+  --border-strong: #c9c9cf;
+  --text: #1f2328;
+  --text-muted: #656d76;
+  --text-faint: #8c959f;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-text: #ffffff;
+  --link: #0969da;
+  --link-hover: #0550ae;
+  --tag-bg: #eef2ff;
+  --tag-text: #3730a3;
+  --code-bg: #f4f4f5;
+  --code-text: #24292f;
+  --selection: #b6d7ff;
+  --danger: #cf222e;
+  --warning: #9a6700;
+  --success: #1a7f37;
+
+  --graph-bg: #ffffff;
+  --graph-node: #8c959f;
+  --graph-node-current: #2563eb;
+  --graph-node-tag: #8250df;
+  --graph-link: #d0d7de;
+  --graph-label: #1f2328;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #1e1e1e;
+  --bg-elevated: #252526;
+  --surface: #252526;
+  --surface-hover: #2d2d30;
+  --border: #3c3c3c;
+  --border-strong: #505050;
+  --text: #e6e6e6;
+  --text-muted: #a0a0a0;
+  --text-faint: #707070;
+  --accent: #4c9aff;
+  --accent-hover: #6fb0ff;
+  --accent-text: #0b1220;
+  --link: #6cb6ff;
+  --link-hover: #9ed0ff;
+  --tag-bg: #2b3a55;
+  --tag-text: #a8c7fa;
+  --code-bg: #2a2a2c;
+  --code-text: #d4d4d4;
+  --selection: #264f78;
+  --danger: #ff6b6b;
+  --warning: #e3b341;
+  --success: #4ac26b;
+
+  --graph-bg: #1e1e1e;
+  --graph-node: #7d8590;
+  --graph-node-current: #4c9aff;
+  --graph-node-tag: #bc8cff;
+  --graph-link: #3c3c3c;
+  --graph-label: #e6e6e6;
+}
