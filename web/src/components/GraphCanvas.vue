@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import ForceGraph, { type LinkObject, type NodeObject } from 'force-graph'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
+import DocumentCardPopover from '@/components/DocumentCardPopover.vue'
 import { useEventsStore } from '@/stores/events'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -11,6 +11,7 @@ interface GraphNode extends NodeObject {
   id: number | string
   title: string
   path: string
+  note_id?: string | null
   tags: string[]
   degree: number
   kind: 'doc' | 'unresolved'
@@ -71,7 +72,6 @@ const props = withDefaults(
   },
 )
 
-const router = useRouter()
 const settings = useSettingsStore()
 const events = useEventsStore()
 
@@ -80,13 +80,17 @@ const loading = ref(false)
 const error = ref('')
 const nodeCount = ref(0)
 const centerNodeId = ref<string | number | null>(null)
-const centerOverride = ref<number | null>(null)
+const cardOpen = ref(false)
+const cardX = ref(0)
+const cardY = ref(0)
+const cardRefId = ref('')
+const cardPath = ref('')
+const cardTitle = ref('')
 
 let graph: ForceGraph<GraphNode, GraphLink> | null = null
 let resizeObserver: ResizeObserver | null = null
 let hoveredId: string | number | null = null
 let hoveredNeighbors = new Set<string | number>()
-let clickTimer: number | undefined
 let reloadTimer: number | undefined
 
 let colors = readColors()
@@ -139,6 +143,14 @@ function redraw() {
   graph
     .nodeColor((node) => nodeColor(node))
     .linkColor((link) => linkColor(link))
+    .linkDirectionalArrowColor((link) => {
+      const source = endpointId(link.source)
+      const target = endpointId(link.target)
+      if (hoveredId !== null && (source === hoveredId || target === hoveredId)) {
+        return colors.current
+      }
+      return colors.node
+    })
 }
 
 function drawNode(node: GraphNode, context: CanvasRenderingContext2D, scale: number) {
@@ -180,35 +192,9 @@ function paintPointer(
   context.fill()
 }
 
-function openNode(node: GraphNode) {
-  if (!node.path) return
-  void router.push({ name: 'document', params: { pathMatch: node.path.split('/') } })
-}
-
-function handleNodeClick(node: GraphNode) {
-  if (node.kind !== 'doc') return
-
-  if (clickTimer !== undefined) {
-    window.clearTimeout(clickTimer)
-    clickTimer = undefined
-    if (props.scope === 'local') {
-      centerOverride.value = Number(node.id)
-      void load()
-    } else {
-      openNode(node)
-    }
-    return
-  }
-
-  clickTimer = window.setTimeout(() => {
-    clickTimer = undefined
-    openNode(node)
-  }, 260)
-}
-
 async function load() {
   if (!graph) return
-  if (props.scope === 'local' && !props.path && props.docId === undefined && !centerOverride.value) {
+  if (props.scope === 'local' && !props.path && props.docId === undefined) {
     return
   }
 
@@ -223,9 +209,7 @@ async function load() {
     })
 
     if (props.scope === 'local') {
-      if (centerOverride.value !== null) {
-        params.set('doc', String(centerOverride.value))
-      } else if (props.docId !== undefined) {
+      if (props.docId !== undefined) {
         params.set('doc', String(props.docId))
       } else if (props.path) {
         params.set('path', props.path)
@@ -242,6 +226,7 @@ async function load() {
 
     graph.graphData({ nodes: data.nodes, links: data.edges })
     graph.backgroundColor(colors.bg)
+    cardOpen.value = false
   } catch (err) {
     error.value = err instanceof Error ? err.message : '加载图谱失败'
     graph.graphData({ nodes: [], links: [] })
@@ -288,6 +273,16 @@ onMounted(() => {
     .nodeColor((node) => nodeColor(node))
     .linkColor((link) => linkColor(link))
     .linkWidth((link) => Math.min(4, 0.5 + Math.log2(link.weight + 1)))
+    .linkDirectionalArrowLength(4)
+    .linkDirectionalArrowRelPos(1)
+    .linkDirectionalArrowColor((link) => {
+      const source = endpointId(link.source)
+      const target = endpointId(link.target)
+      if (hoveredId !== null && (source === hoveredId || target === hoveredId)) {
+        return colors.current
+      }
+      return colors.node
+    })
     .nodeCanvasObject((node, context, scale) => drawNode(node, context, scale))
     .nodePointerAreaPaint((node, color, context) => paintPointer(node, color, context))
     .onNodeHover((node) => {
@@ -303,10 +298,19 @@ onMounted(() => {
       }
       redraw()
     })
-    .onNodeClick((node) => handleNodeClick(node))
+    .onNodeClick((node, event) => {
+      if (node.kind !== 'doc') return
+      cardRefId.value = node.note_id ?? ''
+      cardPath.value = node.path
+      cardTitle.value = node.title
+      cardX.value = event.clientX
+      cardY.value = event.clientY
+      cardOpen.value = true
+    })
     .onBackgroundClick(() => {
       hoveredId = null
       hoveredNeighbors.clear()
+      cardOpen.value = false
       redraw()
     })
     .enableNodeDrag(true)
@@ -322,7 +326,6 @@ onMounted(() => {
 watch(
   () => [props.scope, props.path, props.docId, props.depth, props.limit, props.tag, props.folder],
   () => {
-    centerOverride.value = null
     void load()
   },
 )
@@ -346,7 +349,6 @@ watch(
 )
 
 onBeforeUnmount(() => {
-  window.clearTimeout(clickTimer)
   window.clearTimeout(reloadTimer)
   window.removeEventListener('custom-notes:theme-applied', onThemeApplied)
   resizeObserver?.disconnect()
@@ -359,6 +361,15 @@ onBeforeUnmount(() => {
 <template>
   <div class="graph-stage">
     <div ref="container" class="graph-canvas" />
+    <DocumentCardPopover
+      :open="cardOpen"
+      :x="cardX"
+      :y="cardY"
+      :ref-id="cardRefId"
+      :path="cardPath"
+      :title="cardTitle"
+      @close="cardOpen = false"
+    />
     <p v-if="error" class="graph-overlay graph-error">{{ error }}</p>
     <p v-else-if="loading && nodeCount === 0" class="graph-overlay">加载中…</p>
     <p v-else-if="nodeCount === 0" class="graph-overlay">暂无关系数据</p>

@@ -20,6 +20,7 @@ npm-debug.log*
 # App data (index is disposable; settings are machine-local)
 .notes/settings.json
 .notes/index/
+.notes/backup-vault-*/
 .notes/plugins/*
 !.notes/plugins/.gitkeep
 

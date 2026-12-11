@@ -4,7 +4,7 @@ import logging
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 logger = logging.getLogger(__name__)
 
 DDL = """
@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS documents (
   path              TEXT NOT NULL UNIQUE,
   stem              TEXT NOT NULL,
   stem_norm         TEXT NOT NULL,
+  note_id           TEXT,
   title             TEXT NOT NULL,
   frontmatter_title TEXT,
   body_text         TEXT NOT NULL DEFAULT '',
@@ -31,18 +32,8 @@ CREATE TABLE IF NOT EXISTS documents (
 
 CREATE INDEX IF NOT EXISTS idx_documents_stem_norm ON documents(stem_norm);
 CREATE INDEX IF NOT EXISTS idx_documents_path      ON documents(path);
-
-CREATE TABLE IF NOT EXISTS headings (
-  id          INTEGER PRIMARY KEY,
-  doc_id      INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-  level       INTEGER NOT NULL,
-  text        TEXT NOT NULL,
-  anchor_norm TEXT NOT NULL,
-  line        INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_headings_doc    ON headings(doc_id);
-CREATE INDEX IF NOT EXISTS idx_headings_anchor ON headings(doc_id, anchor_norm);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_note_id
+  ON documents(note_id) WHERE note_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS links (
   id            INTEGER PRIMARY KEY,
@@ -50,17 +41,11 @@ CREATE TABLE IF NOT EXISTS links (
   target_doc_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
   target_raw    TEXT NOT NULL,
   target_norm   TEXT NOT NULL,
-  anchor_raw    TEXT,
-  anchor_norm   TEXT,
-  target_block_id INTEGER REFERENCES blocks(id) ON DELETE SET NULL,
-  anchor_kind   TEXT,
-  anchor_resolved INTEGER NOT NULL DEFAULT 0,
-  kind          TEXT NOT NULL CHECK (kind IN ('wiki', 'markdown')),
-  embed         INTEGER NOT NULL DEFAULT 0,
+  kind          TEXT NOT NULL DEFAULT 'markdown' CHECK (kind IN ('markdown')),
   resolved      INTEGER NOT NULL DEFAULT 0,
   candidates    TEXT,
   line          INTEGER,
-  UNIQUE (source_doc_id, target_norm, anchor_norm, kind, line)
+  UNIQUE (source_doc_id, target_norm, kind, line)
 );
 
 CREATE INDEX IF NOT EXISTS idx_links_source      ON links(source_doc_id);
@@ -81,20 +66,9 @@ CREATE TABLE IF NOT EXISTS doc_tags (
 );
 
 CREATE INDEX IF NOT EXISTS idx_doc_tags_tag ON doc_tags(tag_id);
-
-CREATE TABLE IF NOT EXISTS blocks (
-  id         INTEGER PRIMARY KEY,
-  doc_id     INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-  block_key  TEXT NOT NULL,
-  kind       TEXT NOT NULL,
-  text       TEXT,
-  line_start INTEGER NOT NULL,
-  line_end   INTEGER NOT NULL,
-  UNIQUE (doc_id, block_key)
-);
-
-CREATE INDEX IF NOT EXISTS idx_blocks_doc ON blocks(doc_id);
 """
+
+TABLES = ("docs_fts", "links", "doc_tags", "tags", "documents")
 
 
 class SchemaVersionError(RuntimeError):
@@ -114,9 +88,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return connection
 
 
-def ensure_schema(connection: sqlite3.Connection) -> None:
-    connection.executescript(DDL)
-
+def _create_fts(connection: sqlite3.Connection) -> None:
     try:
         connection.execute(
             """
@@ -141,75 +113,45 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
             """
         )
 
-    version_row = connection.execute(
+
+def _current_version(connection: sqlite3.Connection) -> int | None:
+    exists = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
+    ).fetchone()
+    if not exists:
+        return None
+    row = connection.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()
-    if version_row is None:
-        connection.execute(
-            "INSERT INTO meta(key, value) VALUES ('schema_version', ?)",
-            (str(SCHEMA_VERSION),),
-        )
-        connection.commit()
-    else:
-        version = int(version_row["value"])
-        if version < SCHEMA_VERSION:
-            _migrate(connection, version)
-        elif version > SCHEMA_VERSION:
-            raise SchemaVersionError(
-                f"index schema version {version} is newer than {SCHEMA_VERSION}"
-            )
-
-    connection.execute(
-        "CREATE INDEX IF NOT EXISTS idx_links_anchor "
-        "ON links(anchor_resolved, anchor_norm)"
-    )
-    connection.commit()
+    return int(row["value"]) if row else None
 
 
-def _column_names(connection: sqlite3.Connection, table: str) -> set[str]:
-    return {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+def _reset_schema(connection: sqlite3.Connection) -> None:
+    connection.execute("PRAGMA foreign_keys = OFF")
+    for table in (*TABLES, "blocks", "headings", "meta"):
+        connection.execute(f"DROP TABLE IF EXISTS {table}")
+    connection.execute("PRAGMA foreign_keys = ON")
 
 
-def _migrate(connection: sqlite3.Connection, version: int) -> None:
-    if version < 2:
-        columns = _column_names(connection, "links")
-        if "target_block_id" not in columns:
-            connection.execute(
-                "ALTER TABLE links ADD COLUMN target_block_id INTEGER "
-                "REFERENCES blocks(id) ON DELETE SET NULL"
-            )
-        if "anchor_kind" not in columns:
-            connection.execute("ALTER TABLE links ADD COLUMN anchor_kind TEXT")
-        if "anchor_resolved" not in columns:
-            connection.execute(
-                "ALTER TABLE links ADD COLUMN anchor_resolved INTEGER NOT NULL DEFAULT 0"
-            )
-        connection.execute(
-            "CREATE INDEX IF NOT EXISTS idx_links_anchor "
-            "ON links(anchor_resolved, anchor_norm)"
-        )
-        # Force a document + anchor resolution pass after migration.
-        connection.execute(
-            "UPDATE links SET resolved = 0, anchor_resolved = 0 "
-            "WHERE anchor_raw IS NOT NULL"
+def ensure_schema(connection: sqlite3.Connection) -> None:
+    version = _current_version(connection)
+    if version is not None and version > SCHEMA_VERSION:
+        raise SchemaVersionError(
+            f"index schema version {version} is newer than {SCHEMA_VERSION}"
         )
 
-    if version < 3:
-        columns = _column_names(connection, "documents")
-        if "parse_warnings" not in columns:
-            connection.execute(
-                "ALTER TABLE documents ADD COLUMN parse_warnings TEXT NOT NULL DEFAULT '[]'"
-            )
-        # Reparse every document so warnings are populated.
-        connection.execute("UPDATE documents SET parse_version = 0")
+    # The index is disposable. Any older schema is rebuilt from the vault.
+    if version is not None and version < SCHEMA_VERSION:
+        _reset_schema(connection)
 
+    connection.executescript(DDL)
+    _create_fts(connection)
     connection.execute(
         "INSERT INTO meta(key, value) VALUES ('schema_version', ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (str(SCHEMA_VERSION),),
     )
     connection.commit()
-    logger.info("migrated index schema from version %s to %s", version, SCHEMA_VERSION)
 
 
 def get_meta(connection: sqlite3.Connection, key: str) -> str | None:
@@ -226,6 +168,6 @@ def set_meta(connection: sqlite3.Connection, key: str, value: str) -> None:
 
 
 def clear_all(connection: sqlite3.Connection) -> None:
-    for table in ("docs_fts", "blocks", "links", "doc_tags", "headings", "tags", "documents"):
+    for table in TABLES:
         connection.execute(f"DELETE FROM {table}")
     connection.commit()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
@@ -85,12 +86,17 @@ def rename_folder(payload: FolderRename) -> dict[str, str]:
 def delete_folder(path: str = Query(...)) -> None:
     rel, target = _folder_target(path)
     _require_folder(rel, target)
-    try:
-        next(target.iterdir())
-    except StopIteration:
-        pass
-    else:
+    entries = list(target.iterdir())
+    visible = [entry for entry in entries if entry.name != "assets"]
+    if visible:
         raise _error(409, "FOLDER_NOT_EMPTY", f"folder is not empty: {rel}")
+
+    assets_dir = target / "assets"
+    if assets_dir.is_dir():
+        try:
+            shutil.rmtree(assets_dir)
+        except OSError as exc:
+            raise _error(400, "BAD_REQUEST", str(exc)) from exc
 
     try:
         target.rmdir()

@@ -71,7 +71,7 @@ def _nodes(connection: sqlite3.Connection, ids: set[int] | list[int]) -> dict[in
     tags = _tags(connection, ids)
 
     rows = connection.execute(
-        f"SELECT id, title, path FROM documents WHERE id IN ({ph})",
+        f"SELECT id, title, path, note_id FROM documents WHERE id IN ({ph})",
         values,
     ).fetchall()
 
@@ -80,6 +80,7 @@ def _nodes(connection: sqlite3.Connection, ids: set[int] | list[int]) -> dict[in
             "id": int(row["id"]),
             "title": row["title"],
             "path": row["path"],
+            "note_id": row["note_id"],
             "tags": tags.get(int(row["id"]), []),
             "degree": degrees.get(int(row["id"]), 0),
             "kind": "doc",
@@ -96,7 +97,7 @@ def _edges(connection: sqlite3.Connection, ids: set[int] | list[int]) -> list[di
     rows = connection.execute(
         f"""
         SELECT source_doc_id AS source, target_doc_id AS target,
-               COUNT(*) AS weight, MIN(kind) AS kind, MIN(anchor_raw) AS anchor
+               COUNT(*) AS weight
           FROM links
          WHERE resolved = 1 AND target_doc_id IS NOT NULL
            AND source_doc_id IN ({ph}) AND target_doc_id IN ({ph})
@@ -109,10 +110,9 @@ def _edges(connection: sqlite3.Connection, ids: set[int] | list[int]) -> list[di
         {
             "source": int(row["source"]),
             "target": int(row["target"]),
-            "kind": row["kind"],
+            "kind": "markdown",
             "weight": int(row["weight"]),
             "resolved": True,
-            "anchor": row["anchor"],
         }
         for row in rows
     ]
@@ -128,7 +128,7 @@ def _unresolved(
     ph = _placeholders(len(values))
     rows = connection.execute(
         f"""
-        SELECT id, source_doc_id, target_raw, anchor_raw
+        SELECT id, source_doc_id, target_raw
           FROM links
          WHERE resolved = 0 AND source_doc_id IN ({ph})
         """,
@@ -144,6 +144,7 @@ def _unresolved(
                 "id": ghost_id,
                 "title": row["target_raw"],
                 "path": "",
+                "note_id": None,
                 "tags": [],
                 "degree": 1,
                 "kind": "unresolved",
@@ -153,10 +154,9 @@ def _unresolved(
             {
                 "source": int(row["source_doc_id"]),
                 "target": ghost_id,
-                "kind": "wiki",
+                "kind": "markdown",
                 "weight": 1,
                 "resolved": False,
-                "anchor": row["anchor_raw"],
             }
         )
     return nodes, edges
@@ -174,40 +174,36 @@ def local_graph(
     if not center:
         return None
 
-    depth = max(1, min(int(depth), 3))
+    depth = max(0, min(int(depth), 50))
     limit = max(1, min(int(limit), 5000))
 
     visited: set[int] = {int(center_id)}
     frontier: set[int] = {int(center_id)}
+    traversed: set[tuple[int, int]] = set()
     truncated = False
 
-    for _ in range(depth):
-        if not frontier:
+    level = 0
+    while frontier:
+        if depth > 0 and level >= depth:
             break
+        level += 1
         values = list(frontier)
         ph = _placeholders(len(values))
         neighbors: set[int] = set()
 
         for row in connection.execute(
             f"""
-            SELECT target_doc_id
+            SELECT source_doc_id, target_doc_id
               FROM links
              WHERE resolved = 1 AND target_doc_id IS NOT NULL
                AND source_doc_id IN ({ph})
             """,
             values,
         ).fetchall():
-            neighbors.add(int(row["target_doc_id"]))
-
-        for row in connection.execute(
-            f"""
-            SELECT source_doc_id
-              FROM links
-             WHERE resolved = 1 AND target_doc_id IN ({ph})
-            """,
-            values,
-        ).fetchall():
-            neighbors.add(int(row["source_doc_id"]))
+            source = int(row["source_doc_id"])
+            target = int(row["target_doc_id"])
+            neighbors.add(target)
+            traversed.add((source, target))
 
         neighbors -= visited
         remaining = limit - len(visited)
@@ -220,7 +216,11 @@ def local_graph(
 
     nodes_map = _nodes(connection, visited)
     nodes = sorted(nodes_map.values(), key=lambda item: (-item["degree"], item["id"]))
-    edges = _edges(connection, visited)
+    edges = [
+        edge
+        for edge in _edges(connection, visited)
+        if (int(edge["source"]), int(edge["target"])) in traversed
+    ]
 
     if include_unresolved:
         ghost_nodes, ghost_edges = _unresolved(connection, visited)
@@ -282,7 +282,7 @@ def global_graph(
 
     rows = connection.execute(
         f"""
-        SELECT d.id, d.title, d.path,
+        SELECT d.id, d.title, d.path, d.note_id,
                (SELECT COUNT(*)
                   FROM links l
                  WHERE l.resolved = 1

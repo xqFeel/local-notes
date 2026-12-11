@@ -1,18 +1,25 @@
 from __future__ import annotations
 
 import mimetypes
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
 from app.config import get_settings
 from app.vault import writer
 from app.vault.paths import PathError, ensure_markdown_path, normalize_rel_path, resolve_in_vault
 
 router = APIRouter(tags=["assets"])
+
+
+class RevealRequest(BaseModel):
+    path: str
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -50,6 +57,37 @@ async def upload_asset(
         "url": f"/api/assets?path={quote(destination_rel)}",
         "size": len(data),
     }
+
+
+@router.post("/assets/reveal")
+def reveal_asset(payload: RevealRequest) -> dict[str, bool]:
+    settings = get_settings()
+    try:
+        rel = normalize_rel_path(payload.path)
+        target = resolve_in_vault(settings.vault, rel)
+    except PathError as exc:
+        raise _error(403, "PATH_OUTSIDE_VAULT", str(exc)) from exc
+
+    if not target.exists():
+        raise _error(404, "NOT_FOUND", f"asset not found: {rel}")
+
+    try:
+        if sys.platform.startswith("win"):
+            if target.is_file():
+                subprocess.Popen(["explorer", "/select,", str(target)])
+            else:
+                subprocess.Popen(["explorer", str(target)])
+        elif sys.platform == "darwin":
+            if target.is_file():
+                subprocess.Popen(["open", "-R", str(target)])
+            else:
+                subprocess.Popen(["open", str(target)])
+        else:
+            folder = target if target.is_dir() else target.parent
+            subprocess.Popen(["xdg-open", str(folder)])
+    except OSError as exc:
+        raise _error(500, "REVEAL_FAILED", str(exc)) from exc
+    return {"opened": True}
 
 
 @router.get("/assets")

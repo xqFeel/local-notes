@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
 
-$port = if ($env:NOTES_PORT) { $env:NOTES_PORT } else { "8787" }
+$port = if ($env:NOTES_PORT) { $env:NOTES_PORT } else { "9777" }
 $backendUrl = if ($env:NOTES_BACKEND_URL) { $env:NOTES_BACKEND_URL } else { "http://127.0.0.1:$port" }
 $env:NOTES_BACKEND_URL = $backendUrl
 

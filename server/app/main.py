@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.api import assets, docs, files, folders, graph, health, search, tags, themes, tree
+from app.api import assets, docs, files, folders, graph, health, search, stats, tags, themes, tree
 from app.api import index as index_api
 from app.api import settings as settings_api
 from app.api import ws as ws_api
@@ -101,6 +101,7 @@ def create_app() -> FastAPI:
     application.include_router(tags.router, prefix="/api")
     application.include_router(docs.router, prefix="/api")
     application.include_router(graph.router, prefix="/api")
+    application.include_router(stats.router, prefix="/api")
     application.include_router(themes.router, prefix="/api")
     application.include_router(ws_api.router)
 
@@ -138,7 +139,7 @@ def create_app() -> FastAPI:
                 "version": __version__,
                 "message": (
                     "web/dist not found. Run `npm run build` in web/, "
-                    "or use the Vite dev server on port 9876."
+                    "or use the Vite dev server on port 9888."
                 ),
             }
 

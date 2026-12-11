@@ -13,6 +13,7 @@ const props = withDefaults(
     conflict?: boolean
     hasSaved?: boolean
     canDownload?: boolean
+    hasAttachments?: boolean
   }>(),
   {
     dirty: false,
@@ -20,6 +21,7 @@ const props = withDefaults(
     conflict: false,
     hasSaved: false,
     canDownload: true,
+    hasAttachments: false,
   },
 )
 
@@ -28,6 +30,7 @@ const emit = defineEmits<{
   'edit-title': []
   download: []
   rename: []
+  attachments: []
   delete: []
 }>()
 
@@ -45,9 +48,10 @@ function hideMore() {
   ;(more.value as unknown as { hide: () => void } | null)?.hide()
 }
 
-function run(action: 'rename' | 'delete') {
+function run(action: 'rename' | 'attachments' | 'delete') {
   hideMore()
   if (action === 'rename') emit('rename')
+  else if (action === 'attachments') emit('attachments')
   else emit('delete')
 }
 </script>
@@ -123,6 +127,9 @@ function run(action: 'rename' | 'delete') {
         <template #popper>
           <div class="topbar-menu">
             <button type="button" @click="run('rename')">重命名</button>
+            <button v-if="hasAttachments" type="button" @click="run('attachments')">
+              显示相关附件
+            </button>
             <div class="topbar-menu-divider" />
             <button type="button" class="danger" @click="run('delete')">删除</button>
           </div>
@@ -204,19 +211,25 @@ function run(action: 'rename' | 'delete') {
 }
 
 .status-dot {
-  width: 0.5rem;
-  height: 0.5rem;
+  width: 0.625rem;
+  height: 0.625rem;
   flex: none;
   border-radius: 50%;
-  background: var(--text-faint);
+  background: var(--success);
+  transition:
+    background 160ms ease,
+    box-shadow 160ms ease;
 }
 
 .dot-clean {
-  background: var(--text-faint);
+  background: var(--success);
 }
 
 .dot-dirty {
-  background: var(--warning);
+  background: radial-gradient(circle at 35% 35%, #ffb3b3, #e5484d 72%);
+  box-shadow:
+    0 0 0 3px rgb(229 72 77 / 14%),
+    0 0 9px rgb(229 72 77 / 55%);
 }
 
 .dot-saved {
@@ -228,7 +241,10 @@ function run(action: 'rename' | 'delete') {
 }
 
 .dot-saving {
-  background: var(--accent);
+  background: radial-gradient(circle at 35% 35%, #ffb3b3, #e5484d 72%);
+  box-shadow:
+    0 0 0 3px rgb(229 72 77 / 14%),
+    0 0 9px rgb(229 72 77 / 55%);
   animation: dot-pulse 1s ease-in-out infinite;
 }
 

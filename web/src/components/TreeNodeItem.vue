@@ -4,7 +4,10 @@ import { computed, nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
+import { confirmAction } from '@/composables/confirm'
+import { notice } from '@/composables/notice'
 import { useTreeStore, type TreeNode } from '@/stores/tree'
+import { normalizeEntryName } from '@/utils/names'
 
 defineOptions({ name: 'TreeNodeItem' })
 
@@ -84,7 +87,15 @@ function targetPath(name: string): string {
 
 async function commitRename() {
   if (busy.value || !renaming.value) return
-  const name = renameValue.value.trim()
+  const normalized = normalizeEntryName(
+    renameValue.value,
+    props.node.type === 'dir' ? 'folder' : 'doc',
+  )
+  if (normalized.error) {
+    notice.error(normalized.error)
+    return
+  }
+  const name = normalized.name
   if (!name || name === props.node.name) {
     cancelRename()
     return
@@ -114,7 +125,7 @@ async function commitRename() {
       void router.push({ name: 'document', params: { pathMatch: next.split('/') } })
     }
   } catch (error) {
-    window.alert(error instanceof Error ? error.message : '重命名失败')
+    notice.error(error instanceof Error ? error.message : '重命名失败')
   } finally {
     busy.value = false
   }
@@ -122,7 +133,13 @@ async function commitRename() {
 
 async function deleteItem() {
   hideMenu()
-  if (!window.confirm(`删除 ${props.node.name}？此操作不可撤销。`)) return
+  const confirmed = await confirmAction({
+    title: '删除',
+    message: `删除 ${props.node.name}？此操作不可撤销。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!confirmed) return
   busy.value = true
   try {
     await api.del(
@@ -139,7 +156,7 @@ async function deleteItem() {
       void router.push('/doc')
     }
   } catch (error) {
-    window.alert(error instanceof Error ? error.message : '删除失败')
+    notice.error(error instanceof Error ? error.message : '删除失败')
   } finally {
     busy.value = false
   }

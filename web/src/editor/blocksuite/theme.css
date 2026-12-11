@@ -51,12 +51,29 @@
   background: var(--bg);
 }
 
+/* Keep code blocks and previews aligned with the text column. */
+.bs-editor-host .affine-code-block-container,
+.bs-editor-host .affine-code-block-preview {
+  text-align: left;
+}
+
+/* Keep page images aligned with the text column. */
+.bs-editor-host affine-page-image {
+  align-items: flex-start;
+}
+
 /* Use the available width and keep the right gutter for the outline rail. */
 .bs-editor-host .affine-page-root-block-container {
-  width: 100%;
-  max-width: 100%;
-  margin-left: 0;
-  margin-right: 0;
-  padding-left: 80px;
-  padding-right: calc(clamp(24px, 2vw, 30px) + clamp(16px, 2vw, 24px) + 15px);
+  width: auto;
+  max-width: none;
+  height: 100%;
+  min-height: 100%;
+  margin-top: 0;
+  margin-left: 80px;
+  margin-right: calc(clamp(24px, 2vw, 30px) + clamp(16px, 2vw, 24px) + 15px);
+  padding-top: 20px;
+  padding-right: 0;
+  padding-bottom: 0;
+  padding-left: 0;
+  box-sizing: border-box;
 }

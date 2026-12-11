@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import os
+import re
+import shutil
+import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -47,6 +51,84 @@ def _markdown_target(raw: str) -> tuple[str, Path]:
     except PathError as exc:
         raise _error(403, "PATH_OUTSIDE_VAULT", str(exc)) from exc
     return rel, target
+
+
+NOTE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def _with_note_id(content: str) -> str:
+    match = re.match(r"^---\r?\n([\s\S]*?)\r?\n(---|\.\.\.)(\r?\n|$)", content)
+    if not match:
+        return f"---\nnote_id: {uuid.uuid4()}\n---\n{content}"
+
+    lines = match.group(1).splitlines()
+    for line in lines:
+        key, _, value = line.partition(":")
+        if key.strip() == "note_id" and NOTE_ID_RE.fullmatch(value.strip().strip("\"'")):
+            return content
+
+    note_id = str(uuid.uuid4())
+    body = "\n".join([f"note_id: {note_id}", *lines])
+    return f"---\n{body}\n{match.group(2)}{match.group(3)}{content[match.end():]}"
+
+
+ASSET_LINK_RE = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^)\s]+))\)")
+
+
+def _referenced_assets(note: Path, content: str) -> list[Path]:
+    assets_dir = (note.parent / "assets").resolve()
+    found: list[Path] = []
+    for match in ASSET_LINK_RE.finditer(content):
+        raw = (match.group(1) or match.group(2) or "").strip()
+        raw = raw.split("#", 1)[0]
+        if not raw or raw.startswith(("http://", "https://", "mailto:", "data:")):
+            continue
+        if raw.lower().endswith((".md", ".markdown")):
+            continue
+        target = Path(unquote(raw))
+        if not target.is_absolute():
+            target = note.parent / target
+        try:
+            resolved = target.resolve()
+        except OSError:
+            continue
+        if not resolved.is_relative_to(assets_dir):
+            continue
+        if resolved.is_file():
+            found.append(resolved)
+    return found
+
+
+def _asset_used_elsewhere(vault: Path, asset: Path) -> bool:
+    name = asset.name
+    for path in vault.rglob("*"):
+        if path.suffix.lower() not in (".md", ".markdown") or not path.is_file():
+            continue
+        try:
+            if name in path.read_text(encoding="utf-8", errors="ignore"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _cleanup_assets(note: Path, content: str) -> None:
+    settings = get_settings()
+    vault = settings.vault.resolve()
+    assets = _referenced_assets(note, content)
+    for asset in assets:
+        if not asset.exists() or _asset_used_elsewhere(vault, asset):
+            continue
+        try:
+            asset.unlink()
+        except OSError:
+            continue
+    assets_dir = note.parent / "assets"
+    if assets_dir.is_dir():
+        try:
+            assets_dir.rmdir()
+        except OSError:
+            pass
 
 
 def _payload(rel: str, target: Path, text: str) -> dict[str, Any]:
@@ -105,8 +187,9 @@ def create_file(payload: FileCreate) -> dict[str, Any]:
     if target.exists():
         raise _error(409, "CONFLICT", f"file already exists: {rel}")
 
-    writer.atomic_write_text(target, payload.content)
-    return _payload(rel, target, payload.content)
+    content = _with_note_id(payload.content)
+    writer.atomic_write_text(target, content)
+    return _payload(rel, target, content)
 
 
 @router.post("/files/rename")
@@ -132,4 +215,9 @@ def delete_file(path: str = Query(...)) -> None:
     if not target.is_file():
         raise _error(400, "BAD_REQUEST", f"not a file: {rel}")
 
+    try:
+        content = target.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        content = ""
     target.unlink()
+    _cleanup_assets(target, content)

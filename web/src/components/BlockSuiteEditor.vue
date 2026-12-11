@@ -6,9 +6,11 @@ import '@/editor/blocksuite/theme.css'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { TextSelection } from '@blocksuite/std'
+import { RefNodeSlotsProvider } from '@blocksuite/affine-inline-reference'
 
 import { api } from '@/api/client'
-import type { DocumentSession, WikiLinkParts } from '@/editor/blocksuite/document'
+import DocumentCardPopover from '@/components/DocumentCardPopover.vue'
+import type { DocumentSession } from '@/editor/blocksuite/document'
 import { relativeAssetPath } from '@/utils/paths'
 
 type DocumentModule = typeof import('@/editor/blocksuite/document')
@@ -38,8 +40,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:markdown': [markdown: string]
-  'open-wiki-link': [link: WikiLinkParts]
-  'block-key-change': [key: string | null]
+  edit: []
   ready: []
   error: [message: string]
 }>()
@@ -53,8 +54,8 @@ let buildToken = 0
 let session: DocumentSession | null = null
 let editor: HTMLElement | null = null
 let disposables: Array<{ dispose: () => void }> = []
-let hostClickHandler: ((event: MouseEvent) => void) | null = null
 let hostInputHandler: (() => void) | null = null
+let hostEditHandler: (() => void) | null = null
 let hostPasteHandler: ((event: ClipboardEvent) => void) | null = null
 let hostDropHandler: ((event: DragEvent) => void) | null = null
 let hostDragOverHandler: ((event: DragEvent) => void) | null = null
@@ -66,14 +67,26 @@ let documentDragOverHandler: ((event: DragEvent) => void) | null = null
 let documentDragEndHandler: (() => void) | null = null
 let dragGuide: HTMLDivElement | null = null
 let draggingBlock = false
-let selectionHandler: (() => void) | null = null
-let selectionTimer: number | undefined
-let lastBlockKey: string | null = null
 let userEdited = false
 let exportTimer: number | undefined
 let lastExported = ''
 let lastPath = ''
 let lastTitle = ''
+
+const cardOpen = ref(false)
+const cardX = ref(0)
+const cardY = ref(0)
+const cardRefId = ref('')
+const emptyGuideHidden = ref(false)
+const guideLeft = ref(80)
+const guideTop = ref(80)
+
+const isEmptyDoc = computed(() => {
+  const body = props.markdown
+    .replace(/^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/, '')
+    .trim()
+  return !body
+})
 
 const resolvedTitle = computed(() => {
   const explicit = props.title.trim()
@@ -108,18 +121,14 @@ function destroySession() {
   }
   disposables = []
 
-  if (hostClickHandler) {
-    host.value?.removeEventListener('click', hostClickHandler, true)
-    hostClickHandler = null
-  }
   if (hostInputHandler) {
     host.value?.removeEventListener('pointerdown', hostInputHandler, true)
     host.value?.removeEventListener('keydown', hostInputHandler, true)
     hostInputHandler = null
   }
-  if (selectionHandler) {
-    document.removeEventListener('selectionchange', selectionHandler)
-    selectionHandler = null
+  if (hostEditHandler) {
+    host.value?.removeEventListener('beforeinput', hostEditHandler, true)
+    hostEditHandler = null
   }
   if (hostPasteHandler) {
     host.value?.removeEventListener('paste', hostPasteHandler, true)
@@ -158,7 +167,6 @@ function destroySession() {
     documentDragEndHandler = null
   }
   hideDragGuide()
-  window.clearTimeout(selectionTimer)
 
   editor?.remove()
   editor = null
@@ -200,10 +208,29 @@ async function emitExport() {
   }
 }
 
+async function loadReferences(): Promise<Array<{ note_id: string; path: string; title: string }>> {
+  try {
+    const data = await api.get<{
+      items: Array<{ note_id: string; path: string; title: string }>
+    }>('/docs/refs')
+    return data.items
+  } catch {
+    return []
+  }
+}
+
+function openReferenceCard(pageId: string, event?: MouseEvent) {
+  cardRefId.value = pageId
+  cardX.value = event?.clientX ?? window.innerWidth / 2
+  cardY.value = event?.clientY ?? 160
+  cardOpen.value = true
+}
+
 async function rebuild(markdown: string) {
   const token = ++buildToken
   destroySession()
   userEdited = false
+  emptyGuideHidden.value = false
   status.value = 'loading'
   errorMessage.value = ''
 
@@ -211,10 +238,12 @@ async function rebuild(markdown: string) {
     const runtime = await loadRuntime()
     if (token !== buildToken) return
 
+    const references = await loadReferences()
     const next = await runtime.documentModule.createDocumentSession(
       markdown,
       props.path,
       resolvedTitle.value,
+      references,
     )
     if (token !== buildToken) {
       next.dispose()
@@ -239,18 +268,26 @@ async function rebuild(markdown: string) {
     host.value?.appendChild(viewport)
     editor = next.host
 
-    if (host.value) {
-      hostClickHandler = handleHostClick
-      host.value.addEventListener('click', hostClickHandler, true)
+    const refSlots = next.std.getOptional(RefNodeSlotsProvider)
+    if (refSlots) {
+      const subscription = refSlots.docLinkClicked.subscribe((payload) => {
+        openReferenceCard(payload.pageId, payload.event)
+      })
+      disposables.push({ dispose: () => subscription.unsubscribe() })
+    }
 
+    if (host.value) {
       hostInputHandler = () => {
         userEdited = true
       }
+      hostEditHandler = () => {
+        userEdited = true
+        emptyGuideHidden.value = true
+        emit('edit')
+      }
       host.value.addEventListener('pointerdown', hostInputHandler, true)
       host.value.addEventListener('keydown', hostInputHandler, true)
-
-      selectionHandler = handleSelectionChange
-      document.addEventListener('selectionchange', selectionHandler)
+      host.value.addEventListener('beforeinput', hostEditHandler, true)
 
       hostPasteHandler = handlePaste
       hostDropHandler = handleDrop
@@ -272,10 +309,12 @@ async function rebuild(markdown: string) {
       document.addEventListener('dragover', documentDragOverHandler, true)
       document.addEventListener('dragend', documentDragEndHandler, true)
     }
-    lastBlockKey = null
-    emit('block-key-change', null)
     status.value = 'ready'
     emit('ready')
+    window.setTimeout(updateGuidePosition, 0)
+    if (props.autofocus && isEmptyDoc.value) {
+      window.setTimeout(() => focusEditorStart(false), 0)
+    }
   } catch (error) {
     if (token !== buildToken) return
     destroySession()
@@ -422,11 +461,31 @@ function handleBlockDragOver(event: DragEvent) {
     | { dragging?: boolean }
     | null
   if (!draggingBlock && !widget?.dragging) return
+  const container = host.value.querySelector<HTMLElement>(
+    '.affine-page-root-block-container',
+  )
+  const bounds = container?.getBoundingClientRect()
+  if (
+    !container ||
+    !bounds ||
+    event.clientX < bounds.left ||
+    event.clientX > bounds.right ||
+    event.clientY < bounds.top ||
+    event.clientY > bounds.bottom
+  ) {
+    hideDragGuide()
+    return
+  }
   const target = document.elementFromPoint(event.clientX, event.clientY)
   let block = target?.closest<HTMLElement>('[data-block-id]') ?? null
-  if (!block || block.tagName === 'AFFINE-NOTE' || !host.value.contains(block)) {
+  if (
+    !block ||
+    block.tagName === 'AFFINE-NOTE' ||
+    !host.value.contains(block) ||
+    !container.contains(block)
+  ) {
     const candidates = Array.from(
-      host.value.querySelectorAll<HTMLElement>('[data-block-id]'),
+      container.querySelectorAll<HTMLElement>('[data-block-id]'),
     ).filter(
       (element) =>
         element.tagName !== 'AFFINE-NOTE' &&
@@ -448,7 +507,7 @@ function handleBlockDragOver(event: DragEvent) {
         return distance < closestDistance ? element : closest
       }, null)
   }
-  if (!block || !host.value.contains(block)) {
+  if (!block || !host.value.contains(block) || !container.contains(block)) {
     hideDragGuide()
     return
   }
@@ -469,61 +528,8 @@ function endBlockDrag() {
   hideDragGuide()
 }
 
-function handleSelectionChange() {
-  if (!session) return
-  window.clearTimeout(selectionTimer)
-  selectionTimer = window.setTimeout(() => {
-    const id = currentBlockId()
-    const model = id
-      ? (session?.store.getModelById(id) as { props?: { text?: BlockText } } | null)
-      : null
-    const text = model?.props?.text?.toString() ?? ''
-    const key = /\^([A-Za-z0-9-]+)\s*$/.exec(text)?.[1] ?? null
-    if (key === lastBlockKey) return
-    lastBlockKey = key
-    emit('block-key-change', key)
-  }, 60)
-}
-
-function parseWikiHref(href: string): WikiLinkParts | null {
-  if (!href.startsWith('wiki:')) return null
-  let inner: string
-  try {
-    inner = decodeURIComponent(href.slice('wiki:'.length))
-  } catch {
-    inner = href.slice('wiki:'.length)
-  }
-  if (!inner.trim()) return null
-  const [beforeAlias, aliasPart] = inner.split('|', 2)
-  const alias = aliasPart?.trim() || null
-  const hash = beforeAlias.indexOf('#')
-  return {
-    inner,
-    target: (hash >= 0 ? beforeAlias.slice(0, hash) : beforeAlias).trim(),
-    anchor: hash >= 0 ? beforeAlias.slice(hash + 1).trim() : '',
-    alias,
-  }
-}
-
-function handleHostClick(event: MouseEvent) {
-  const target = event.target
-  if (!(target instanceof Element)) return
-
-  const href = target.closest('a')?.getAttribute('href') ?? ''
-  if (!href.startsWith('wiki:')) return
-
-  const link = parseWikiHref(href)
-  if (!link) return
-
-  event.preventDefault()
-  event.stopPropagation()
-  emit('open-wiki-link', link)
-}
-
 interface BlockText {
-  length: number
   toString: () => string
-  insert: (content: string, index: number) => void
 }
 
 function currentBlockId(): string | null {
@@ -533,43 +539,6 @@ function currentBlockId(): string | null {
   const active = document.activeElement
   if (!(active instanceof Element)) return null
   return active.closest('[data-block-id]')?.getAttribute('data-block-id') ?? null
-}
-
-function randomBlockKey(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(4))
-  const suffix = Array.from(bytes)
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('')
-  return `blk-${suffix}`
-}
-
-/**
- * Return the current block's `^block-key`, appending a fresh one when the
- * block has no key yet. The key stays in the Markdown body so links survive
- * a round-trip; the block id itself is not persisted.
- */
-function ensureBlockKey(): string | null {
-  if (!session) return null
-  const blockId = currentBlockId()
-  if (!blockId) return null
-
-  const model = session.store.getModelById(blockId) as
-    | { props?: { text?: BlockText } }
-    | null
-  const text = model?.props?.text
-  if (!text) return null
-
-  const current = text.toString()
-  const existing = /\^([A-Za-z0-9-]+)\s*$/.exec(current)
-  if (existing) return existing[1]
-
-  const key = randomBlockKey()
-  userEdited = true
-  session.store.transact(() => {
-    text.insert(` ^${key}`, text.length)
-  })
-  scheduleExport()
-  return key
 }
 
 interface BlockItem {
@@ -617,33 +586,30 @@ function getOutlinePositions(): Array<{ level: number; text: string; top: number
     }))
 }
 
+function updateGuidePosition() {
+  if (!host.value) return
+  const target = host.value.querySelector<HTMLElement>('.inline-editor')
+  if (!target) return
+  const hostRect = host.value.getBoundingClientRect()
+  const rect = target.getBoundingClientRect()
+  guideLeft.value = Math.max(8, rect.left - hostRect.left - 28)
+  guideTop.value = Math.max(8, rect.top - hostRect.top + rect.height + 8)
+}
+
+function focusEditorStart(hideGuide = true) {
+  if (hideGuide) emptyGuideHidden.value = true
+  const root =
+    editor?.querySelector<HTMLElement>('affine-page-root') ??
+    document.querySelector<HTMLElement>('affine-page-root')
+  window.setTimeout(() => root?.focus(), 0)
+}
+
 function highlightBlock(el: HTMLElement) {
   el.classList.add('bs-anchor-highlight')
   el.scrollIntoView({ block: 'center', behavior: 'smooth' })
   window.setTimeout(() => {
     el.classList.remove('bs-anchor-highlight')
   }, 2200)
-}
-
-async function scrollToAnchor(rawAnchor: string): Promise<boolean> {
-  if (!session || !rawAnchor) return false
-  const items = blockItems()
-  if (!items.length) return false
-
-  const anchor = rawAnchor.trim()
-  const found = anchor.startsWith('^')
-    ? items.find((item) => item.text.includes(anchor))
-    : (() => {
-        const target = anchor.replace(/^#+\s*/, '').trim()
-        return (
-          items.find((item) => item.text.trim() === target) ??
-          items.find((item) => item.text.includes(target))
-        )
-      })()
-
-  if (!found) return false
-  highlightBlock(found.el)
-  return true
 }
 
 async function scrollToLine(lineNumber: number): Promise<boolean> {
@@ -709,9 +675,18 @@ watch(
   ([, markdown]) => reload(markdown),
 )
 
+function handleWindowResize() {
+  if (isEmptyDoc.value && !emptyGuideHidden.value) updateGuidePosition()
+}
+
+onMounted(() => {
+  window.addEventListener('resize', handleWindowResize)
+})
+
 onBeforeUnmount(() => {
   mounted = false
   buildToken += 1
+  window.removeEventListener('resize', handleWindowResize)
   destroySession()
 })
 
@@ -720,14 +695,12 @@ defineExpose({
   error: errorMessage,
   reload: () => rebuild(props.markdown),
   exportMarkdown: exportCurrent,
-  ensureBlockKey,
   currentBlockId,
-  scrollToAnchor,
   scrollToLine,
   getScrollContainer,
   getOutlinePositions,
   focus: () => {
-    editor?.querySelector<HTMLElement>('.affine-page-root')?.focus()
+    editor?.querySelector<HTMLElement>('affine-page-root')?.focus()
   },
 })
 </script>
@@ -735,6 +708,21 @@ defineExpose({
 <template>
   <div class="bs-editor">
     <div ref="host" class="bs-editor-host" />
+    <div
+      v-if="status === 'ready' && isEmptyDoc && !emptyGuideHidden"
+      class="bs-empty-guide"
+      :style="{ left: `${guideLeft}px`, top: `${guideTop}px` }"
+    >
+      <span class="bs-empty-guide-title">快来撰写你的文档吧 ✨</span>
+      <span class="bs-empty-guide-hint">直接输入，或输入 / 唤起命令</span>
+    </div>
+    <DocumentCardPopover
+      :open="cardOpen"
+      :x="cardX"
+      :y="cardY"
+      :ref-id="cardRefId"
+      @close="cardOpen = false"
+    />
 
     <div v-if="status !== 'ready'" class="bs-editor-state" role="status">
       <p v-if="status === 'loading'" class="bs-editor-state-text">正在加载编辑器…</p>
@@ -772,6 +760,65 @@ defineExpose({
 
 .bs-editor-host :deep(doc-title) {
   display: block;
+}
+
+.bs-empty-guide {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.62rem 0.9rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.75rem;
+  background: var(--bg-elevated);
+  color: var(--text);
+  text-align: left;
+  pointer-events: none;
+  box-shadow: 0 8px 22px rgb(0 0 0 / 10%);
+  animation: bs-guide-blink 1.9s ease-in-out infinite;
+}
+
+.bs-empty-guide::after {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 22px;
+  width: 12px;
+  height: 12px;
+  border-top-left-radius: 2px;
+  background: var(--bg-elevated);
+  border-left: 1px solid var(--border-strong);
+  border-top: 1px solid var(--border-strong);
+  transform: rotate(45deg);
+}
+
+.bs-empty-guide-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.bs-empty-guide-hint {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+@keyframes bs-guide-blink {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bs-empty-guide {
+    animation: none;
+    opacity: 1;
+  }
 }
 
 .bs-editor-state {

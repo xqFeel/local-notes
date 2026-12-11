@@ -17,7 +17,7 @@ def graph(
     scope: str = Query("global", pattern="^(global|local)$"),
     doc: int | None = Query(default=None),
     path: str | None = Query(default=None),
-    depth: int = Query(1, ge=1, le=3),
+    depth: int = Query(1, ge=0, le=50),
     limit: int = Query(2000, ge=1, le=5000),
     tag: str | None = Query(default=None),
     folder: str | None = Query(default=None),

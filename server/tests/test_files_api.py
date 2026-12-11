@@ -39,9 +39,8 @@ def test_full_tree(client) -> None:
     assert nodes[0]["type"] == "dir"
 
     work_children = nodes[0]["children"]
-    assert [child["name"] for child in work_children] == ["assets", "项目.md"]
-    assert work_children[0]["children"] == []
-    assert work_children[1]["is_markdown"] is True
+    assert [child["name"] for child in work_children] == ["项目.md"]
+    assert work_children[0]["is_markdown"] is True
 
 
 def test_single_level_tree(client) -> None:
@@ -50,7 +49,7 @@ def test_single_level_tree(client) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["path"] == "工作"
-    assert [node["name"] for node in body["nodes"]] == ["assets", "项目.md"]
+    assert [node["name"] for node in body["nodes"]] == ["项目.md"]
 
 
 def test_tree_rejects_traversal(client) -> None:
@@ -93,7 +92,9 @@ def test_create_rename_delete(client) -> None:
 
     created = test_client.post("/api/files", json={"path": "新笔记.md", "content": "# 新"})
     assert created.status_code == 201
-    assert (vault / "新笔记.md").read_text(encoding="utf-8") == "# 新"
+    created_text = (vault / "新笔记.md").read_text(encoding="utf-8")
+    assert created_text.startswith("---\nnote_id: ")
+    assert created_text.endswith("# 新")
 
     duplicate = test_client.post("/api/files", json={"path": "新笔记.md"})
     assert duplicate.status_code == 409
@@ -109,6 +110,20 @@ def test_create_rename_delete(client) -> None:
     deleted = test_client.delete("/api/files", params={"path": "归档/新笔记.md"})
     assert deleted.status_code == 204
     assert not (vault / "归档" / "新笔记.md").exists()
+
+
+def test_delete_document_removes_referenced_assets(client) -> None:
+    test_client, vault = client
+    asset = vault / "工作" / "assets" / "shot.png"
+    asset.write_bytes(b"png")
+    (vault / "工作" / "带图.md").write_text(
+        "![截图](assets/shot.png)\n", encoding="utf-8"
+    )
+
+    response = test_client.delete("/api/files", params={"path": "工作/带图.md"})
+    assert response.status_code == 204
+    assert not (vault / "工作" / "带图.md").exists()
+    assert not asset.exists()
 
 
 def test_rejects_non_markdown_and_traversal(client) -> None:

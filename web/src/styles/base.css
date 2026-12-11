@@ -27,6 +27,7 @@ html,
 body,
 #app {
   height: 100%;
+  overflow: hidden;
 }
 
 body {
@@ -236,6 +237,11 @@ button:disabled {
 .settings-list dd {
   margin: 0;
   word-break: break-all;
+}
+
+affine-drop-indicator {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .bs-drag-guide {

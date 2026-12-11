@@ -1,9 +1,33 @@
 import { CodeBlockPreviewExtension } from '@blocksuite/affine-block-code/code-preview-extension'
+import type { CodeBlockModel } from '@blocksuite/affine-model'
 import {
   ViewExtensionProvider,
   type ViewExtensionContext,
 } from '@blocksuite/affine-ext-loader'
-import { css, html, LitElement } from 'lit'
+import { css, html, LitElement, type TemplateResult } from 'lit'
+
+export const PREVIEW_LANGUAGES = new Set(['mermaid', 'html'])
+
+type CodePreviewRenderer = (model: CodeBlockModel) => TemplateResult<1>
+
+/**
+ * Register a native Code / Preview renderer for one code-block language.
+ * The toolbar toggle itself is AFFiNE's stock `preview-button` component.
+ */
+export function createCodePreviewProvider(
+  providerName: string,
+  language: string,
+  render: CodePreviewRenderer,
+) {
+  return class extends ViewExtensionProvider {
+    override name = providerName
+
+    override setup(context: ViewExtensionContext) {
+      super.setup(context)
+      context.register(CodeBlockPreviewExtension(language, render))
+    }
+  }
+}
 
 let mermaidRenderCount = 0
 
@@ -12,7 +36,7 @@ class MermaidCodePreview extends LitElement {
     :host {
       display: block;
       overflow: auto;
-      text-align: center;
+      text-align: left;
     }
 
     .preview-host svg {
@@ -136,20 +160,71 @@ if (!customElements.get('mermaid-code-preview')) {
  * `CodeBlockPreviewExtension`. The stock code toolbar then shows its own
  * Code/Preview button for mermaid blocks and controls the native preview area.
  */
-export class MermaidPreviewProvider extends ViewExtensionProvider {
-  override name = 'affine-mermaid-code-preview'
+export const MermaidPreviewProvider = createCodePreviewProvider(
+  'affine-mermaid-code-preview',
+  'mermaid',
+  model => html`
+    <mermaid-code-preview
+      .code=${model.props.text.toString()}
+    ></mermaid-code-preview>
+  `,
+)
 
-  override setup(context: ViewExtensionContext) {
-    super.setup(context)
-    context.register(
-      CodeBlockPreviewExtension(
-        'mermaid',
-        model => html`
-          <mermaid-code-preview
-            .code=${model.props.text.toString()}
-          ></mermaid-code-preview>
-        `,
-      ),
-    )
+class HtmlCodePreview extends LitElement {
+  static override styles = css`
+    :host {
+      display: block;
+      padding: 4px;
+    }
+
+    iframe {
+      display: block;
+      width: 100%;
+      height: 320px;
+      border: 1px solid var(--affine-border-color, #e3e3e6);
+      border-radius: 6px;
+      background: #fff;
+    }
+
+    .status {
+      color: var(--affine-text-secondary-color, #8e8d91);
+      font-size: var(--affine-font-xs, 12px);
+    }
+  `
+
+  static override properties = {
+    code: { type: String },
+  }
+
+  declare code: string
+
+  constructor() {
+    super()
+    this.code = ''
+  }
+
+  override render() {
+    const code = this.code.trim()
+    if (!code) {
+      return html`<div class="status">没有可预览内容</div>`
+    }
+    return html`<iframe
+      sandbox=""
+      referrerpolicy="no-referrer"
+      .srcdoc=${code}
+      title="HTML preview"
+    ></iframe>`
   }
 }
+
+if (!customElements.get('html-code-preview')) {
+  customElements.define('html-code-preview', HtmlCodePreview)
+}
+
+export const HtmlPreviewProvider = createCodePreviewProvider(
+  'affine-html-code-preview',
+  'html',
+  model => html`
+    <html-code-preview .code=${model.props.text.toString()}></html-code-preview>
+  `,
+)

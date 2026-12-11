@@ -11,15 +11,18 @@ def client(monkeypatch, tmp_path):
     vault = tmp_path / "vault"
     (vault / "工作").mkdir(parents=True)
     (vault / "工作" / "项目.md").write_text(
-        "---\ntags: [project]\n---\n# 项目\n\n"
-        "[[需求]] 和 [[需求#^blk-100]] 独特短语 #计划\n",
+        "---\nnote_id: project-0001\ntags: [project]\n---\n# 项目\n\n"
+        "[需求](需求.md) 和 [缺失](缺失.md) 独特短语 #计划\n",
         encoding="utf-8",
     )
     (vault / "工作" / "需求.md").write_text(
-        "# 需求\n\n## 设计\n\n需求内容\n\n块内容 ^blk-100\n",
+        "---\nnote_id: requirement-0002\n---\n# 需求\n\n## 设计\n\n需求内容\n",
         encoding="utf-8",
     )
-    (vault / "收件箱.md").write_text("[[项目]]\n", encoding="utf-8")
+    (vault / "收件箱.md").write_text(
+        "---\nnote_id: inbox-0003\n---\n[项目](工作/项目.md)\n",
+        encoding="utf-8",
+    )
 
     monkeypatch.setenv("NOTES_VAULT", str(vault))
     monkeypatch.setenv("NOTES_APP_DIR", str(tmp_path / "app"))
@@ -50,6 +53,7 @@ def test_search_endpoint(client) -> None:
     body = response.json()
     assert body["total"] >= 1
     assert any(item["path"] == "工作/项目.md" for item in body["items"])
+    assert any(item["note_id"] == "project-0001" for item in body["items"])
 
 
 def test_search_prefers_file_names(client) -> None:
@@ -80,7 +84,6 @@ def test_vault_switch_is_persisted_for_restart(client, tmp_path) -> None:
     assert response.status_code == 200
     assert response.json()["restart_required"] is True
 
-    # The running instance keeps its current vault until restart.
     assert client.get("/api/vault").json()["path"] != str(other)
     assert client.get("/api/settings").json()["vault_path"] != str(other)
 
@@ -99,51 +102,37 @@ def test_graph_endpoint(client) -> None:
     assert body["scope"] == "local"
     assert body["center"] > 0
     assert len(body["nodes"]) >= 2
+    assert any(node["note_id"] == "project-0001" for node in body["nodes"])
 
     missing = client.get("/api/graph", params={"scope": "local"})
     assert missing.status_code == 400
 
 
-def test_anchor_endpoints(client) -> None:
-    requirement = client.get("/api/docs/by-path", params={"path": "工作/需求.md"}).json()
-    doc_id = requirement["id"]
+def test_ref_and_excerpt_endpoints(client) -> None:
+    document = client.get("/api/docs/by-ref", params={"ref": "requirement-0002"})
+    assert document.status_code == 200
+    body = document.json()
+    assert body["path"] == "工作/需求.md"
+    assert body["note_id"] == "requirement-0002"
+    assert body["excerpt"].startswith("# 需求".replace("# ", "")) or "需求" in body["excerpt"]
 
-    resolved = client.get(
-        f"/api/docs/{doc_id}/resolve-anchor",
-        params={"anchor": "^blk-100"},
-    )
-    assert resolved.status_code == 200
-    body = resolved.json()
-    assert body["kind"] == "block"
-    assert body["resolved"] is True
-    assert body["line"] == 7
-    assert body["text"] == "块内容"
-
-    anchors = client.get(
-        f"/api/docs/{doc_id}/anchors",
-        params={"kind": "block"},
-    ).json()
-    assert any(item["key"] == "blk-100" for item in anchors["items"])
-
-    backlinks = client.get(f"/api/docs/{doc_id}/blocks/blk-100/backlinks")
-    assert backlinks.status_code == 200
-    assert any(item["path"] == "工作/项目.md" for item in backlinks.json()["items"])
+    refs = client.get("/api/docs/refs").json()["items"]
+    assert {item["note_id"] for item in refs} >= {
+        "project-0001",
+        "requirement-0002",
+        "inbox-0003",
+    }
 
     link = client.get(
         "/api/docs/resolve-link",
-        params={"source": "工作/项目.md", "target": "需求#^blk-100"},
+        params={"source": "工作/项目.md", "target": "需求.md"},
     )
     assert link.status_code == 200
     assert link.json()["resolved"] is True
     assert link.json()["path"] == "工作/需求.md"
-    assert link.json()["anchor"] == "^blk-100"
 
-    missing = client.get(
-        f"/api/docs/{doc_id}/resolve-anchor",
-        params={"anchor": "不存在"},
-    ).json()
-    assert missing["kind"] == "missing"
-    assert missing["resolved"] is False
+    missing = client.get("/api/docs/by-ref", params={"ref": "missing-ref"})
+    assert missing.status_code == 404
 
 
 def test_document_and_links_endpoints(client) -> None:
@@ -154,6 +143,9 @@ def test_document_and_links_endpoints(client) -> None:
     links = client.get(f"/api/docs/{doc_id}/links")
     assert links.status_code == 200
     assert any(item["path"] == "工作/需求.md" for item in links.json()["outgoing"])
+    assert any(
+        item["target_raw"] == "缺失.md" for item in links.json()["unresolved"]
+    )
 
     missing = client.get("/api/docs/99999")
     assert missing.status_code == 404

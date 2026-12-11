@@ -8,7 +8,7 @@ import { defineConfig, transformWithEsbuild, type Plugin } from 'vite'
 
 import { blocksuiteZh, blocksuiteZhEsbuild } from './vite-plugins/blocksuite-zh'
 
-const backendUrl = process.env.NOTES_BACKEND_URL ?? 'http://127.0.0.1:8787'
+const backendUrl = process.env.NOTES_BACKEND_URL ?? 'http://127.0.0.1:9777'
 const backendWsUrl = backendUrl.replace(/^http/, 'ws')
 
 /**
@@ -166,8 +166,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 1200,
   },
   preview: {
-    host: '127.0.0.1',
-    port: 9876,
+    host: '0.0.0.0',
+    port: 9888,
     strictPort: true,
     proxy: {
       '/api': { target: backendUrl, changeOrigin: true },
@@ -175,8 +175,8 @@ export default defineConfig({
     },
   },
   server: {
-    host: '127.0.0.1',
-    port: 9876,
+    host: '0.0.0.0',
+    port: 9888,
     strictPort: true,
     proxy: {
       '/api': {

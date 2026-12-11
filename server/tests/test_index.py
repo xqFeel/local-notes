@@ -14,27 +14,27 @@ def vault(tmp_path):
     (root / "工作").mkdir(parents=True)
     (root / "工作" / "项目.md").write_text(
         """---
+note_id: project-0001
 title: 项目笔记
 tags: [project]
 ---
 # 项目笔记
 
-参见 [[需求]]、[[需求#设计]]、[[需求#^blk-100]]、[[需求#不存在的锚点]]。
-本页链接 [[#项目笔记]]。
+参见 [需求](需求.md) 和 [缺失](缺失.md)。
 
 行内 #计划
 这是需要搜索的独特短语。
-
-块内容 ^blk-001
-重复块 ID ^blk-001
 """,
         encoding="utf-8",
     )
     (root / "工作" / "需求.md").write_text(
-        "# 需求\n\n## 设计\n\n需求内容 设计文档 #需求标签\n\n块内容 ^blk-100\n",
+        "---\nnote_id: requirement-0002\n---\n# 需求\n\n需求内容 设计文档 #需求标签\n",
         encoding="utf-8",
     )
-    (root / "收件箱.md").write_text("[[项目]] 指向项目\n", encoding="utf-8")
+    (root / "收件箱.md").write_text(
+        "---\nnote_id: inbox-0003\n---\n[项目](工作/项目.md) 指向项目\n",
+        encoding="utf-8",
+    )
     return root
 
 
@@ -44,7 +44,7 @@ def service(tmp_path, vault):
     return IndexService(tmp_path / "app" / "index" / "notes.db", vault, settings)
 
 
-def test_scan_builds_documents_links_and_tags(service, vault) -> None:
+def test_scan_builds_documents_links_and_tags(service) -> None:
     status = service.scan()
     assert status["state"] == "idle"
     assert status["processed"] == 3
@@ -59,34 +59,19 @@ def test_scan_builds_documents_links_and_tags(service, vault) -> None:
         project = repository.get_document_by_path(connection, "工作/项目.md")
         requirement = repository.get_document_by_path(connection, "工作/需求.md")
         assert project is not None and requirement is not None
+        assert project["note_id"] == "project-0001"
 
         links = repository.document_links(connection, project["id"])
         resolved = [item for item in links["outgoing"] if item["resolved"]]
-        assert {item["doc_id"] for item in resolved} == {project["id"], requirement["id"]}
-        assert links["unresolved"] == []
+        assert {item["doc_id"] for item in resolved} == {requirement["id"]}
+        assert len(links["unresolved"]) == 1
+        assert links["unresolved"][0]["target_raw"] == "缺失.md"
 
         incoming = repository.document_links(connection, requirement["id"])["incoming"]
         assert {item["doc_id"] for item in incoming} == {project["id"]}
 
-        by_anchor = {
-            item["anchor"]: item for item in links["outgoing"] if item["anchor"]
-        }
-        assert by_anchor["^blk-100"]["anchor_kind"] == "block"
-        assert by_anchor["^blk-100"]["anchor_resolved"] is True
-        assert by_anchor["^blk-100"]["anchor_line"] == 7
-
-        assert by_anchor["设计"]["anchor_kind"] == "heading"
-        assert by_anchor["设计"]["anchor_resolved"] is True
-        assert by_anchor["设计"]["anchor_line"] == 3
-
-        assert by_anchor["不存在的锚点"]["anchor_kind"] == "missing"
-        assert by_anchor["不存在的锚点"]["anchor_resolved"] is False
-        assert by_anchor["项目笔记"]["anchor_kind"] == "heading"
-        assert by_anchor["项目笔记"]["anchor_line"] == 5
-
         assert set(project["tags"]) == {"project", "计划"}
         assert requirement["tags"] == ["需求标签"]
-        assert project["warnings"][0]["code"] == "duplicate_block_id"
     finally:
         connection.close()
 
@@ -117,9 +102,13 @@ def test_search_and_tag_queries(service) -> None:
 def test_relative_parent_links_resolve_inside_vault(service, vault) -> None:
     (vault / "tools" / "servers").mkdir(parents=True)
     (vault / "project" / "labelstudio").mkdir(parents=True)
-    (vault / "project" / "labelstudio" / "环境.md").write_text("# 环境\n", encoding="utf-8")
+    (vault / "project" / "labelstudio" / "环境.md").write_text(
+        "---\nnote_id: env-0004\n---\n# 环境\n", encoding="utf-8"
+    )
     (vault / "tools" / "servers" / "jump.md").write_text(
-        "[开发](../../project/labelstudio/环境.md)\n[越界](../../../outside.md)\n",
+        "---\nnote_id: jump-0005\n---\n"
+        "[开发](../../project/labelstudio/环境.md)\n"
+        "[越界](../../../outside.md)\n",
         encoding="utf-8",
     )
 
@@ -143,7 +132,10 @@ def test_index_paths_updates_single_file(service, vault) -> None:
     service.scan()
 
     note = vault / "工作" / "需求.md"
-    note.write_text("# 需求\n\n新增独特搜索词\n", encoding="utf-8")
+    note.write_text(
+        "---\nnote_id: requirement-0002\n---\n# 需求\n\n新增独特搜索词\n",
+        encoding="utf-8",
+    )
     changes = service.index_paths({note})
     assert changes == [{"path": "工作/需求.md", "change": "modified"}]
 
@@ -185,10 +177,8 @@ def test_rebuild_and_incremental_delete(service, vault) -> None:
         project = repository.get_document_by_path(connection, "工作/项目.md")
         assert project is not None
         links = repository.document_links(connection, project["id"])
-        assert len(links["unresolved"]) == 4
+        assert len(links["unresolved"]) == 2
         missing_targets = [item for item in links["outgoing"] if item["doc_id"] is None]
-        assert len(missing_targets) == 4
-        # The same-document heading link still resolves after other notes are deleted.
-        assert any(item["doc_id"] == project["id"] for item in links["outgoing"])
+        assert len(missing_targets) == 2
     finally:
         connection.close()

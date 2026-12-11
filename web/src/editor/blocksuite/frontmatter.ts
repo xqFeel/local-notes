@@ -2,6 +2,7 @@ export interface SplitFrontmatter {
   raw: string
   body: string
   title: string | null
+  noteId: string | null
   leadingNewlines: number
 }
 
@@ -10,16 +11,18 @@ const FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/
 export function splitFrontmatter(markdown: string): SplitFrontmatter {
   const match = FRONTMATTER_RE.exec(markdown)
   if (!match) {
-    return { raw: '', body: markdown, title: null, leadingNewlines: 0 }
+    return { raw: '', body: markdown, title: null, noteId: null, leadingNewlines: 0 }
   }
 
   const raw = match[0]
   const body = markdown.slice(raw.length)
   const titleMatch = /^title:\s*["']?(.+?)["']?\s*$/m.exec(raw)
+  const noteIdMatch = /^note_id:\s*["']?([A-Za-z0-9_-]{8,64})["']?\s*$/m.exec(raw)
   return {
     raw,
     body,
     title: titleMatch ? titleMatch[1].trim() : null,
+    noteId: noteIdMatch ? noteIdMatch[1] : null,
     leadingNewlines: (body.match(/^\n*/)?.[0].length ?? 0),
   }
 }

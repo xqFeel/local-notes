@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import index_connection
+from app.config import get_settings
+from app.vault.paths import PathError, ensure_markdown_path, resolve_in_vault
 from app.index.repository import (
-    block_backlinks,
     document_links,
     get_document,
+    get_document_by_note_id,
     get_document_by_path,
-    list_anchors,
-    resolve_document_anchor,
+    list_document_refs,
     resolve_target,
 )
 
@@ -43,6 +45,80 @@ def document_by_path(
     return document
 
 
+@router.get("/docs/attachments")
+def document_attachments(
+    path: str = Query(...),
+) -> dict[str, Any]:
+    settings = get_settings()
+    try:
+        rel = ensure_markdown_path(path)
+        note = resolve_in_vault(settings.vault, rel)
+    except PathError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "PATH_OUTSIDE_VAULT", "message": str(exc)},
+        ) from exc
+    if not note.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "NOT_FOUND", "message": f"note not found: {rel}"},
+        )
+
+    assets_dir = note.parent / "assets"
+    if not assets_dir.is_dir():
+        return {"path": rel, "assets_path": "", "items": []}
+
+    try:
+        content = note.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        content = ""
+
+    vault = settings.vault.resolve()
+    items = []
+    for item in sorted(assets_dir.rglob("*")):
+        if not item.is_file():
+            continue
+        try:
+            item_rel = item.relative_to(vault).as_posix()
+        except ValueError:
+            continue
+        items.append(
+            {
+                "name": item.name,
+                "path": item_rel,
+                "size": item.stat().st_size,
+                "referenced": item.name in content,
+            }
+        )
+
+    return {
+        "path": rel,
+        "assets_path": assets_dir.relative_to(vault).as_posix(),
+        "items": items,
+    }
+
+
+@router.get("/docs/by-ref")
+def document_by_ref(
+    ref: str = Query(...),
+    connection: sqlite3.Connection = Depends(index_connection),
+) -> dict[str, Any]:
+    document = get_document_by_note_id(connection, ref)
+    if document is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "NOT_FOUND", "message": f"document not found: {ref}"},
+        )
+    return document
+
+
+@router.get("/docs/refs")
+def document_refs(
+    connection: sqlite3.Connection = Depends(index_connection),
+) -> dict[str, Any]:
+    return list_document_refs(connection)
+
+
 @router.get("/docs/resolve-link")
 def resolve_link(
     source: str = Query(...),
@@ -56,20 +132,21 @@ def resolve_link(
             detail={"code": "NOT_FOUND", "message": f"document not found: {source}"},
         )
 
-    target_base, _, anchor = target.partition("#")
+    target_base = target.partition("#")[0]
     if not target_base:
-        target_id: int | None = int(source_document["id"])
-        resolved = 1
-        candidates: list[str] = []
-    else:
-        target_id, candidates, resolved = resolve_target(connection, source, target_base)
+        return {
+            "resolved": True,
+            "path": source_document["path"],
+            "doc_id": int(source_document["id"]),
+            "candidates": [],
+        }
 
+    target_id, candidates, resolved = resolve_target(connection, source, target_base)
     if not resolved or target_id is None:
         return {
             "resolved": False,
             "path": None,
             "doc_id": None,
-            "anchor": anchor or None,
             "candidates": candidates,
         }
 
@@ -79,52 +156,14 @@ def resolve_link(
             "resolved": False,
             "path": None,
             "doc_id": None,
-            "anchor": anchor or None,
             "candidates": candidates,
         }
     return {
         "resolved": True,
         "path": document["path"],
         "doc_id": target_id,
-        "anchor": anchor or None,
         "candidates": candidates,
     }
-
-
-@router.get("/docs/{doc_id}/resolve-anchor")
-def resolve_anchor_endpoint(
-    doc_id: int,
-    anchor: str = Query(...),
-    connection: sqlite3.Connection = Depends(index_connection),
-) -> dict[str, Any]:
-    _require_document(connection, doc_id)
-    return resolve_document_anchor(connection, doc_id, anchor)
-
-
-@router.get("/docs/{doc_id}/anchors")
-def anchors(
-    doc_id: int,
-    kind: str = Query("block", pattern="^(block|heading)$"),
-    connection: sqlite3.Connection = Depends(index_connection),
-) -> dict[str, Any]:
-    _require_document(connection, doc_id)
-    return list_anchors(connection, doc_id, kind)
-
-
-@router.get("/docs/{doc_id}/blocks/{block_key}/backlinks")
-def block_backlinks_endpoint(
-    doc_id: int,
-    block_key: str,
-    connection: sqlite3.Connection = Depends(index_connection),
-) -> dict[str, Any]:
-    _require_document(connection, doc_id)
-    result = block_backlinks(connection, doc_id, block_key)
-    if result is None:
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "NOT_FOUND", "message": f"block not found: {block_key}"},
-        )
-    return result
 
 
 @router.get("/docs/{doc_id}")

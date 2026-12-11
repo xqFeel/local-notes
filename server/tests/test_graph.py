@@ -14,11 +14,17 @@ def indexed(tmp_path):
     vault = tmp_path / "vault"
     (vault / "工作").mkdir(parents=True)
     (vault / "工作" / "项目.md").write_text(
-        "# 项目\n\n[[需求]] 和 [[缺失]]\n",
+        "---\nnote_id: project-0001\n---\n# 项目\n\n[需求](需求.md) 和 [缺失](缺失.md)\n",
         encoding="utf-8",
     )
-    (vault / "工作" / "需求.md").write_text("# 需求\n\n内容\n", encoding="utf-8")
-    (vault / "收件箱.md").write_text("[[项目]]\n", encoding="utf-8")
+    (vault / "工作" / "需求.md").write_text(
+        "---\nnote_id: requirement-0002\n---\n# 需求\n\n内容\n",
+        encoding="utf-8",
+    )
+    (vault / "收件箱.md").write_text(
+        "---\nnote_id: inbox-0003\n---\n[项目](工作/项目.md)\n",
+        encoding="utf-8",
+    )
 
     settings = Settings(vault=vault, app_dir=tmp_path / "app", index_on_startup=False)
     service = IndexService(tmp_path / "app" / "index" / "notes.db", vault, settings)
@@ -51,7 +57,8 @@ def test_local_graph_depth_and_edges(indexed) -> None:
 
     deeper = local_graph(connection, requirement["id"], depth=2)
     assert deeper is not None
-    assert len(deeper["nodes"]) == 3
+    # Local graphs follow outgoing links only; this note has no outgoing links.
+    assert len(deeper["nodes"]) == 1
 
 
 def test_local_graph_limit_and_unresolved(indexed) -> None:

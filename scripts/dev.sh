@@ -3,7 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-port="${NOTES_PORT:-8787}"
+port="${NOTES_PORT:-9777}"
 backend_url="${NOTES_BACKEND_URL:-http://127.0.0.1:${port}}"
 
 python_bin="${PYTHON:-python}"

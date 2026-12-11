@@ -4,10 +4,13 @@ import {
 } from '@blocksuite/affine-ext-loader'
 import { getInternalStoreExtensions } from '@blocksuite/affine/extensions/store'
 import { getInternalViewExtensions } from '@blocksuite/affine/extensions/view'
+import { ReferenceNodeConfigExtension } from '@blocksuite/affine-inline-reference'
 import { MarkdownAdapter } from '@blocksuite/affine-shared/adapters'
 import { DocModeExtension, EditorSettingExtension } from '@blocksuite/affine-shared/services'
+import { LinkedDocViewExtension } from '@blocksuite/affine-widget-linked-doc/view'
 import { BlockStdScope } from '@blocksuite/std'
 import { signal } from '@preact/signals-core'
+import { html } from 'lit'
 import { nanoid, type Doc, type Store, type Transformer } from '@blocksuite/store'
 import { TestWorkspace } from '@blocksuite/store/test'
 
@@ -18,13 +21,23 @@ import {
   type ImageAssets,
 } from './assets'
 import { joinFrontmatter, splitFrontmatter, type SplitFrontmatter } from './frontmatter'
+import {
+  LocalReferenceExportStoreExtension,
+  LocalReferenceImportStoreExtension,
+} from './doc-reference-extensions'
+import {
+  ensureStubDoc,
+  entryById,
+  entryForLink,
+  setReferenceIndex,
+  type DocRef,
+} from './doc-references'
+import { documentLinkIcon } from './doc-icons'
+import { localDocMenus } from './local-doc-menu'
 import { collapseBlankLines } from './markdown-utils'
-import { MermaidPreviewProvider } from './code-preview'
+import { HtmlPreviewProvider, MermaidPreviewProvider, PREVIEW_LANGUAGES } from './code-preview'
 import { configureSlashMenu, configureToolbar } from './menu-config'
 import { applyPageTitle, pageTitleOf, stripPageTitle } from './title'
-import { decodeWikiLinks, encodeWikiLinks } from './wiki-links'
-
-export { parseWikiHref, type WikiLinkParts } from './wiki-links'
 
 export interface DocumentSession {
   workspace: TestWorkspace
@@ -43,7 +56,11 @@ let viewManager: ViewExtensionManager | null = null
 
 function managers() {
   if (!storeManager) {
-    storeManager = new StoreExtensionManager(getInternalStoreExtensions())
+    storeManager = new StoreExtensionManager([
+      LocalReferenceImportStoreExtension,
+      ...getInternalStoreExtensions(),
+      LocalReferenceExportStoreExtension,
+    ])
   }
   if (!viewManager) {
     const excluded = new Set([
@@ -65,12 +82,70 @@ function managers() {
       'affine-edgeless-toolbar-widget',
       'affine-edgeless-zoom-toolbar-widget',
     ])
-    const providers = [...getInternalViewExtensions(), MermaidPreviewProvider].filter((Provider) => {
+    const providers = [
+      ...getInternalViewExtensions(),
+      MermaidPreviewProvider,
+      HtmlPreviewProvider,
+    ].filter((Provider) => {
       return !excluded.has(new Provider().name)
     })
     viewManager = new ViewExtensionManager(providers)
+    viewManager.configure(LinkedDocViewExtension, {
+      triggerKeys: ['@'],
+      getMenus: localDocMenus,
+    })
   }
   return { storeManager, viewManager }
+}
+
+function localLinkPaths(markdown: string): string[] {
+  const paths: string[] = []
+  const re = /\]\((?:<([^>]+)>|([^)\s]+))\)/g
+  for (const match of markdown.matchAll(re)) {
+    const raw = (match[1] ?? match[2] ?? '').split('#', 1)[0]
+    if (!/\.md(?:arkdown)?$/i.test(raw)) continue
+    let decoded = raw
+    try {
+      decoded = decodeURIComponent(raw)
+    } catch {
+      // Keep the raw path when decoding fails.
+    }
+    paths.push(decoded.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\//, ''))
+  }
+  return paths
+}
+
+function ensureReferencedStubs(workspace: TestWorkspace, markdown: string) {
+  for (const path of localLinkPaths(markdown)) {
+    const entry = entryForLink(path)
+    if (entry) ensureStubDoc(workspace as never, entry)
+  }
+}
+
+function applyPreviewDefaults(store: Store) {
+  for (const block of store.getBlocksByFlavour('affine:code')) {
+    const model = block.model
+    const props = model.props as {
+      language$: { value: string | null }
+      preview$: { value: boolean | undefined }
+    }
+    const language = props.language$.value
+    if (PREVIEW_LANGUAGES.has(language ?? '') && props.preview$.value == null) {
+      store.updateBlock(model, { preview: true })
+    }
+  }
+}
+
+function ensureInitialParagraph(store: Store) {
+  const root = store.root
+  if (!root) return
+  if (!store.getBlocksByFlavour('affine:note').length) {
+    store.addBlock('affine:note', {}, root)
+  }
+  const note = store.getBlocksByFlavour('affine:note').at(-1)?.model
+  if (note && note.children.length === 0) {
+    store.addBlock('affine:paragraph', {}, note)
+  }
 }
 
 async function createWorkspaceDoc(
@@ -86,8 +161,10 @@ export async function createDocumentSession(
   markdown: string,
   notePath = '',
   displayTitle = '',
+  references: DocRef[] = [],
 ): Promise<DocumentSession> {
   const { storeManager: stores, viewManager: views } = managers()
+  setReferenceIndex(references, notePath)
   const workspace = new TestWorkspace({ id: `local-${Date.now()}` })
   ;(workspace as unknown as { storeExtensions: unknown[] }).storeExtensions =
     stores.get('store')
@@ -102,14 +179,17 @@ export async function createDocumentSession(
   const transformer = seedStore.getTransformer()
   const adapter = new MarkdownAdapter(transformer, seedStore.provider)
   const frontmatter = splitFrontmatter(markdown)
-  const body = encodeWikiLinks(frontmatter.body)
+  const body = frontmatter.body
   const imageAssets = await prepareImageAssets(body, notePath, workspace.blobSync)
 
   const snapshot = await adapter.toDocSnapshot({
     file: body,
     assets: imageAssets.manager,
   })
-  const docId = (snapshot.meta as { id?: string } | undefined)?.id ?? nanoid()
+  const docId =
+    frontmatter.noteId ||
+    (snapshot.meta as { id?: string } | undefined)?.id ||
+    nanoid()
   const doc = await createWorkspaceDoc(workspace, docId)
   if (!doc) {
     workspace.dispose()
@@ -127,7 +207,16 @@ export async function createDocumentSession(
     throw new Error('BlockSuite 无法从 Markdown 创建文档')
   }
 
+  ensureInitialParagraph(store)
+  applyPreviewDefaults(store)
+  const previewSubscription = store.slots.blockUpdated.subscribe(() =>
+    applyPreviewDefaults(store),
+  )
   applyPageTitle(store, displayTitle || frontmatter.title || '')
+  workspace.meta.setDocMeta(docId, {
+    title: displayTitle || frontmatter.title || '',
+  })
+  ensureReferencedStubs(workspace, body)
 
   const modeService = {
     getEditorMode: () => 'page' as const,
@@ -147,6 +236,15 @@ export async function createDocumentSession(
       ...views.get('page'),
       DocModeExtension(modeService as never),
       EditorSettingExtension(editorSetting as never),
+      ReferenceNodeConfigExtension({
+        customContent: (reference) => {
+          const info = reference.referenceInfo
+          const title = info.title || entryById(info.pageId)?.title || '未命名文档'
+          return html`${documentLinkIcon()}<span class="affine-reference-title"
+            >${title}</span
+          >`
+        },
+      }),
     ],
   })
   configureSlashMenu(std)
@@ -157,6 +255,7 @@ export async function createDocumentSession(
   const dispose = () => {
     if (disposed) return
     disposed = true
+    previewSubscription.unsubscribe()
     host.remove()
     std.unmount()
     store.dispose()
@@ -189,7 +288,6 @@ export async function exportSessionMarkdown(
   const pageTitle = pageTitleOf(snapshot)
 
   let result = stripPageTitle(file, pageTitle)
-  result = decodeWikiLinks(result)
   result = restoreImagePaths(result, session.imageAssets.restore)
   // BlockSuite names the default code language "Plain Text"; the source used
   // an empty info string, so restore that instead of inventing a language.

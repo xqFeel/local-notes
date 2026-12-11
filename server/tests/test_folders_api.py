@@ -74,7 +74,7 @@ def test_delete_folder_requires_empty(client) -> None:
     assert non_empty.status_code == 409
 
     (vault / "工作" / "项目.md").unlink()
-    (vault / "工作" / "assets").rmdir()
+    (vault / "工作" / "assets" / "orphan.png").write_bytes(b"png")
     removed = test_client.delete("/api/folders", params={"path": "工作"})
     assert removed.status_code == 204
     assert not (vault / "工作").exists()

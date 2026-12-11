@@ -4,16 +4,20 @@
 
 ## 功能
 
-- 左右两栏工作台：左侧工作目录与快速搜索，右侧文档、图谱、源码
+- 左右两栏工作台：左侧可调宽/可收起的目录与快速搜索，右侧文档、图谱、源码
+- 无文档时显示工作台引导；有文档时显示统计、最近文档和标签
 - 文件/文件夹树、树内菜单、创建/重命名/删除、UTF-8 读写
 - `Ctrl/Cmd+K` 命令面板；最近文档与全文搜索
 - 文档目录刻度轨道、HoverCard 摘要、滚动追踪
 - BlockSuite 0.22.4（AFFiNE 同源）块编辑器，Markdown 往返
+- `@` 引用导出为可读的 `./xx/xx.md` 相对路径
 - 原生 `affine:table`、图片粘贴/拖入、原生代码块语言选择
-- Mermaid 代码块通过 AFFiNE 原生 Code/Preview 切换预览
-- `[[wiki 链接]]`、标题锚点、块 ID（`^blk-xxxx`）、块反链
+- Mermaid、HTML 代码块通过 AFFiNE 原生 Code/Preview 切换预览
+- `@` 搜索并引用本地文档，frontmatter `note_id` 标识
 - SQLite 增量索引、FTS5 全文搜索、标签面板
 - 当前文档关联图谱（force-graph，Obsidian 风格）
+- 点击引用或图谱节点显示文档卡片：标题、图标、200 字摘要
+- 同级 assets 附件、相关附件弹窗与文件位置定位
 - 文件监听 + WebSocket 推送；外部修改提示与保存冲突处理
 - 手动保存、`Ctrl/Cmd+S`；自动保存默认关闭
 - 主题只覆盖颜色 token，支持 `.notes/themes/*.css`
@@ -34,10 +38,10 @@ python -m venv .venv
 source .venv/bin/activate
 
 pip install -e ".[dev]"
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8787
+uvicorn app.main:app --reload --host 127.0.0.1 --port 9777
 ```
 
-健康检查：<http://127.0.0.1:8787/api/health>
+健康检查：<http://127.0.0.1:9777/api/health>
 
 ### 前端
 
@@ -47,7 +51,7 @@ npm install
 npm run dev
 ```
 
-打开 <http://127.0.0.1:9876>。`dev` 支持热更新，并把 `/api`、`/ws` 代理到 `NOTES_BACKEND_URL`（默认 `http://127.0.0.1:8787`）。
+打开 <http://127.0.0.1:9888>。`dev` 支持热更新，并把 `/api`、`/ws` 代理到 `NOTES_BACKEND_URL`（默认 `http://127.0.0.1:9777`）。
 
 生产模式：
 
@@ -76,14 +80,14 @@ npm run preview
 |---|---|---|
 | `NOTES_VAULT` | `<repo>/vault` | Markdown Vault；显式设置后优先于界面选择 |
 | `NOTES_APP_DIR` | `<repo>/.notes` | 设置、主题、索引目录 |
-| `NOTES_HOST` / `NOTES_PORT` | `127.0.0.1` / `8787` | 后端监听地址 |
+| `NOTES_HOST` / `NOTES_PORT` | `127.0.0.1` / `9777` | 后端监听地址 |
 | `NOTES_INDEX_ON_STARTUP` | `true` | 启动时增量扫描 |
 | `NOTES_WATCH_ENABLED` | `true` | 是否启动文件监听 |
 | `NOTES_WATCH_DEBOUNCE_MS` | `400` | 文件事件去抖 |
 | `NOTES_RECONCILE_SECONDS` | `600` | 全量对账周期 |
 | `NOTES_MAX_ASSET_MB` | `20` | 单张图片上限 |
-| `NOTES_CORS_ORIGINS` | `localhost:9876,127.0.0.1:9876` | 允许的前端来源 |
-| `NOTES_BACKEND_URL` | `http://127.0.0.1:8787` | 前端代理目标 |
+| `NOTES_CORS_ORIGINS` | `localhost:9888,127.0.0.1:9888` | 允许的前端来源 |
+| `NOTES_BACKEND_URL` | `http://127.0.0.1:9777` | 前端代理目标 |
 
 完整说明见 [实现概览](docs/implementation.md)。
 
@@ -94,6 +98,8 @@ npm run preview
 - [实现概览](docs/implementation.md)：架构、数据契约、API、编辑器、构建、测试
 - [文档索引](docs/README.md)
 - [前端界面重构归档](docs/archive-02-frontend-redesign.md)
+- [@ 引用与图谱重构图归档](docs/archive-03-local-doc-reference.md)
+- [工作台与交互完善归档](docs/archive-04-workspace-ui.md)
 
 第三方许可证见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 

@@ -3,14 +3,18 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
+import AttachmentDialog from '@/components/AttachmentDialog.vue'
+import DashboardView from '@/views/DashboardView.vue'
+import { confirmAction } from '@/composables/confirm'
+import { notice as toast } from '@/composables/notice'
 import DocumentOutline from '@/components/DocumentOutline.vue'
 import DocumentTopbar, { type ViewMode } from '@/components/DocumentTopbar.vue'
 import TextPromptDialog from '@/components/TextPromptDialog.vue'
-import type { WikiLinkParts } from '@/editor/blocksuite/document'
 import { setFrontmatterTitle, splitFrontmatter } from '@/editor/blocksuite/frontmatter'
 import { extractOutline, type OutlineItem } from '@/editor/blocksuite/outline'
 import { useEventsStore } from '@/stores/events'
 import { useTreeStore } from '@/stores/tree'
+import { normalizeEntryName } from '@/utils/names'
 
 const BlockSuiteEditor = defineAsyncComponent(() => import('@/components/BlockSuiteEditor.vue'))
 const GraphCanvas = defineAsyncComponent(() => import('@/components/GraphCanvas.vue'))
@@ -25,8 +29,6 @@ interface FileContent {
 
 interface EditorHandle {
   scrollToLine?: (line: number) => void | Promise<boolean>
-  ensureBlockKey?: () => string | null
-  scrollToAnchor?: (anchor: string) => Promise<boolean>
   exportMarkdown?: () => Promise<string>
   getScrollContainer?: () => HTMLElement | null
   getOutlinePositions?: () => Array<{ level: number; text: string; top: number }>
@@ -36,7 +38,13 @@ interface DocWarning {
   code: string
   message: string
   line: number
-  block_key?: string
+}
+
+interface AttachmentItem {
+  name: string
+  path: string
+  size: number
+  referenced: boolean
 }
 
 const route = useRoute()
@@ -53,16 +61,6 @@ const title = computed(() => path.value.split('/').pop() ?? '')
 const displayTitle = computed(
   () => splitFrontmatter(content.value).title || title.value.replace(/\.(md|markdown)$/i, ''),
 )
-const anchor = computed(() => {
-  const raw = route.hash.startsWith('#') ? route.hash.slice(1) : route.hash
-  if (!raw) return ''
-  try {
-    return decodeURIComponent(raw)
-  } catch {
-    return raw
-  }
-})
-
 const lineParam = computed(() => {
   const raw = route.query.line
   const value = Array.isArray(raw) ? raw[0] : raw
@@ -79,11 +77,16 @@ const saving = ref(false)
 const error = ref('')
 const notice = ref('')
 const warnings = ref<DocWarning[]>([])
+const attachments = ref<AttachmentItem[]>([])
+const assetsPath = ref('')
+const attachmentsOpen = ref(false)
 const externalChange = ref(false)
 const conflict = ref(false)
 const autosave = ref(false)
 const hasSaved = ref(false)
+const editing = ref(false)
 const view = ref<ViewMode>('document')
+const pendingLine = ref<number | null>(null)
 const prompt = ref<'title' | 'rename' | null>(null)
 const editorRef = ref<EditorHandle | null>(null)
 const outline = computed<OutlineItem[]>(() => extractOutline(content.value))
@@ -92,10 +95,11 @@ const activeOutlineId = ref('')
 let ignoreSelfSaveUntil = 0
 let saveTimer: number | undefined
 let noticeTimer: number | undefined
+let metaTimer: number | undefined
 let outlineFrame = 0
 let outlineContainer: HTMLElement | null = null
 
-const dirty = computed(() => content.value !== savedContent.value)
+const dirty = computed(() => editing.value || content.value !== savedContent.value)
 
 async function loadDoc() {
   if (!path.value) {
@@ -104,14 +108,17 @@ async function loadDoc() {
     baseHash.value = ''
     error.value = ''
     hasSaved.value = false
+    editing.value = false
+    pendingLine.value = null
     return
   }
 
+  pendingLine.value = lineParam.value
   loading.value = true
   error.value = ''
   externalChange.value = false
   conflict.value = false
-  view.value = 'document'
+  editing.value = false
   window.clearTimeout(saveTimer)
   try {
     const data = await api.get<FileContent>(
@@ -134,9 +141,7 @@ async function loadDoc() {
 
   if (!error.value) {
     await nextTick()
-    if (anchor.value) {
-      void jumpToAnchor()
-    } else if (lineParam.value) {
+    if (lineParam.value) {
       void jumpToLine(lineParam.value)
     }
   }
@@ -146,18 +151,8 @@ watch(path, loadDoc, { immediate: true })
 watch(
   () => route.query.line,
   () => {
-    if (loading.value || anchor.value || !lineParam.value) return
+    if (loading.value || !lineParam.value) return
     void jumpToLine(lineParam.value)
-  },
-)
-watch(
-  () => route.hash,
-  () => {
-    if (!anchor.value && lineParam.value) {
-      void jumpToLine(lineParam.value)
-      return
-    }
-    void jumpToAnchor()
   },
 )
 watch(
@@ -185,6 +180,8 @@ watch(
 async function loadDocumentMeta() {
   if (!path.value) {
     warnings.value = []
+    attachments.value = []
+    assetsPath.value = ''
     return
   }
   try {
@@ -195,41 +192,54 @@ async function loadDocumentMeta() {
   } catch {
     warnings.value = []
   }
+  try {
+    const data = await api.get<{
+      assets_path: string
+      items: AttachmentItem[]
+    }>(`/docs/attachments?path=${encodeURIComponent(path.value)}`)
+    attachments.value = data.items
+    assetsPath.value = data.assets_path
+  } catch {
+    attachments.value = []
+    assetsPath.value = ''
+  }
 }
 
-async function scrollBlockSuite(
-  method: 'scrollToAnchor' | 'scrollToLine',
-  value: string | number,
-  attempts = 20,
-) {
-  for (let index = 0; index < attempts; index += 1) {
-    const fn = editorRef.value?.[method]
-    if (typeof fn === 'function') {
-      const ok = await (method === 'scrollToAnchor'
-        ? (fn as (anchor: string) => Promise<boolean>)(value as string)
-        : (fn as (line: number) => Promise<boolean>)(value as number))
-      if (ok) return true
-    }
-    await new Promise((resolve) => window.setTimeout(resolve, 120))
+function scheduleMetaRefresh() {
+  window.clearTimeout(metaTimer)
+  metaTimer = window.setTimeout(() => {
+    void loadDocumentMeta()
+  }, 600)
+}
+
+async function revealAttachment(target: string) {
+  const name = target.split('/').pop() ?? target
+  const confirmed = await confirmAction({
+    title: '打开所在位置',
+    message: `打开 ${name} 所在位置？`,
+    confirmText: '打开',
+  })
+  if (!confirmed) return
+  try {
+    await api.post('/assets/reveal', { path: target })
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '打开位置失败')
   }
-  return false
 }
 
 async function jumpToLine(lineNumber: number) {
-  view.value = 'document'
+  pendingLine.value = lineNumber
+  if (view.value !== 'document') return
   await nextTick()
-  const found = await scrollBlockSuite('scrollToLine', lineNumber)
-  if (!found) error.value = `未定位到第 ${lineNumber} 行对应的块`
-}
-
-async function jumpToAnchor() {
-  const target = anchor.value
-  if (!target || !path.value || loading.value) return
-
-  view.value = 'document'
-  await nextTick()
-  const found = await scrollBlockSuite('scrollToAnchor', target)
-  if (!found) error.value = `未找到锚点：${target}`
+  for (let index = 0; index < 20; index += 1) {
+    const fn = editorRef.value?.scrollToLine
+    if (typeof fn === 'function' && (await fn(lineNumber))) {
+      pendingLine.value = null
+      return
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 120))
+  }
+  error.value = `未定位到第 ${lineNumber} 行对应的块`
 }
 
 function showNotice(message: string) {
@@ -251,6 +261,7 @@ function scheduleAutosave() {
 function onBlockSuiteUpdate(markdown: string) {
   content.value = markdown
   scheduleAutosave()
+  scheduleMetaRefresh()
 }
 
 async function save(force = false) {
@@ -273,6 +284,7 @@ async function save(force = false) {
     externalChange.value = false
     conflict.value = false
     hasSaved.value = true
+    editing.value = false
     ignoreSelfSaveUntil = Date.now() + 1500
     window.setTimeout(() => {
       void loadDocumentMeta()
@@ -288,37 +300,6 @@ async function save(force = false) {
     }
   } finally {
     saving.value = false
-  }
-}
-
-async function onOpenWikiLink(link: WikiLinkParts) {
-  if (!path.value) return
-
-  if (!link.target) {
-    await router.push({
-      name: 'document',
-      params: { pathMatch: path.value.split('/') },
-      hash: link.anchor ? `#${link.anchor}` : '',
-    })
-    return
-  }
-
-  try {
-    const resolved = await api.get<{ resolved: boolean; path: string | null }>(
-      `/docs/resolve-link?source=${encodeURIComponent(path.value)}` +
-        `&target=${encodeURIComponent(link.target)}`,
-    )
-    if (!resolved.resolved || !resolved.path) {
-      error.value = `未找到目标文档：${link.target}`
-      return
-    }
-    await router.push({
-      name: 'document',
-      params: { pathMatch: resolved.path.split('/') },
-      hash: link.anchor ? `#${link.anchor}` : '',
-    })
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : '链接解析失败'
   }
 }
 
@@ -348,8 +329,11 @@ const promptTitle = computed(() =>
   prompt.value === 'title' ? '修改标题' : '修改文件名',
 )
 const promptInitial = computed(() =>
-  prompt.value === 'title' ? displayTitle.value : path.value,
+  prompt.value === 'title'
+    ? displayTitle.value
+    : (path.value.split('/').pop() ?? ''),
 )
+const promptLabel = computed(() => (prompt.value === 'title' ? '标题' : '文件名'))
 
 function openTitlePrompt() {
   if (!path.value) return
@@ -361,12 +345,17 @@ function openRenamePrompt() {
   prompt.value = 'rename'
 }
 
+function parentPath(pathValue: string): string {
+  const index = pathValue.lastIndexOf('/')
+  return index >= 0 ? pathValue.slice(0, index) : ''
+}
+
 async function confirmPrompt(value: string) {
   const mode = prompt.value
-  prompt.value = null
   if (!mode || !path.value) return
 
   if (mode === 'title') {
+    prompt.value = null
     const next = value.trim()
     if (!next || next === displayTitle.value) return
     content.value = setFrontmatterTitle(content.value, next)
@@ -374,11 +363,19 @@ async function confirmPrompt(value: string) {
     return
   }
 
-  let target = value.trim()
-  if (!target || target === path.value) return
-  if (!target.endsWith('.md') && !target.endsWith('.markdown')) {
-    target += '.md'
+  const normalized = normalizeEntryName(value, 'doc')
+  if (normalized.error) {
+    toast.error(normalized.error)
+    return
   }
+  const target = parentPath(path.value)
+    ? `${parentPath(path.value)}/${normalized.name}`
+    : normalized.name
+  if (target === path.value) {
+    prompt.value = null
+    return
+  }
+  prompt.value = null
 
   try {
     await api.post('/files/rename', { from: path.value, to: target })
@@ -391,7 +388,13 @@ async function confirmPrompt(value: string) {
 
 async function deleteCurrent() {
   if (!path.value) return
-  if (!window.confirm(`删除 ${path.value}？此操作不可撤销。`)) return
+  const confirmed = await confirmAction({
+    title: '删除文档',
+    message: `删除 ${path.value.split('/').pop() ?? path.value}？此操作不可撤销。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!confirmed) return
 
   try {
     await api.del(`/files?path=${encodeURIComponent(path.value)}`)
@@ -402,10 +405,16 @@ async function deleteCurrent() {
   }
 }
 
-function changeView(next: ViewMode) {
+async function changeView(next: ViewMode) {
   view.value = next
   if (next === 'document') {
-    void nextTick(setupOutlineTracking)
+    await nextTick()
+    setupOutlineTracking()
+    const line = pendingLine.value
+    if (line) {
+      pendingLine.value = null
+      void jumpToLine(line)
+    }
   } else {
     stopOutlineTracking()
   }
@@ -516,6 +525,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.clearTimeout(saveTimer)
   window.clearTimeout(noticeTimer)
+  window.clearTimeout(metaTimer)
   stopOutlineTracking()
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('beforeunload', onBeforeUnload)
@@ -533,10 +543,12 @@ onBeforeUnmount(() => {
         :conflict="conflict"
         :has-saved="hasSaved"
         :can-download="!!path"
+        :has-attachments="attachments.some((item) => item.referenced)"
         @change-view="changeView"
         @edit-title="openTitlePrompt"
         @download="downloadCurrent"
         @rename="openRenamePrompt"
+        @attachments="attachmentsOpen = true"
         @delete="deleteCurrent"
       />
 
@@ -572,13 +584,13 @@ onBeforeUnmount(() => {
             :title="displayTitle"
             :autofocus="true"
             @ready="onEditorReady"
+            @edit="editing = true"
             @update:markdown="onBlockSuiteUpdate"
-            @open-wiki-link="onOpenWikiLink"
           />
         </div>
         <pre v-else-if="view === 'source'" class="doc-main doc-source-view">{{ content }}</pre>
         <div v-else class="doc-main doc-graph-main">
-          <GraphCanvas scope="local" :path="path" :depth="1" />
+          <GraphCanvas scope="local" :path="path" :depth="0" />
         </div>
 
         <DocumentOutline
@@ -590,14 +602,20 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
-    <div v-else class="doc-empty">
-      <h1>文档</h1>
-      <p class="placeholder">从左侧选择一篇笔记，或新建笔记。</p>
-    </div>
+    <DashboardView v-else />
+
+    <AttachmentDialog
+      :open="attachmentsOpen"
+      :items="attachments"
+      :assets-path="assetsPath"
+      @close="attachmentsOpen = false"
+      @reveal="revealAttachment"
+    />
 
     <TextPromptDialog
       :open="!!prompt"
       :title="promptTitle"
+      :label="promptLabel"
       :initial="promptInitial"
       :confirm-text="prompt === 'title' ? '保存' : '重命名'"
       @confirm="confirmPrompt"
@@ -612,6 +630,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
   background: var(--bg);
 }
 
@@ -629,6 +648,7 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .doc-main > * {

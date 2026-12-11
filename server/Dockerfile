@@ -12,7 +12,7 @@ WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1 \
     NOTES_HOST=0.0.0.0 \
-    NOTES_PORT=8787 \
+    NOTES_PORT=9777 \
     NOTES_VAULT=/data/vault \
     NOTES_APP_DIR=/data/.notes \
     NOTES_INDEX_DB=/data/.notes/index/notes.db \
@@ -23,8 +23,8 @@ RUN pip install --no-cache-dir ./server
 
 COPY --from=web-build /build/web/dist ./web/dist
 
-EXPOSE 8787
+EXPOSE 9777
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/api/health')"
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9777/api/health')"
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8787"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9777"]

@@ -5,13 +5,13 @@ import sqlite3
 from app.index.schema import SCHEMA_VERSION, ensure_schema, get_meta
 
 
-def test_migrates_v1_links_table(tmp_path) -> None:
+def test_old_schema_is_rebuilt(tmp_path) -> None:
     connection = sqlite3.connect(tmp_path / "notes.db")
     connection.row_factory = sqlite3.Row
     connection.executescript(
         """
         CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-        INSERT INTO meta(key, value) VALUES ('schema_version', '1');
+        INSERT INTO meta(key, value) VALUES ('schema_version', '3');
 
         CREATE TABLE links (
           id            INTEGER PRIMARY KEY,
@@ -25,29 +25,55 @@ def test_migrates_v1_links_table(tmp_path) -> None:
           embed         INTEGER NOT NULL DEFAULT 0,
           resolved      INTEGER NOT NULL DEFAULT 0,
           candidates    TEXT,
-          line          INTEGER,
-          UNIQUE (source_doc_id, target_norm, anchor_norm, kind, line)
+          line          INTEGER
         );
 
-        INSERT INTO links(
-          source_doc_id, target_raw, target_norm, anchor_raw, anchor_norm,
-          kind, resolved, line
-        ) VALUES (1, 'note', 'note', '^blk-001', '^blk-001', 'wiki', 1, 1);
+        CREATE TABLE headings (
+          id INTEGER PRIMARY KEY,
+          doc_id INTEGER NOT NULL,
+          level INTEGER NOT NULL,
+          text TEXT NOT NULL,
+          anchor_norm TEXT NOT NULL,
+          line INTEGER NOT NULL
+        );
+
+        CREATE TABLE blocks (
+          id INTEGER PRIMARY KEY,
+          doc_id INTEGER NOT NULL,
+          block_key TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          text TEXT,
+          line_start INTEGER NOT NULL,
+          line_end INTEGER NOT NULL
+        );
         """
     )
     connection.commit()
 
     ensure_schema(connection)
 
-    columns = {row["name"] for row in connection.execute("PRAGMA table_info(links)")}
-    assert {"target_block_id", "anchor_kind", "anchor_resolved"} <= columns
+    link_columns = {row["name"] for row in connection.execute("PRAGMA table_info(links)")}
+    assert link_columns == {
+        "id",
+        "source_doc_id",
+        "target_doc_id",
+        "target_raw",
+        "target_norm",
+        "kind",
+        "resolved",
+        "candidates",
+        "line",
+    }
     document_columns = {
         row["name"] for row in connection.execute("PRAGMA table_info(documents)")
     }
-    assert "parse_warnings" in document_columns
+    assert "note_id" in document_columns
     assert get_meta(connection, "schema_version") == str(SCHEMA_VERSION)
 
-    row = connection.execute("SELECT resolved, anchor_resolved FROM links").fetchone()
-    assert int(row["resolved"]) == 0
-    assert int(row["anchor_resolved"]) == 0
+    tables = {
+        row["name"]
+        for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    assert "headings" not in tables
+    assert "blocks" not in tables
     connection.close()
