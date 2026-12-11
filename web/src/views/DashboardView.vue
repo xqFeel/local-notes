@@ -93,7 +93,7 @@ onMounted(() => {
   <section class="dashboard">
     <header class="dashboard-hero">
       <div class="hero-brand">
-        <span class="hero-mark"><BrandLogo :size="60" /></span>
+        <span class="hero-mark"><BrandLogo :size="70" /></span>
         <div>
           <h1>知笺</h1>
           <p>本地优先的 Markdown 知识库</p>

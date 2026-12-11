@@ -39,7 +39,7 @@ watch(
       <div class="brand-row">
         <button class="brand-link" type="button" title="返回工作台" @click="router.push('/doc')">
           <span class="brand-mark" aria-hidden="true">
-            <BrandLogo :size="26" />
+            <BrandLogo :size="30" />
           </span>
           <span class="brand-name">知笺</span>
         </button>
@@ -167,8 +167,8 @@ watch(
 
 .brand-mark {
   display: inline-flex;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.875rem;
+  height: 1.875rem;
   align-items: center;
   justify-content: center;
   color: var(--accent);
