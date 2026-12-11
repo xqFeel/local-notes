@@ -1,14 +1,16 @@
 /*
  * Bridge the app's semantic color tokens into BlockSuite's `--affine-*` tokens.
  *
- * BlockSuite sets its palette on the element that carries `data-theme`, so a
- * plain declaration on our wrapper would lose to the built-in light/dark rules.
- * The scoped selector below is more specific and therefore wins.
+ * `data-theme` lives on <html>, not inside the editor wrapper. BlockSuite only
+ * knows the built-in `light` / `dark` ids, so custom themes (e.g. `ocean`) would
+ * otherwise fall back to its light palette. Mapping the variables on the same
+ * element, with higher specificity than the built-in rules, keeps every theme
+ * in sync.
  *
  * Only colors are mapped. Layout, spacing, and typography stay BlockSuite/AFFiNE
  * defaults; themes remain swappable without touching layout.
  */
-.bs-editor-host [data-theme] {
+:root[data-theme] {
   --affine-background-primary-color: var(--bg);
   --affine-background-secondary-color: var(--surface);
   --affine-background-tertiary-color: var(--surface-hover);

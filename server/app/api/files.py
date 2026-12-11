@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -8,14 +9,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.api.deps import get_index_service
 from app.config import get_settings
+from app.index.builder import IndexService
 from app.vault import writer
 from app.vault.paths import PathError, ensure_markdown_path, resolve_in_vault
 
 router = APIRouter(tags=["files"])
+logger = logging.getLogger(__name__)
 
 
 class FileWrite(BaseModel):
@@ -208,7 +212,11 @@ def rename_file(payload: FileRename) -> dict[str, str]:
 
 
 @router.delete("/files", status_code=204)
-def delete_file(path: str = Query(...)) -> None:
+def delete_file(
+    request: Request,
+    path: str = Query(...),
+    service: IndexService = Depends(get_index_service),
+) -> None:
     rel, target = _markdown_target(path)
     if not target.exists():
         raise _error(404, "NOT_FOUND", f"file not found: {rel}")
@@ -221,3 +229,15 @@ def delete_file(path: str = Query(...)) -> None:
         content = ""
     target.unlink()
     _cleanup_assets(target, content)
+    # Drop the index row right away instead of waiting for the watcher debounce,
+    # so an immediate search cannot return the deleted document.
+    changes: list[dict[str, str]] = []
+    try:
+        changes = service.index_paths({target})
+    except Exception:  # pragma: no cover - the watcher will retry
+        logger.exception("index update failed after deleting %s", rel)
+    broadcaster = getattr(request.app.state, "broadcaster", None)
+    if changes and broadcaster is not None:
+        for change in changes:
+            broadcaster.publish({"type": "file.changed", **change})
+        broadcaster.publish({"type": "graph.invalidated"})

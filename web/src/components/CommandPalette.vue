@@ -63,7 +63,8 @@ const recentCommands = computed<Command[]>(() => {
     (node) => node.type === 'file' && node.is_markdown !== false,
   )
   const byPath = new Map(files.map((node) => [node.path, node]))
-  const stored = readRecentDocs()
+  // Ignore remembered paths whose files are gone, e.g. after a delete.
+  const stored = readRecentDocs().filter((path) => byPath.has(path))
   const paths = stored.length
     ? stored
     : files
@@ -97,7 +98,7 @@ const { results, searching } = useCommandSources(query, [
       return data.items.map((item) => documentCommand(item.path, item.title, '搜索结果'))
     },
   },
-])
+], { cache: false })
 
 const labels = {
   placeholder: '搜索文档，或选择最近文档…',
