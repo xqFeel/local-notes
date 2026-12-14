@@ -1,5 +1,5 @@
 {
-  "name": "custom-notes-web",
+  "name": "graph-notes-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -48,6 +48,7 @@
     "@blocksuite/store": "0.22.4",
     "@blocksuite/sync": "0.22.4",
     "@preact/signals-core": "^1.15.0",
+    "@vue-flow/core": "1.48.2",
     "floating-vue": "^5.4.0",
     "force-graph": "^1.49.0",
     "lit": "^3.3.3",

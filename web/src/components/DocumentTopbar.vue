@@ -2,7 +2,7 @@
 import { Dropdown } from 'floating-vue'
 import { computed, ref } from 'vue'
 
-export type ViewMode = 'document' | 'source' | 'graph'
+export type ViewMode = 'document' | 'source' | 'graph' | 'glossary'
 
 const props = withDefaults(
   defineProps<{
@@ -62,82 +62,138 @@ function run(action: 'rename' | 'attachments' | 'delete') {
       <div class="view-switch" role="tablist" aria-label="视图">
         <button
           type="button"
+          title="术语库"
+          aria-label="术语库"
+          :class="{ active: view === 'glossary' }"
+          @click="emit('change-view', 'glossary')"
+        >
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M8 3.2C6.8 2.4 5.2 2.2 3.5 2.4v10c1.7-.2 3.3 0 4.5.8 1.2-.8 2.8-1 4.5-.8v-10C10.8 2.2 9.2 2.4 8 3.2Z"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linejoin="round"
+            />
+            <path d="M8 3.2v10" stroke="currentColor" stroke-width="1.3" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          title="源码"
+          aria-label="源码"
           :class="{ active: view === 'source' }"
           @click="emit('change-view', 'source')"
         >
-          源码
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
         </button>
         <button
           type="button"
+          title="文档"
+          aria-label="文档"
           :class="{ active: view === 'document' }"
           @click="emit('change-view', 'document')"
         >
-          文档
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M4 2.5h5l3 3v8H4z"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M9 2.5v3h3M6 8.5h4M6 11h4"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+            />
+          </svg>
         </button>
         <button
           type="button"
+          title="图谱"
+          aria-label="图谱"
           :class="{ active: view === 'graph' }"
           @click="emit('change-view', 'graph')"
         >
-          图谱
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="3.5" r="1.5" stroke="currentColor" stroke-width="1.3" />
+            <circle cx="3.5" cy="12" r="1.5" stroke="currentColor" stroke-width="1.3" />
+            <circle cx="12.5" cy="12" r="1.5" stroke="currentColor" stroke-width="1.3" />
+            <path
+              d="M8 5v2.6M7.3 8.2 4.2 10.7M8.7 8.2l3.1 2.5"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linecap="round"
+            />
+          </svg>
         </button>
       </div>
 
-      <span class="topbar-divider" />
-      <span class="doc-title" :title="title">{{ title }}</span>
-      <span class="status-dot" :class="`dot-${status.key}`" :title="status.label" />
+      <template v-if="view !== 'glossary'">
+        <span class="topbar-divider" />
+        <span class="doc-title" :title="title">{{ title }}</span>
+        <span class="status-dot" :class="`dot-${status.key}`" :title="status.label" />
 
-      <button
-        type="button"
-        class="icon-button"
-        aria-label="修改标题"
-        title="修改标题"
-        @click="emit('edit-title')"
-      >
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path
-            d="m14.5 5.5 4 4M5 19l3.5-.75L19 7.75a1.77 1.77 0 0 0-2.5-2.5L6.25 15.5 5 19Z"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
-
-      <Dropdown
-        ref="more"
-        placement="bottom-end"
-        :distance="4"
-        :triggers="['click']"
-        popper-class="topbar-menu-popper"
-      >
         <button
           type="button"
           class="icon-button"
-          aria-label="更多"
-          title="更多"
+          aria-label="修改标题"
+          title="修改标题"
+          @click="emit('edit-title')"
         >
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="5" cy="12" r="1.5" fill="currentColor" />
-            <circle cx="12" cy="12" r="1.5" fill="currentColor" />
-            <circle cx="19" cy="12" r="1.5" fill="currentColor" />
+            <path
+              d="m14.5 5.5 4 4M5 19l3.5-.75L19 7.75a1.77 1.77 0 0 0-2.5-2.5L6.25 15.5 5 19Z"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
           </svg>
         </button>
-        <template #popper>
-          <div class="topbar-menu">
-            <button type="button" @click="run('rename')">重命名</button>
-            <button v-if="hasAttachments" type="button" @click="run('attachments')">
-              显示相关附件
-            </button>
-            <div class="topbar-menu-divider" />
-            <button type="button" class="danger" @click="run('delete')">删除</button>
-          </div>
-        </template>
-      </Dropdown>
+
+        <Dropdown
+          ref="more"
+          placement="bottom-end"
+          :distance="4"
+          :triggers="['click']"
+          popper-class="topbar-menu-popper"
+        >
+          <button
+            type="button"
+            class="icon-button"
+            aria-label="更多"
+            title="更多"
+          >
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.5" fill="currentColor" />
+              <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+              <circle cx="19" cy="12" r="1.5" fill="currentColor" />
+            </svg>
+          </button>
+          <template #popper>
+            <div class="topbar-menu">
+              <button type="button" @click="run('rename')">重命名</button>
+              <button v-if="hasAttachments" type="button" @click="run('attachments')">
+                显示相关附件
+              </button>
+              <div class="topbar-menu-divider" />
+              <button type="button" class="danger" @click="run('delete')">删除</button>
+            </div>
+          </template>
+        </Dropdown>
+      </template>
     </div>
 
-    <div class="topbar-right">
+    <div v-if="view !== 'glossary'" class="topbar-right">
       <button
         type="button"
         class="download-button"
@@ -179,12 +235,21 @@ function run(action: 'rename' | 'attachments' | 'delete') {
 }
 
 .view-switch button {
-  padding: 0.25rem 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.5rem;
+  padding: 0;
   border: none;
   border-radius: 0.375rem;
   background: transparent;
   color: var(--text-muted);
-  font-size: 0.8125rem;
+}
+
+.view-switch button svg {
+  width: 1rem;
+  height: 1rem;
 }
 
 .view-switch button.active {

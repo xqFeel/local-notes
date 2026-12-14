@@ -27,6 +27,9 @@ npm-debug.log*
 # Vault (created on first run)
 vault/
 
+# Local docs
+/docs/
+
 # OS
 Thumbs.db
 .DS_Store

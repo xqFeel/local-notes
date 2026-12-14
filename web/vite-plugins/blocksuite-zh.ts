@@ -71,7 +71,8 @@ export function blocksuiteZh(): Plugin {
     name: 'custom-notes:blocksuite-zh',
     enforce: 'pre',
     transform(code, id) {
-      if (!BLOCKSUITE_MODULE_RE.test(id)) return null
+      // Strip Vite's ?v=<hash> cache-busting query before matching the path.
+      if (!BLOCKSUITE_MODULE_RE.test(id.split('?', 1)[0])) return null
       const translated = translateBlockSuite(code)
       return translated === code ? null : { code: translated, map: null }
     },

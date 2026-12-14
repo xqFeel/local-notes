@@ -27,7 +27,10 @@ function blocksuitePackageNames(): string[] {
   for (const root of roots) {
     try {
       for (const entry of readdirSync(root, { withFileTypes: true })) {
-        if (entry.isDirectory()) names.add(`@blocksuite/${entry.name}`)
+        // pnpm links packages as symlinks; npm uses real directories.
+        if (existsSync(join(root, entry.name, 'package.json'))) {
+          names.add(`@blocksuite/${entry.name}`)
+        }
       }
     } catch {
       // Optional nested directory during a clean install.
@@ -111,10 +114,13 @@ function blocksuiteEsbuild(): Plugin {
     name: 'custom-notes:blocksuite-esbuild',
     enforce: 'pre',
     async transform(code, id) {
-      if (!/node_modules[\\/]@blocksuite[\\/].*[\\/]dist[\\/].*\.js$/.test(id)) {
+      // Vite appends ?v=<hash> to node_modules modules; the query is not part
+      // of the file name.
+      const file = id.split('?', 1)[0]
+      if (!/node_modules[\\/]@blocksuite[\\/].*[\\/]dist[\\/].*\.js$/.test(file)) {
         return null
       }
-      return transformWithEsbuild(code, id, {
+      return transformWithEsbuild(code, file, {
         target: 'es2020',
         loader: 'js',
       })
@@ -160,6 +166,10 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // Dead React icon code in @blocksuite/icons; see the shim for details.
+      'react/jsx-runtime': fileURLToPath(
+        new URL('./src/shims/react-jsx-runtime.ts', import.meta.url),
+      ),
     },
   },
   build: {

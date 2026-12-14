@@ -60,6 +60,24 @@ function activate() {
   emit('select', props.node)
 }
 
+function onDragStart(event: DragEvent) {
+  if (
+    props.node.type !== 'file' ||
+    props.node.is_markdown === false ||
+    renaming.value ||
+    !event.dataTransfer
+  ) {
+    event.preventDefault()
+    return
+  }
+  event.dataTransfer.effectAllowed = 'copy'
+  event.dataTransfer.setData(
+    'application/x-custom-notes-doc',
+    JSON.stringify({ path: props.node.path }),
+  )
+  event.dataTransfer.setData('text/plain', props.node.path)
+}
+
 function startRename() {
   hideMenu()
   renameValue.value = props.node.name
@@ -171,7 +189,9 @@ async function deleteItem() {
         selected: node.type === 'file' && node.path === selected,
         muted: node.type === 'file' && node.is_markdown === false,
       }"
+      :draggable="node.type === 'file' && node.is_markdown !== false && !renaming"
       @click="activate"
+      @dragstart="onDragStart"
     >
       <span class="tree-caret">{{ node.type === 'dir' ? (open ? '▾' : '▸') : '' }}</span>
 

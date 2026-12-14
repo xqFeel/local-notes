@@ -29,7 +29,9 @@
 
   --affine-border-color: var(--border);
   --affine-divider-color: var(--border);
-  --affine-hover-color: var(--surface-hover);
+  /* BlockSuite uses this as a translucent overlay (e.g. block selection);
+     an opaque surface color would cover the block content. */
+  --affine-hover-color: color-mix(in srgb, var(--text) 6%, transparent);
   --affine-hover-color-filled: var(--surface-hover);
   --affine-icon-color: var(--text-muted);
   --affine-icon-secondary: var(--text-faint);
@@ -59,9 +61,13 @@
   text-align: left;
 }
 
-/* Keep page images aligned with the text column. */
-.bs-editor-host affine-page-image {
-  align-items: flex-start;
+/* Code blocks: only keep the top padding; previews sit flush. */
+.bs-editor-host .affine-code-block-container {
+  padding: 32px 0 0;
+}
+
+.bs-editor-host .affine-code-block-preview {
+  padding: 0;
 }
 
 /* Use the available width and keep the right gutter for the outline rail. */

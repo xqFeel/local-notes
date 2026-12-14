@@ -86,6 +86,25 @@ function breakKnownCycles(code, filePath) {
   return code
 }
 
+/**
+ * Image blocks resolve their blob URL asynchronously. If the block is
+ * re-rendered (for example when it is selected) before that resolves, Lit shows
+ * the fallback card and never re-renders when the URL arrives. Subscribe to the
+ * URL signal so the image comes back as soon as the blob is ready.
+ */
+function refreshImageWhenBlobUrlArrives(code, filePath) {
+  const normalized = filePath.replace(/\\/g, '/')
+  if (!normalized.endsWith('/@blocksuite/affine-block-image/dist/image-block.js')) {
+    return code
+  }
+  const needle = 'this.disposables.add(this.resourceController.subscribe());'
+  if (!code.includes(needle)) return code
+  return code.replace(
+    needle,
+    `${needle}\n      this.disposables.add(this.resourceController.blobUrl$.subscribe(() => this.requestUpdate()));`,
+  )
+}
+
 async function walk(dir) {
   const entries = await readdir(dir, { withFileTypes: true })
   for (const entry of entries) {
@@ -102,7 +121,10 @@ async function walk(dir) {
       loader: 'js',
       legalComments: 'none',
     })
-    const next = breakKnownCycles(translate(transpiled.code), path)
+    const next = refreshImageWhenBlobUrlArrives(
+      breakKnownCycles(translate(transpiled.code), path),
+      path,
+    )
     if (next !== source) {
       await writeFile(path, next)
       patched += 1

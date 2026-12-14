@@ -18,6 +18,9 @@ import { normalizeEntryName } from '@/utils/names'
 
 const BlockSuiteEditor = defineAsyncComponent(() => import('@/components/BlockSuiteEditor.vue'))
 const GraphCanvas = defineAsyncComponent(() => import('@/components/GraphCanvas.vue'))
+const GlossaryView = defineAsyncComponent(
+  () => import('@/components/glossary/GlossaryView.vue'),
+)
 
 interface FileContent {
   path: string
@@ -552,26 +555,28 @@ onBeforeUnmount(() => {
         @delete="deleteCurrent"
       />
 
-      <p v-if="error" class="doc-error">{{ error }}</p>
-      <p v-if="notice" class="doc-notice success">{{ notice }}</p>
-      <p v-if="warnings.length" class="doc-notice">
-        <span v-for="warning in warnings" :key="`${warning.code}:${warning.line}`">
-          {{ warning.message }}
-          <button class="link-button" @click="jumpToLine(warning.line)">
-            第 {{ warning.line }} 行
-          </button>
-        </span>
-      </p>
-      <p v-if="externalChange" class="doc-notice">
-        磁盘内容已更新，当前有未保存修改。
-        <button class="link-button" @click="loadDoc">重新加载</button>
-        <button class="link-button" @click="externalChange = false">保留修改</button>
-      </p>
-      <p v-if="conflict" class="doc-notice">
-        磁盘内容已被外部修改，自动保存已暂停。
-        <button class="link-button" @click="save(true)">用当前内容覆盖磁盘</button>
-        <button class="link-button" @click="reloadFromConflict">重新加载磁盘内容</button>
-      </p>
+      <template v-if="view !== 'glossary'">
+        <p v-if="error" class="doc-error">{{ error }}</p>
+        <p v-if="notice" class="doc-notice success">{{ notice }}</p>
+        <p v-if="warnings.length" class="doc-notice">
+          <span v-for="warning in warnings" :key="`${warning.code}:${warning.line}`">
+            {{ warning.message }}
+            <button class="link-button" @click="jumpToLine(warning.line)">
+              第 {{ warning.line }} 行
+            </button>
+          </span>
+        </p>
+        <p v-if="externalChange" class="doc-notice">
+          磁盘内容已更新，当前有未保存修改。
+          <button class="link-button" @click="loadDoc">重新加载</button>
+          <button class="link-button" @click="externalChange = false">保留修改</button>
+        </p>
+        <p v-if="conflict" class="doc-notice">
+          磁盘内容已被外部修改，自动保存已暂停。
+          <button class="link-button" @click="save(true)">用当前内容覆盖磁盘</button>
+          <button class="link-button" @click="reloadFromConflict">重新加载磁盘内容</button>
+        </p>
+      </template>
 
       <div v-if="loading" class="doc-empty">加载中…</div>
       <div v-else class="doc-body">
@@ -588,9 +593,17 @@ onBeforeUnmount(() => {
             @update:markdown="onBlockSuiteUpdate"
           />
         </div>
-        <pre v-else-if="view === 'source'" class="doc-main doc-source-view">{{ content }}</pre>
-        <div v-else class="doc-main doc-graph-main">
+        <textarea
+          v-else-if="view === 'source'"
+          v-model="content"
+          class="doc-main doc-source-view"
+          spellcheck="false"
+        />
+        <div v-else-if="view === 'graph'" class="doc-main doc-graph-main">
           <GraphCanvas scope="local" :path="path" :depth="0" />
+        </div>
+        <div v-else class="doc-main doc-glossary-main">
+          <GlossaryView />
         </div>
 
         <DocumentOutline
@@ -692,15 +705,22 @@ onBeforeUnmount(() => {
 }
 
 .doc-source-view {
+  width: 100%;
   height: 100%;
+  flex: 1;
   margin: 0;
   padding: 1rem;
   overflow: auto;
+  border: 0;
+  outline: none;
+  resize: none;
+  box-sizing: border-box;
   color: var(--code-text);
   background: var(--code-bg);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 0.8125rem;
   line-height: 1.6;
+  tab-size: 2;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
