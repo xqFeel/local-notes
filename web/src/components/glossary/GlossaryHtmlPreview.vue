@@ -42,6 +42,7 @@ const documentHtml = computed(() => `<!doctype html>
     margin: 0;
     padding: 0;
     overflow: hidden;
+    background: #eaf4ff;
   }
   body {
     display: flex;
@@ -53,7 +54,6 @@ const documentHtml = computed(() => `<!doctype html>
   .preview-stage {
     display: flex;
     width: 100%;
-    min-height: 120px;
     align-items: center;
     justify-content: center;
   }
@@ -109,8 +109,8 @@ onBeforeUnmount(() => window.removeEventListener('message', onMessage))
   display: block;
   width: 100%;
   height: 120px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: #fff;
+  border: none;
+  border-radius: 0;
+  background: #eaf4ff;
 }
 </style>

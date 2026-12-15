@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 
+import { glossaryConfig } from '@/editor/glossary/config'
 import { useGlossaryStore } from '@/stores/glossary'
 
 import GlossaryTermInfo from './GlossaryTermInfo.vue'
@@ -13,8 +14,52 @@ const props = defineProps<{
 }>()
 
 const store = useGlossaryStore()
-const { updateNodeInternals } = useVueFlow()
+const { getNodes, updateNodeInternals } = useVueFlow()
 const expanded = ref(false)
+let shiftedNodes: Array<{ id: string; dx: number }> = []
+
+function nodeHeight(node: { dimensions?: { height?: number } }) {
+  return node.dimensions?.height || 44
+}
+
+function restoreRoom() {
+  for (const shift of shiftedNodes) {
+    const node = store.nodes.find((item) => item.id === shift.id)
+    if (!node) continue
+    node.position = { ...node.position, x: node.position.x - shift.dx }
+  }
+  shiftedNodes = []
+}
+
+function makeRoom() {
+  const self = getNodes.value.find((node) => node.id === props.id)
+  if (!self) return
+  const selfX = self.position.x
+  const selfY = self.position.y
+  const selfH = nodeHeight(self)
+  const rightEdge = selfX + glossaryConfig.nodeWidth
+  const nextNodes = getNodes.value
+    .filter((node) => node.id !== props.id && node.position.x > selfX + 1)
+    .filter((node) => {
+      const height = nodeHeight(node)
+      return node.position.y < selfY + selfH && node.position.y + height > selfY
+    })
+    .sort((left, right) => left.position.x - right.position.x)
+
+  if (!nextNodes.length) return
+  const nearest = nextNodes[0]
+  const gap = nearest.position.x - rightEdge
+  const extra = glossaryConfig.nodeExpandedWidth - glossaryConfig.nodeWidth
+  const dx = Math.max(0, extra + glossaryConfig.nodeGap - gap)
+  if (dx <= 0) return
+
+  const targets = new Set(nextNodes.map((node) => node.id))
+  for (const node of store.nodes) {
+    if (!targets.has(node.id)) continue
+    node.position = { ...node.position, x: node.position.x + dx }
+  }
+  shiftedNodes = nextNodes.map((node) => ({ id: node.id, dx }))
+}
 
 const description = computed(() => {
   if (store.version < 0) return ''
@@ -22,19 +67,45 @@ const description = computed(() => {
 })
 
 async function toggle() {
-  expanded.value = !expanded.value
+  if (expanded.value) {
+    expanded.value = false
+    restoreRoom()
+    await nextTick()
+    updateNodeInternals([props.id])
+    return
+  }
+
+  expanded.value = true
+  makeRoom()
   await nextTick()
   updateNodeInternals([props.id])
 }
 
+onBeforeUnmount(restoreRoom)
+
 function syncNodeSize() {
   updateNodeInternals([props.id])
+}
+
+function onWheel(event: WheelEvent) {
+  if (!expanded.value) return
+  // Keep Vue Flow from zooming when the pointer is over an expanded card.
+  // The description keeps its native wheel behavior for its scroll area.
+  event.stopPropagation()
 }
 </script>
 
 <template>
-  <div class="term-node" :class="{ selected, expanded }">
-    <Handle type="target" :position="Position.Top" />
+  <div
+    class="term-node"
+    :class="{ selected, expanded }"
+    :style="{
+      '--term-width': `${glossaryConfig.nodeWidth}px`,
+      '--term-width-expanded': `${glossaryConfig.nodeExpandedWidth}px`,
+    }"
+    @wheel="onWheel"
+  >
+    <Handle type="target" :position="Position.Left" />
     <div class="node-head">
       <span class="term-text" :title="data.term">{{ data.term }}</span>
       <button
@@ -68,14 +139,14 @@ function syncNodeSize() {
       </div>
     </Transition>
 
-    <Handle type="source" :position="Position.Bottom" />
+    <Handle type="source" :position="Position.Right" />
   </div>
 </template>
 
 <style scoped>
 .term-node {
   position: relative;
-  width: 220px;
+  width: var(--term-width, 190px);
   padding: 0.55rem 0.65rem;
   border: 1px solid var(--border-strong);
   border-radius: 0.55rem;
@@ -86,7 +157,7 @@ function syncNodeSize() {
 }
 
 .term-node.expanded {
-  width: 320px;
+  width: var(--term-width-expanded, 320px);
 }
 
 .term-node.selected {

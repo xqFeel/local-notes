@@ -235,10 +235,14 @@ async function rebuild(markdown: string) {
   errorMessage.value = ''
 
   try {
-    const runtime = await loadRuntime()
+    // The runtime import and the reference index are independent; start both
+    // so the API call overlaps with the editor chunk evaluation.
+    const runtimePromise = loadRuntime()
+    const referencesPromise = loadReferences()
+    const runtime = await runtimePromise
     if (token !== buildToken) return
 
-    const references = await loadReferences()
+    const references = await referencesPromise
     const next = await runtime.documentModule.createDocumentSession(
       markdown,
       props.path,
@@ -578,7 +582,7 @@ function getOutlinePositions(): Array<{ level: number; text: string; top: number
   if (!container) return []
   const base = container.getBoundingClientRect().top
   return blockItems()
-    .filter((item) => item.level > 0)
+    .filter((item) => item.level > 0 && item.level <= 3)
     .map((item) => ({
       level: item.level,
       text: item.text,
@@ -604,15 +608,18 @@ function focusEditorStart(hideGuide = true) {
   window.setTimeout(() => root?.focus(), 0)
 }
 
-function highlightBlock(el: HTMLElement) {
+function highlightBlock(el: HTMLElement, align: 'center' | 'start' = 'center') {
   el.classList.add('bs-anchor-highlight')
-  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  el.scrollIntoView({ block: align, behavior: 'smooth' })
   window.setTimeout(() => {
     el.classList.remove('bs-anchor-highlight')
   }, 2200)
 }
 
-async function scrollToLine(lineNumber: number): Promise<boolean> {
+async function scrollToLine(
+  lineNumber: number,
+  align: 'center' | 'start' = 'center',
+): Promise<boolean> {
   if (!session || lineNumber <= 0) return false
 
   const lines = props.markdown.split(/\r?\n/)
@@ -634,7 +641,7 @@ async function scrollToLine(lineNumber: number): Promise<boolean> {
       items.find((item) => item.text.includes(needle)) ??
       items.find((item) => item.text.includes(target))
     if (found) {
-      highlightBlock(found.el)
+      highlightBlock(found.el, align)
       return true
     }
   }
@@ -644,7 +651,7 @@ async function scrollToLine(lineNumber: number): Promise<boolean> {
     .filter((line) => line.trim()).length
   const fallback = items[Math.min(ordinal, items.length - 1)]
   if (!fallback) return false
-  highlightBlock(fallback.el)
+  highlightBlock(fallback.el, align)
   return true
 }
 

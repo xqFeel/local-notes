@@ -482,14 +482,25 @@ class HtmlCodePreview extends LitElement {
       display: block;
       width: 100%;
       height: 120px;
-      border: 1px solid var(--affine-border-color, #e3e3e6);
-      border-radius: 6px;
-      background: #fff;
+      border: none;
+      border-radius: 0;
+      background: #eaf4ff;
     }
 
-    .status {
+    .status,
+    .lazy {
       color: var(--affine-text-secondary-color, #8e8d91);
       font-size: var(--affine-font-xs, 12px);
+    }
+
+    .lazy {
+      display: flex;
+      min-height: 120px;
+      align-items: center;
+      justify-content: center;
+      border: 1px dashed var(--affine-border-color, #e3e3e6);
+      border-radius: 0;
+      background: #eaf4ff;
     }
   `
 
@@ -501,6 +512,10 @@ class HtmlCodePreview extends LitElement {
 
   private readonly _previewId = `html-preview-${++htmlPreviewSequence}`
 
+  private _visible = false
+
+  private _observer: IntersectionObserver | null = null
+
   constructor() {
     super()
     this.code = ''
@@ -509,9 +524,29 @@ class HtmlCodePreview extends LitElement {
   override connectedCallback() {
     super.connectedCallback()
     window.addEventListener('message', this._onMessage)
+    // Documents can contain dozens of HTML examples. Creating every iframe
+    // up front blocks the editor and costs one frame per block, so only mount
+    // the preview when it is about to enter the viewport.
+    if (typeof IntersectionObserver === 'undefined') {
+      this._visible = true
+      return
+    }
+    this._observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        this._visible = true
+        this._observer?.disconnect()
+        this._observer = null
+        this.requestUpdate()
+      },
+      { rootMargin: '600px 0px' },
+    )
+    this._observer.observe(this)
   }
 
   override disconnectedCallback() {
+    this._observer?.disconnect()
+    this._observer = null
     window.removeEventListener('message', this._onMessage)
     super.disconnectedCallback()
   }
@@ -546,6 +581,7 @@ class HtmlCodePreview extends LitElement {
     margin: 0;
     padding: 0;
     overflow: hidden;
+    background: #eaf4ff;
   }
   body {
     display: flex;
@@ -557,7 +593,6 @@ class HtmlCodePreview extends LitElement {
   .preview-stage {
     display: flex;
     width: 100%;
-    min-height: 120px;
     align-items: center;
     justify-content: center;
   }
@@ -598,6 +633,9 @@ class HtmlCodePreview extends LitElement {
     const code = this.code.trim()
     if (!code) {
       return html`<div class="status">没有可预览内容</div>`
+    }
+    if (!this._visible) {
+      return html`<div class="lazy">滚动到此处加载预览</div>`
     }
     return html`<iframe
       sandbox="allow-scripts"

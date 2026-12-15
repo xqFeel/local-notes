@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
@@ -16,7 +16,15 @@ import { useEventsStore } from '@/stores/events'
 import { useTreeStore } from '@/stores/tree'
 import { normalizeEntryName } from '@/utils/names'
 
-const BlockSuiteEditor = defineAsyncComponent(() => import('@/components/BlockSuiteEditor.vue'))
+const EditorLoading = defineComponent({
+  name: 'EditorLoading',
+  render: () => h('div', { class: 'doc-editor-loading' }, '正在加载编辑器…'),
+})
+const BlockSuiteEditor = defineAsyncComponent({
+  loader: () => import('@/components/BlockSuiteEditor.vue'),
+  loadingComponent: EditorLoading,
+  delay: 0,
+})
 const GraphCanvas = defineAsyncComponent(() => import('@/components/GraphCanvas.vue'))
 const GlossaryView = defineAsyncComponent(
   () => import('@/components/glossary/GlossaryView.vue'),
@@ -31,7 +39,7 @@ interface FileContent {
 }
 
 interface EditorHandle {
-  scrollToLine?: (line: number) => void | Promise<boolean>
+  scrollToLine?: (line: number, align?: 'center' | 'start') => void | Promise<boolean>
   exportMarkdown?: () => Promise<string>
   getScrollContainer?: () => HTMLElement | null
   getOutlinePositions?: () => Array<{ level: number; text: string; top: number }>
@@ -92,7 +100,9 @@ const view = ref<ViewMode>('document')
 const pendingLine = ref<number | null>(null)
 const prompt = ref<'title' | 'rename' | null>(null)
 const editorRef = ref<EditorHandle | null>(null)
-const outline = computed<OutlineItem[]>(() => extractOutline(content.value))
+const outline = computed<OutlineItem[]>(() =>
+  extractOutline(content.value).filter((item) => item.level <= 3),
+)
 const activeOutlineId = ref('')
 
 let ignoreSelfSaveUntil = 0
@@ -101,6 +111,7 @@ let noticeTimer: number | undefined
 let metaTimer: number | undefined
 let outlineFrame = 0
 let outlineContainer: HTMLElement | null = null
+let lastOutlineSync = 0
 
 const dirty = computed(() => editing.value || content.value !== savedContent.value)
 
@@ -457,6 +468,11 @@ function onOutlineScroll() {
   if (outlineFrame) return
   outlineFrame = window.requestAnimationFrame(() => {
     outlineFrame = 0
+    // Reading every heading's position is layout work; ~12 updates per second
+    // is enough to keep the active tick in sync without doing it every frame.
+    const now = performance.now()
+    if (now - lastOutlineSync < 80) return
+    lastOutlineSync = now
     syncOutline()
   })
 }
@@ -497,7 +513,7 @@ function onEditorReady() {
 
 async function selectOutline(item: OutlineItem) {
   activeOutlineId.value = item.id
-  await editorRef.value?.scrollToLine?.(item.line)
+  await editorRef.value?.scrollToLine?.(item.line, 'start')
 }
 
 watch(outline, (items) => {
@@ -729,6 +745,16 @@ onBeforeUnmount(() => {
   flex: 1;
   padding: clamp(1rem, 2.5vw, 1.5rem);
   overflow: auto;
+}
+
+.doc-editor-loading {
+  display: flex;
+  height: 100%;
+  min-height: 12rem;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 0.875rem;
 }
 
 </style>

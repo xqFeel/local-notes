@@ -11,7 +11,7 @@ import { LinkedDocViewExtension } from '@blocksuite/affine-widget-linked-doc/vie
 import { BlockStdScope } from '@blocksuite/std'
 import { signal } from '@preact/signals-core'
 import { html } from 'lit'
-import { nanoid, type Doc, type Store, type Transformer } from '@blocksuite/store'
+import { nanoid, type BlockModel, type Doc, type Store, type Transformer } from '@blocksuite/store'
 import { TestWorkspace } from '@blocksuite/store/test'
 
 import {
@@ -122,17 +122,21 @@ function ensureReferencedStubs(workspace: TestWorkspace, markdown: string) {
   }
 }
 
+function applyPreviewDefault(store: Store, model: BlockModel) {
+  if (model.flavour !== 'affine:code') return
+  const props = model.props as {
+    language$: { value: string | null }
+    preview$: { value: boolean | undefined }
+  }
+  const language = props.language$.value
+  if (PREVIEW_LANGUAGES.has(language ?? '') && props.preview$.value == null) {
+    store.updateBlock(model, { preview: true })
+  }
+}
+
 function applyPreviewDefaults(store: Store) {
   for (const block of store.getBlocksByFlavour('affine:code')) {
-    const model = block.model
-    const props = model.props as {
-      language$: { value: string | null }
-      preview$: { value: boolean | undefined }
-    }
-    const language = props.language$.value
-    if (PREVIEW_LANGUAGES.has(language ?? '') && props.preview$.value == null) {
-      store.updateBlock(model, { preview: true })
-    }
+    applyPreviewDefault(store, block.model)
   }
 }
 
@@ -209,9 +213,11 @@ export async function createDocumentSession(
 
   ensureInitialParagraph(store)
   applyPreviewDefaults(store)
-  const previewSubscription = store.slots.blockUpdated.subscribe(() =>
-    applyPreviewDefaults(store),
-  )
+  const previewSubscription = store.slots.blockUpdated.subscribe((event) => {
+    if (event.type === 'delete') return
+    const model = 'model' in event ? event.model : store.getModelById(event.id)
+    if (model) applyPreviewDefault(store, model)
+  })
   applyPageTitle(store, displayTitle || frontmatter.title || '')
   workspace.meta.setDocMeta(docId, {
     title: displayTitle || frontmatter.title || '',

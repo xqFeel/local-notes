@@ -5,4 +5,10 @@ export const glossaryConfig = {
   maxDescriptionHeight: 520,
   /** Distance (screen px) used by object snapping. */
   snapThreshold: 6,
+  /** Node width when collapsed. */
+  nodeWidth: 190,
+  /** Node width when the description is expanded. */
+  nodeExpandedWidth: 320,
+  /** Gap kept between a growing node and the next node in its row. */
+  nodeGap: 24,
 }

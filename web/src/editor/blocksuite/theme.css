@@ -70,6 +70,13 @@
   padding: 0;
 }
 
+/* HTML previews share one light-blue surface; no white card frame. */
+.bs-editor-host .affine-code-block-container:has(.affine-code-block-preview) {
+  border-radius: 0 !important;
+  background: #eaf4ff !important;
+  box-shadow: none !important;
+}
+
 /* Use the available width and keep the right gutter for the outline rail. */
 .bs-editor-host .affine-page-root-block-container {
   width: auto;

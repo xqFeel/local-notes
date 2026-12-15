@@ -90,6 +90,9 @@ def reveal_asset(payload: RevealRequest) -> dict[str, bool]:
     return {"opened": True}
 
 
+ASSET_READ_SUFFIXES = writer.ALLOWED_IMAGE_SUFFIXES | {".css", ".js"}
+
+
 @router.get("/assets")
 def read_asset(path: str = Query(...)) -> FileResponse:
     settings = get_settings()
@@ -99,8 +102,8 @@ def read_asset(path: str = Query(...)) -> FileResponse:
     except PathError as exc:
         raise _error(403, "PATH_OUTSIDE_VAULT", str(exc)) from exc
 
-    if Path(rel).suffix.lower() not in writer.ALLOWED_IMAGE_SUFFIXES:
-        raise _error(415, "UNSUPPORTED_MEDIA", "not an allowed image type")
+    if Path(rel).suffix.lower() not in ASSET_READ_SUFFIXES:
+        raise _error(415, "UNSUPPORTED_MEDIA", "not an allowed asset type")
     if not target.is_file():
         raise _error(404, "NOT_FOUND", f"asset not found: {rel}")
 

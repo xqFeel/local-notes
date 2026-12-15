@@ -188,6 +188,12 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 9888,
     strictPort: true,
+    warmup: {
+      clientFiles: [
+        './src/components/BlockSuiteEditor.vue',
+        './src/editor/blocksuite/document.ts',
+      ],
+    },
     proxy: {
       '/api': {
         target: backendUrl,

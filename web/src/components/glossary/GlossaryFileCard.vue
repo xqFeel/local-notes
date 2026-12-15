@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 
 import type { GlossaryFileView } from '@/stores/glossary'
 
@@ -8,6 +8,7 @@ import GlossaryTermCard from './GlossaryTermCard.vue'
 const props = defineProps<{ file: GlossaryFileView }>()
 const emit = defineEmits<{ remove: [] }>()
 
+const open = ref(true)
 const count = computed(() =>
   props.file.groups.reduce((total, group) => total + group.terms.length, 0),
 )
@@ -16,30 +17,53 @@ const count = computed(() =>
 <template>
   <article class="file-card">
     <header class="file-head">
-      <div class="file-title">
-        <span class="file-name" :title="file.path">{{ file.name }}</span>
-        <span class="file-count">{{ count }} 个术语</span>
-      </div>
+      <button
+        type="button"
+        class="file-toggle"
+        :aria-expanded="open"
+        :title="file.path"
+        @click="open = !open"
+      >
+        <svg
+          class="file-chevron"
+          :class="{ open }"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="m5 6 3 3 3-3"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span class="file-name">{{ file.name }}</span>
+        <span class="file-count" :title="`${count} 个术语`">{{ count }}</span>
+      </button>
       <button
         type="button"
         class="file-remove"
         aria-label="移除文件"
         title="移除文件"
-        @click="emit('remove')"
+        @click.stop="emit('remove')"
       >
         ×
       </button>
     </header>
 
-    <div v-for="group in file.groups" :key="group.type" class="type-group">
-      <div class="type-name">{{ group.type }}</div>
-      <ul class="term-list">
-        <GlossaryTermCard
-          v-for="term in group.terms"
-          :key="term.key"
-          :term="term"
-        />
-      </ul>
+    <div v-show="open" class="file-body">
+      <div v-for="group in file.groups" :key="group.type" class="type-group">
+        <div class="type-name">{{ group.type }}</div>
+        <ul class="term-list">
+          <GlossaryTermCard
+            v-for="term in group.terms"
+            :key="term.key"
+            :term="term"
+          />
+        </ul>
+      </div>
     </div>
   </article>
 </template>
@@ -62,11 +86,41 @@ const count = computed(() =>
   gap: 0.5rem;
 }
 
-.file-title {
+.file-toggle {
   display: flex;
-  align-items: baseline;
-  gap: 0.4rem;
+  flex: 1;
   min-width: 0;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.file-toggle:hover .file-name {
+  color: var(--accent);
+}
+
+.file-chevron {
+  flex: none;
+  width: 0.7rem;
+  height: 0.7rem;
+  transform: rotate(-90deg);
+  transition: transform 0.15s ease;
+}
+
+.file-chevron.open {
+  transform: rotate(0deg);
+}
+
+.file-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
 }
 
 .file-name {

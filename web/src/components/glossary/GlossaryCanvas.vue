@@ -39,6 +39,7 @@ const {
 const container = ref<HTMLDivElement | null>(null)
 const guideX = ref<number | null>(null)
 const guideY = ref<number | null>(null)
+const dragging = ref(false)
 const SNAP_THRESHOLD = glossaryConfig.snapThreshold
 let draggingId: string | null = null
 let snapPosition: { x: number | null; y: number | null } = {
@@ -129,6 +130,7 @@ function setNodeSnapOffset(nodeId: string, dx: number, dy: number) {
 }
 
 function onNodeDragStart(event: NodeDragEvent) {
+  dragging.value = true
   draggingId = event.node.id
   snapPosition = { x: null, y: null }
   guideX.value = null
@@ -191,6 +193,7 @@ function onNodeDrag(event: NodeDragEvent) {
 }
 
 function onNodeDragStop() {
+  dragging.value = false
   if (draggingId) {
     setNodeSnapOffset(draggingId, 0, 0)
     const target = store.nodes.find((node) => node.id === draggingId)
@@ -246,6 +249,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   <div
     ref="container"
     class="glossary-canvas"
+    :class="{ dragging }"
     @dragover="onDragOver"
     @drop="onDrop"
   >
@@ -319,6 +323,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 .glossary-canvas :deep(.vue-flow) {
   background: transparent;
+}
+
+.glossary-canvas :deep(.vue-flow__node) {
+  transition: transform 0.22s ease;
+}
+
+.glossary-canvas.dragging :deep(.vue-flow__node) {
+  transition: none;
 }
 
 .glossary-canvas :deep(.vue-flow__edge-path) {
