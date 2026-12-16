@@ -5,7 +5,10 @@ import type { GlossaryFileView } from '@/stores/glossary'
 
 import GlossaryFileCard from './GlossaryFileCard.vue'
 
-const props = defineProps<{ files: GlossaryFileView[] }>()
+const props = withDefaults(
+  defineProps<{ files: GlossaryFileView[]; hint?: string }>(),
+  { hint: '从左侧目录拖入 Markdown' },
+)
 const emit = defineEmits<{
   remove: [path: string]
   'doc-drop': [path: string]
@@ -97,7 +100,7 @@ function onDrop(event: DragEvent) {
   >
     <header class="panel-head">
       <h2>术语库</h2>
-      <span>从左侧目录拖入 Markdown</span>
+      <span>{{ hint }}</span>
     </header>
 
     <div v-if="!files.length" class="panel-empty">

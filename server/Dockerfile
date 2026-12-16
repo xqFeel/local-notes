@@ -1,10 +1,10 @@
 # ---- build the frontend ----
 FROM node:22-alpine AS web-build
 WORKDIR /build/web
-COPY web/package*.json ./
-RUN npm ci
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN corepack enable && pnpm install --frozen-lockfile
 COPY web/ ./
-RUN npm run build
+RUN pnpm run build
 
 # ---- runtime ----
 FROM python:3.12-slim

@@ -19,4 +19,4 @@ backend=$!
 trap 'kill "$backend" 2>/dev/null || true' EXIT
 
 cd "$root/web"
-NOTES_BACKEND_URL="$backend_url" npm run dev
+NOTES_BACKEND_URL="$backend_url" pnpm run dev

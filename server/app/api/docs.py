@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import index_connection
 from app.config import get_settings
-from app.vault.paths import PathError, ensure_markdown_path, resolve_in_vault
 from app.index.repository import (
     document_links,
     get_document,
@@ -17,6 +15,7 @@ from app.index.repository import (
     list_document_refs,
     resolve_target,
 )
+from app.vault.paths import PathError, ensure_markdown_path, resolve_in_vault
 
 router = APIRouter(tags=["docs"])
 

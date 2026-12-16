@@ -2,9 +2,12 @@
 
 纯本地、文件优先的 Markdown 知识库。`.md` 文件和同级 `assets/` 是唯一数据源；SQLite 只是可删除、可重建的索引。
 
+前端当前为 Vue 3 + Vite，计划迁移到 React + Vite。
+
 ## 功能
 
-- 左右两栏工作台：左侧可调宽/可收起的目录与快速搜索，右侧文档、图谱、源码
+- 左右两栏工作台：左侧可调宽/可收起的目录与快速搜索，右侧文档、源码、图谱、实现图
+- 实现图：页面公共流程 frame + 术语目录拖拽 + 连线编辑 + Mermaid 导出
 - 无文档时显示工作台引导；有文档时显示统计、最近文档和标签
 - 文件/文件夹树、树内菜单、创建/重命名/删除、UTF-8 读写
 - `Ctrl/Cmd+K` 命令面板；最近文档与全文搜索
@@ -47,8 +50,8 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 9777
 
 ```bash
 cd web
-npm install
-npm run dev
+pnpm install
+pnpm run dev
 ```
 
 打开 <http://127.0.0.1:9888>。`dev` 支持热更新，并把 `/api`、`/ws` 代理到 `NOTES_BACKEND_URL`（默认 `http://127.0.0.1:9777`）。
@@ -56,8 +59,8 @@ npm run dev
 生产模式：
 
 ```bash
-npm run build
-npm run preview
+pnpm run build
+pnpm run preview
 ```
 
 ### 一键启动
@@ -93,13 +96,10 @@ npm run preview
 
 ## 文档
 
-阶段 1 完成情况、风险和建议见 [archive-01-foundation.md](docs/archive-01-foundation.md)。
-
-- [实现概览](docs/implementation.md)：架构、数据契约、API、编辑器、构建、测试
 - [文档索引](docs/README.md)
-- [前端界面重构归档](docs/archive-02-frontend-redesign.md)
-- [@ 引用与图谱重构图归档](docs/archive-03-local-doc-reference.md)
-- [工作台与交互完善归档](docs/archive-04-workspace-ui.md)
+- [实现概览](docs/implementation.md)：架构、数据契约、API、编辑器、界面和构建
+- [实现图规范](docs/plan-08-activity-flow.md)
+- [图谱绑定](docs/graph-binding.md)
 
 第三方许可证见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 
@@ -107,7 +107,7 @@ npm run preview
 
 ```text
 server/    FastAPI 后端、索引、文件监听
-web/       Vue 3 + Vite 前端、BlockSuite 编辑器和中文补丁
+web/       Vue 3 + Vite 前端，计划迁移 React + Vite
 .notes/    本机配置、主题、可重建索引（settings/index 不入库）
 vault/     Markdown Vault（默认创建，不入库）
 docs/      当前实现文档

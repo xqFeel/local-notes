@@ -2,7 +2,7 @@
 import { Dropdown } from 'floating-vue'
 import { computed, ref } from 'vue'
 
-export type ViewMode = 'document' | 'source' | 'graph' | 'glossary'
+export type ViewMode = 'document' | 'source' | 'graph' | 'activity'
 
 const props = withDefaults(
   defineProps<{
@@ -62,23 +62,6 @@ function run(action: 'rename' | 'attachments' | 'delete') {
       <div class="view-switch" role="tablist" aria-label="视图">
         <button
           type="button"
-          title="术语库"
-          aria-label="术语库"
-          :class="{ active: view === 'glossary' }"
-          @click="emit('change-view', 'glossary')"
-        >
-          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path
-              d="M8 3.2C6.8 2.4 5.2 2.2 3.5 2.4v10c1.7-.2 3.3 0 4.5.8 1.2-.8 2.8-1 4.5-.8v-10C10.8 2.2 9.2 2.4 8 3.2Z"
-              stroke="currentColor"
-              stroke-width="1.3"
-              stroke-linejoin="round"
-            />
-            <path d="M8 3.2v10" stroke="currentColor" stroke-width="1.3" />
-          </svg>
-        </button>
-        <button
-          type="button"
           title="源码"
           aria-label="源码"
           :class="{ active: view === 'source' }"
@@ -135,9 +118,28 @@ function run(action: 'rename' | 'attachments' | 'delete') {
             />
           </svg>
         </button>
+        <button
+          type="button"
+          title="实现图"
+          aria-label="实现图"
+          :class="{ active: view === 'activity' }"
+          @click="emit('change-view', 'activity')"
+        >
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="2.2" y="2.4" width="4.6" height="3.2" rx="0.6" stroke="currentColor" stroke-width="1.2" />
+            <rect x="9.2" y="10.2" width="4.6" height="3.2" rx="0.6" stroke="currentColor" stroke-width="1.2" />
+            <path
+              d="M4.5 5.6v3.1h7v1.5M11.5 8.7 9.2 10.2"
+              stroke="currentColor"
+              stroke-width="1.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
       </div>
 
-      <template v-if="view !== 'glossary'">
+      <template v-if="view !== 'activity'">
         <span class="topbar-divider" />
         <span class="doc-title" :title="title">{{ title }}</span>
         <span class="status-dot" :class="`dot-${status.key}`" :title="status.label" />
@@ -193,7 +195,7 @@ function run(action: 'rename' | 'attachments' | 'delete') {
       </template>
     </div>
 
-    <div v-if="view !== 'glossary'" class="topbar-right">
+    <div v-if="view !== 'activity'" class="topbar-right">
       <button
         type="button"
         class="download-button"

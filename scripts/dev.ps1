@@ -21,7 +21,7 @@ $backend = Start-Process `
 
 try {
   Push-Location (Join-Path $root "web")
-  npm run dev
+  pnpm run dev
 }
 finally {
   Pop-Location
