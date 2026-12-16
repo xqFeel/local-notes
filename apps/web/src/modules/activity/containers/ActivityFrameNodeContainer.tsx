@@ -1,0 +1,38 @@
+import { NodeResizer, type NodeProps } from '@xyflow/react'
+import { FrameNodeView } from '../components/FrameNodeView'
+import { useActivityStore } from '../store/activityStore'
+import type { FrameFlowNode } from '../model/flowTypes'
+
+/** Container for a frame node: selection resize controls and reflow on resize end. */
+export function ActivityFrameNodeContainer(props: NodeProps<FrameFlowNode>) {
+  const id = props.id
+  const stored = useActivityStore((state) => state.frames.find((frame) => frame.id === id))
+  const resizeFrame = useActivityStore((state) => state.resizeFrame)
+  const frame = stored ?? props.data
+
+  return (
+    <FrameNodeView
+      title={frame.title}
+      resizer={
+        <NodeResizer
+          minWidth={380}
+          minHeight={220}
+          isVisible={Boolean(props.selected)}
+          color="#94a3b8"
+          onResizeEnd={(_event, params) => {
+            const current = useActivityStore
+              .getState()
+              .frames.find((item) => item.id === id)
+            if (!current) return
+            resizeFrame(id, {
+              x: Number.isFinite(params.x) ? Math.round(params.x) : current.x,
+              y: Number.isFinite(params.y) ? Math.round(params.y) : current.y,
+              width: Math.round(params.width),
+              height: Math.round(params.height),
+            })
+          }}
+        />
+      }
+    />
+  )
+}

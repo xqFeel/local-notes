@@ -12,9 +12,9 @@ def _detect_base_dir() -> Path:
     if (candidate / "web").is_dir() or (candidate / "server").is_dir():
         return candidate
     # Installed packages live in site-packages; fall back to the working directory
-    # (the Docker image keeps web/dist next to it).
+    # (the Docker image keeps apps/web/dist next to it).
     cwd = Path.cwd()
-    if (cwd / "web").is_dir():
+    if (cwd / "web").is_dir() or (cwd / "apps" / "web").is_dir():
         return cwd
     return candidate
 
@@ -60,7 +60,7 @@ class Settings(BaseSettings):
 
     @property
     def web_dist(self) -> Path:
-        return BASE_DIR / "web" / "dist"
+        return BASE_DIR / "apps" / "web" / "dist"
 
     @property
     def cors_origin_list(self) -> list[str]:

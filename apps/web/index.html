@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>知笺</title>
+    <script>
+      // Apply the cached theme before first paint to avoid a flash.
+      try {
+        var cached = localStorage.getItem('custom-notes:theme')
+        if (cached) document.documentElement.dataset.theme = cached
+      } catch (error) {
+        /* ignore */
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

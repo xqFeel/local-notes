@@ -20,7 +20,7 @@ $backend = Start-Process `
   -NoNewWindow
 
 try {
-  Push-Location (Join-Path $root "web")
+  Push-Location $root
   pnpm run dev
 }
 finally {

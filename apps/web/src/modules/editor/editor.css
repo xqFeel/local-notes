@@ -1,0 +1,118 @@
+.bs-editor {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.bs-editor-host {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+}
+
+.bs-editor-host .affine-page-viewport,
+.bs-editor-host editor-host {
+  display: block;
+  min-height: 100%;
+}
+
+.bs-editor-host doc-title {
+  display: block;
+}
+
+.bs-empty-guide {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.62rem 0.9rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.75rem;
+  background: var(--bg-elevated);
+  color: var(--text);
+  text-align: left;
+  pointer-events: none;
+  box-shadow: 0 8px 22px rgb(0 0 0 / 10%);
+  animation: bs-guide-blink 1.9s ease-in-out infinite;
+}
+
+.bs-empty-guide::after {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 22px;
+  width: 12px;
+  height: 12px;
+  border-top-left-radius: 2px;
+  background: var(--bg-elevated);
+  border-left: 1px solid var(--border-strong);
+  border-top: 1px solid var(--border-strong);
+  transform: rotate(45deg);
+}
+
+.bs-empty-guide-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.bs-empty-guide-hint {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+@keyframes bs-guide-blink {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bs-empty-guide {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+.bs-editor-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 1rem;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.bs-editor-state-text {
+  margin: 0;
+  max-width: 32rem;
+}
+
+.bs-editor-host .bs-anchor-highlight {
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 2px;
+  transition: background 0.2s ease;
+}
+
+.bs-editor-state-error {
+  color: var(--danger);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

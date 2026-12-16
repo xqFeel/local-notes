@@ -138,7 +138,7 @@ def create_app() -> FastAPI:
                 "status": "ok",
                 "version": __version__,
                 "message": (
-                    "web/dist not found. Run `npm run build` in web/, "
+                    "apps/web/dist not found. Run `pnpm run build` at the repo root, "
                     "or use the Vite dev server on port 9888."
                 ),
             }

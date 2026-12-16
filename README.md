@@ -2,7 +2,7 @@
 
 纯本地、文件优先的 Markdown 知识库。`.md` 文件和同级 `assets/` 是唯一数据源；SQLite 只是可删除、可重建的索引。
 
-前端当前为 Vue 3 + Vite，计划迁移到 React + Vite。
+前端为 React 18 + Vite 的 pnpm monorepo（`apps/web` + `packages/*`），遵循 Module-first、Atomic Design、Container/Presentational 与 Public API Barrier。
 
 ## 功能
 
@@ -48,8 +48,9 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 9777
 
 ### 前端
 
+在仓库根目录执行：
+
 ```bash
-cd web
 pnpm install
 pnpm run dev
 ```
@@ -63,6 +64,13 @@ pnpm run build
 pnpm run preview
 ```
 
+检查：
+
+```bash
+pnpm run typecheck
+pnpm run lint
+```
+
 ### 一键启动
 
 ```bash
@@ -73,7 +81,7 @@ pnpm run preview
 ./scripts/dev.sh
 ```
 
-脚本启动后端，构建前端并运行 `vite preview`。没有热更新；修改代码后重新运行脚本。
+脚本启动后端和前端 Vite dev 服务（通过根目录 `pnpm run dev`）。
 
 ## 配置
 
@@ -106,12 +114,15 @@ pnpm run preview
 ## 目录
 
 ```text
-server/    FastAPI 后端、索引、文件监听
-web/       Vue 3 + Vite 前端，计划迁移 React + Vite
-.notes/    本机配置、主题、可重建索引（settings/index 不入库）
-vault/     Markdown Vault（默认创建，不入库）
-docs/      当前实现文档
-scripts/   核心启动脚本
+server/         FastAPI 后端、索引、文件监听
+apps/web/       React 18 + Vite 前端应用
+packages/ui/    Atomic Design 公共 UI（atoms/molecules/organisms/templates）
+packages/shared/ 共享 API client、路径/名称工具与常量
+packages/editor/ BlockSuite 0.22 文档会话与 Markdown 往返
+.notes/         本机配置、主题、可重建索引（settings/index 不入库）
+vault/          Markdown Vault（默认创建，不入库）
+docs/           当前实现文档
+scripts/        启动脚本与 BlockSuite 构建补丁
 ```
 
 ## 安全

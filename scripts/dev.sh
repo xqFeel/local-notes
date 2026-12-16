@@ -18,5 +18,5 @@ cd "$root/server"
 backend=$!
 trap 'kill "$backend" 2>/dev/null || true' EXIT
 
-cd "$root/web"
+cd "$root"
 NOTES_BACKEND_URL="$backend_url" pnpm run dev

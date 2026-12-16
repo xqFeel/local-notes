@@ -1,0 +1,52 @@
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.settings-header {
+  flex: none;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.settings-header h1 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.settings-content {
+  width: min(720px, 100%);
+  padding: 1.25rem;
+}
+
+.settings-list {
+  display: grid;
+  grid-template-columns: minmax(6rem, max-content) 1fr;
+  gap: 0.75rem 1rem;
+  margin: 0;
+}
+
+.settings-list dt {
+  color: var(--text-muted);
+}
+
+.settings-list dd {
+  margin: 0;
+  word-break: break-all;
+}
+
+.theme-row {
+  display: flex;
+  align-items: center;
+}
+
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
