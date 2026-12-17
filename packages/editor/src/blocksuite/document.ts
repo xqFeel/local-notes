@@ -41,6 +41,7 @@ import { applyPageTitle, pageTitleOf, stripPageTitle } from './title'
 
 export interface DocumentSession {
   workspace: TestWorkspace
+  doc: Doc
   store: Store
   std: BlockStdScope
   host: HTMLElement
@@ -270,6 +271,7 @@ export async function createDocumentSession(
 
   return {
     workspace,
+    doc,
     store,
     std,
     host,

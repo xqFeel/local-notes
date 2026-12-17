@@ -13,6 +13,7 @@ DEFAULTS: dict[str, Any] = {
     "theme": "light",
     "last_doc_path": None,
     "ui": {"sidebar_width": 280, "graph_mode": "local"},
+    "editor": {"autosave": True, "autosave_debounce_ms": 1500},
 }
 
 
@@ -32,6 +33,8 @@ def load(settings: Settings) -> dict[str, Any]:
             data.update(stored)
             if isinstance(stored.get("ui"), dict):
                 data["ui"] = {**DEFAULTS["ui"], **stored["ui"]}
+            if isinstance(stored.get("editor"), dict):
+                data["editor"] = {**DEFAULTS["editor"], **stored["editor"]}
     if not data.get("vault_path"):
         data["vault_path"] = str(settings.vault)
     return data

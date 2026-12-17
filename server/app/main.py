@@ -18,6 +18,7 @@ from app.api import settings as settings_api
 from app.api import ws as ws_api
 from app.config import get_settings
 from app.index.builder import IndexService
+from app.vault import writer
 from app.watch.broadcast import Broadcaster, ConnectionManager
 from app.watch.watcher import VaultWatcher
 
@@ -43,9 +44,17 @@ def create_app() -> FastAPI:
 
         def handle_paths(paths: set[Path]) -> None:
             changes = service.index_paths(paths)
+            visible = False
             for change in changes:
+                rel = change.get("path", "")
+                target = settings.vault / rel
+                if rel and writer.is_self_write(rel, target):
+                    # Our own autosave write: already indexed above, but do not
+                    # echo it back to the client as an external change.
+                    continue
+                visible = True
                 broadcaster.publish({"type": "file.changed", **change})
-            if changes:
+            if visible:
                 broadcaster.publish({"type": "graph.invalidated"})
 
         watcher = VaultWatcher(

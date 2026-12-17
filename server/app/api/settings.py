@@ -19,10 +19,16 @@ class UIPreferences(BaseModel):
     graph_mode: str | None = None
 
 
+class EditorPreferences(BaseModel):
+    autosave: bool | None = None
+    autosave_debounce_ms: int | None = None
+
+
 class SettingsUpdate(BaseModel):
     theme: str | None = None
     last_doc_path: str | None = None
     ui: UIPreferences | None = None
+    editor: EditorPreferences | None = None
 
 
 class VaultUpdate(BaseModel):
@@ -55,6 +61,13 @@ def update_settings(payload: SettingsUpdate) -> dict[str, Any]:
         if payload.ui.graph_mode is not None:
             ui["graph_mode"] = payload.ui.graph_mode
         data["ui"] = ui
+    if payload.editor is not None:
+        editor = dict(data.get("editor") or {})
+        if payload.editor.autosave is not None:
+            editor["autosave"] = payload.editor.autosave
+        if payload.editor.autosave_debounce_ms is not None:
+            editor["autosave_debounce_ms"] = max(100, payload.editor.autosave_debounce_ms)
+        data["editor"] = editor
 
     return preferences.save(settings, data)
 

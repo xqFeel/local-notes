@@ -175,12 +175,23 @@ def write_content(payload: FileWrite) -> dict[str, Any]:
     if not target.is_file():
         raise _error(400, "BAD_REQUEST", f"not a file: {rel}")
 
+    raw = payload.content.encode("utf-8")
+    new_hash = writer.sha256_bytes(raw)
     if payload.base_hash:
         current = writer.sha256_bytes(target.read_bytes())
         if current != payload.base_hash:
             raise _error(409, "CONFLICT", "file changed on disk since it was opened")
+        if current == new_hash:
+            return _payload(rel, target, payload.content)
+    else:
+        try:
+            if writer.sha256_bytes(target.read_bytes()) == new_hash:
+                return _payload(rel, target, payload.content)
+        except OSError:
+            pass
 
     writer.atomic_write_text(target, payload.content)
+    writer.remember_self_write(rel, new_hash)
     return _payload(rel, target, payload.content)
 
 

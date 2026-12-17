@@ -81,6 +81,7 @@ export interface BlockSuiteEditorContainerProps {
   exportDelay?: number
   onUpdateMarkdown?: (markdown: string) => void
   onEdit?: () => void
+  onChange?: () => void
   onReady?: () => void
   onError?: (message: string) => void
 }
@@ -96,6 +97,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       exportDelay = 800,
       onUpdateMarkdown,
       onEdit,
+      onChange,
       onReady,
       onError,
     },
@@ -109,6 +111,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       exportDelay,
       onUpdateMarkdown,
       onEdit,
+      onChange,
       onReady,
       onError,
     })
@@ -120,6 +123,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       exportDelay,
       onUpdateMarkdown,
       onEdit,
+      onChange,
       onReady,
       onError,
     }
@@ -201,7 +205,9 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       const active = sessionRef.current
       if (!active) return propsRef.current.markdown
       const runtime = await loadRuntime()
-      return runtime.documentModule.exportSessionMarkdown(active)
+      const next = await runtime.documentModule.exportSessionMarkdown(active)
+      if (sessionRef.current === active) lastExportedRef.current = next
+      return next
     }
 
     async function emitExport() {
@@ -639,6 +645,19 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
           scheduleExport()
         })
         disposablesRef.current.push({ dispose: () => subscription.unsubscribe() })
+
+        // Y.Doc update is the lowest-level change signal: one event per
+        // transaction, covering every block/meta mutation.
+        const handleYUpdate = () => {
+          if (sessionRef.current !== next) return
+          userEditedRef.current = true
+          propsRef.current.onChange?.()
+          scheduleExport()
+        }
+        next.doc.spaceDoc.on('update', handleYUpdate)
+        disposablesRef.current.push({
+          dispose: () => next.doc.spaceDoc.off('update', handleYUpdate),
+        })
 
         next.host.classList.add('bs-editor-instance')
         const viewport = document.createElement('div')

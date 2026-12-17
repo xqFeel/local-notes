@@ -7,11 +7,17 @@ export interface ThemeOption {
   builtin: boolean
 }
 
+interface EditorSettings {
+  autosave?: boolean
+  autosave_debounce_ms?: number
+}
+
 interface SettingsResponse {
   vault_path: string | null
   theme: string
   last_doc_path: string | null
   ui: Record<string, unknown>
+  editor?: EditorSettings
 }
 
 interface ThemesResponse {
@@ -60,6 +66,8 @@ interface SettingsState {
   vaultPath: string
   theme: string
   themes: ThemeOption[]
+  autosave: boolean
+  autosaveDebounceMs: number
   load: () => Promise<void>
   setTheme: (theme: string) => Promise<void>
   applyTheme: (theme: string) => void
@@ -70,6 +78,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   vaultPath: '',
   theme: cachedTheme(),
   themes: [...FALLBACK_THEMES],
+  autosave: true,
+  autosaveDebounceMs: 1500,
 
   applyTheme: (theme) => applyThemeToDocument(theme),
 
@@ -81,6 +91,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       set({
         vaultPath: data.vault_path ?? '',
         theme: data.theme || get().theme,
+        autosave: data.editor?.autosave ?? true,
+        autosaveDebounceMs: data.editor?.autosave_debounce_ms ?? 1500,
       })
     } catch (error) {
       console.error('Failed to load settings', error)

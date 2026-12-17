@@ -21,8 +21,10 @@ import {
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { confirmAction, notice as toast } from '@/modules/feedback'
 import { useEventsStore } from '@/modules/realtime'
+import { useSettingsStore } from '@/modules/settings'
 import { useTreeStore } from '@/modules/tree'
 import { useWorkspaceShell } from '@/modules/workspace'
+import { AutosaveController, type AutosaveOutcome } from '../model/autosave'
 import { AttachmentDialog, type AttachmentItem } from '../components/AttachmentDialog'
 import { DocumentOutline, type DocumentOutlineHandle } from '../components/DocumentOutline'
 import { DocumentTopbar, type ViewMode } from '../components/DocumentTopbar'
@@ -90,7 +92,8 @@ export function DocumentViewContainer() {
   const [view, setView] = useState<ViewMode>('document')
   const [prompt, setPrompt] = useState<'title' | 'rename' | null>(null)
   const [activeOutlineId, setActiveOutlineId] = useState('')
-  const [autosave] = useState(false)
+  const autosaveEnabled = useSettingsStore((state) => state.autosave)
+  const autosaveDebounceMs = useSettingsStore((state) => state.autosaveDebounceMs)
 
   const editorRef = useRef<EditorHandle>(null)
   const outlineHandleRef = useRef<DocumentOutlineHandle>(null)
@@ -101,11 +104,27 @@ export function DocumentViewContainer() {
   const conflictRef = useRef(false)
   const viewRef = useRef<ViewMode>('document')
   const pathRef = useRef(path)
+  const loadedPathRef = useRef('')
+  const editSeqRef = useRef(0)
   const loadingRef = useRef(loading)
   const pendingLineRef = useRef<number | null>(null)
   const savingRef = useRef(false)
+  const savePromiseRef = useRef<Promise<AutosaveOutcome> | null>(null)
   const dirtyRef = useRef(false)
-  const saveRef = useRef<(force?: boolean) => Promise<void>>(async () => undefined)
+  const saveRef = useRef<
+    (force?: boolean, silent?: boolean, useContent?: boolean) => Promise<AutosaveOutcome>
+  >(async () => 'skipped')
+  const autosaveRef = useRef<AutosaveController | null>(null)
+  if (!autosaveRef.current) {
+    autosaveRef.current = new AutosaveController({
+      save: () => saveRef.current(false, true),
+      debounceMs: 1500,
+      maxWaitMs: 8000,
+      onRetryExhausted: () => {
+        setError('自动保存失败，请手动保存（Ctrl/Cmd+S）')
+      },
+    })
+  }
 
   pathRef.current = path
   loadingRef.current = loading
@@ -115,8 +134,6 @@ export function DocumentViewContainer() {
   const dirty = editing || content !== savedContent
   dirtyRef.current = dirty
 
-  const ignoreSelfSaveUntilRef = useRef(0)
-  const saveTimerRef = useRef<number | undefined>(undefined)
   const noticeTimerRef = useRef<number | undefined>(undefined)
   const metaTimerRef = useRef<number | undefined>(undefined)
   const loadTokenRef = useRef(0)
@@ -294,7 +311,21 @@ export function DocumentViewContainer() {
 
   async function loadDoc(targetPath = path) {
     outlineLockIdRef.current = null
+    const previousPath = loadedPathRef.current
+    if (previousPath && previousPath !== targetPath) {
+      autosaveRef.current?.pause()
+      if (dirtyRef.current && !conflictRef.current) {
+        // Best-effort flush of the previous document before switching away.
+        await saveRef.current(false, true, true)
+      }
+      autosaveRef.current?.clear()
+      loadedPathRef.current = ''
+      editSeqRef.current = 0
+    }
     if (!targetPath) {
+      autosaveRef.current?.clear()
+      loadedPathRef.current = ''
+      editSeqRef.current = 0
       contentRef.current = ''
       savedContentRef.current = ''
       baseHashRef.current = ''
@@ -304,6 +335,7 @@ export function DocumentViewContainer() {
       setHasSaved(false)
       editingRef.current = false
       setEditing(false)
+      dirtyRef.current = false
       updatePendingLine(null)
       return
     }
@@ -317,7 +349,6 @@ export function DocumentViewContainer() {
     setConflict(false)
     editingRef.current = false
     setEditing(false)
-    window.clearTimeout(saveTimerRef.current)
     let success = false
     try {
       const data = await api.get<FileContent>(
@@ -327,6 +358,10 @@ export function DocumentViewContainer() {
       contentRef.current = data.content
       savedContentRef.current = data.content
       baseHashRef.current = data.hash
+      loadedPathRef.current = targetPath
+      editSeqRef.current = 0
+      dirtyRef.current = false
+      autosaveRef.current?.clear()
       setContentState(data.content)
       setSavedContent(data.content)
       setHasSaved(false)
@@ -338,6 +373,10 @@ export function DocumentViewContainer() {
       contentRef.current = ''
       savedContentRef.current = ''
       baseHashRef.current = ''
+      loadedPathRef.current = ''
+      editSeqRef.current = 0
+      dirtyRef.current = false
+      autosaveRef.current?.clear()
       setContentState('')
       setSavedContent('')
       setHasSaved(false)
@@ -351,49 +390,114 @@ export function DocumentViewContainer() {
     }
   }
 
-  async function save(force = false) {
-    const currentPath = pathRef.current
-    if (!currentPath || savingRef.current) return
-    if (!force && contentRef.current === savedContentRef.current && !editingRef.current) return
+  async function save(
+    force = false,
+    silent = false,
+    useContent = false,
+  ): Promise<AutosaveOutcome> {
+    if (savingRef.current && savePromiseRef.current) {
+      await savePromiseRef.current
+    }
+    const currentPath = loadedPathRef.current
+    if (!currentPath) return 'skipped'
+    if (conflictRef.current && !force) {
+      if (!silent) setError('磁盘内容已被外部修改，自动保存已暂停。')
+      return 'conflict'
+    }
+
+    const seqAtStart = editSeqRef.current
+    let contentToSave = contentRef.current
+    if (!useContent && viewRef.current === 'document' && editorRef.current) {
+      try {
+        const exported = await editorRef.current.exportMarkdown()
+        if (loadedPathRef.current !== currentPath) return 'skipped'
+        if (exported !== contentRef.current) updateContent(exported)
+        contentToSave = exported
+      } catch (err) {
+        if (!silent) setError(err instanceof Error ? err.message : '保存失败')
+        return 'error'
+      }
+    }
+
+    if (!force && contentToSave === savedContentRef.current && !editingRef.current) {
+      return 'skipped'
+    }
 
     savingRef.current = true
-    setSaving(true)
-    setError('')
+    if (!silent) {
+      setSaving(true)
+      setError('')
+    }
+    const payload: Record<string, string> = {
+      path: currentPath,
+      content: contentToSave,
+    }
+    if (!force && baseHashRef.current) {
+      payload.base_hash = baseHashRef.current
+    }
+
+    const task = (async (): Promise<AutosaveOutcome> => {
+      try {
+        const data = await api.put<FileContent>('/files/content', payload)
+        const active =
+          loadedPathRef.current === currentPath && pathRef.current === currentPath
+        if (active) {
+          const stillDirty =
+            editSeqRef.current !== seqAtStart || contentRef.current !== contentToSave
+          savedContentRef.current = contentToSave
+          baseHashRef.current = data.hash
+          setSavedContent(contentToSave)
+          setExternalChange(false)
+          conflictRef.current = false
+          setConflict(false)
+          setHasSaved(true)
+          if (!silent) setError('')
+          else
+            setError((current) =>
+              current === '自动保存失败，请手动保存（Ctrl/Cmd+S）' ? '' : current,
+            )
+          if (!stillDirty) {
+            editingRef.current = false
+            setEditing(false)
+            autosaveRef.current?.clear()
+          } else {
+            editingRef.current = true
+            autosaveRef.current?.resume()
+          }
+          dirtyRef.current = stillDirty || editingRef.current
+          if (!silent) {
+            window.setTimeout(() => {
+              void loadDocumentMeta(pathRef.current)
+            }, 600)
+          }
+        }
+        return 'saved'
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '保存失败'
+        const active =
+          loadedPathRef.current === currentPath && pathRef.current === currentPath
+        if (!force && message.includes('changed on disk')) {
+          if (active) {
+            conflictRef.current = true
+            setConflict(true)
+            setExternalChange(false)
+            setError('磁盘内容已被外部修改，自动保存已暂停。')
+            autosaveRef.current?.pause()
+          }
+          return 'conflict'
+        }
+        if (active && !silent) setError(message)
+        return 'error'
+      } finally {
+        savingRef.current = false
+        if (!silent) setSaving(false)
+      }
+    })()
+    savePromiseRef.current = task
     try {
-      const payload: Record<string, string> = {
-        path: currentPath,
-        content: contentRef.current,
-      }
-      if (!force && baseHashRef.current) {
-        payload.base_hash = baseHashRef.current
-      }
-      const data = await api.put<FileContent>('/files/content', payload)
-      savedContentRef.current = contentRef.current
-      baseHashRef.current = data.hash
-      setSavedContent(contentRef.current)
-      setExternalChange(false)
-      conflictRef.current = false
-      setConflict(false)
-      setHasSaved(true)
-      editingRef.current = false
-      setEditing(false)
-      ignoreSelfSaveUntilRef.current = Date.now() + 1500
-      window.setTimeout(() => {
-        void loadDocumentMeta(pathRef.current)
-      }, 600)
-    } catch (err) {
-      const message = err instanceof Error ? err.message : '保存失败'
-      if (!force && message.includes('changed on disk')) {
-        conflictRef.current = true
-        setConflict(true)
-        setExternalChange(false)
-        setError('磁盘内容已被外部修改，自动保存已暂停。')
-      } else {
-        setError(message)
-      }
+      return await task
     } finally {
-      savingRef.current = false
-      setSaving(false)
+      if (savePromiseRef.current === task) savePromiseRef.current = null
     }
   }
   saveRef.current = save
@@ -410,23 +514,32 @@ export function DocumentViewContainer() {
     noticeTimerRef.current = window.setTimeout(() => setNotice(''), 3000)
   }
 
-  function scheduleAutosave() {
-    window.clearTimeout(saveTimerRef.current)
-    if (!autosave || conflictRef.current || !pathRef.current) return
-    saveTimerRef.current = window.setTimeout(() => {
-      void saveRef.current()
-    }, 700)
-  }
-
   function onBlockSuiteUpdate(markdown: string) {
     updateContent(markdown)
-    scheduleAutosave()
+    scheduleMetaRefresh()
+  }
+
+  function onEditorChange() {
+    editSeqRef.current += 1
+    if (!editingRef.current) {
+      editingRef.current = true
+      setEditing(true)
+    }
+    autosaveRef.current?.markDirty()
+  }
+
+  function onSourceChange(next: string) {
+    updateContent(next)
+    editSeqRef.current += 1
+    autosaveRef.current?.markDirty()
     scheduleMetaRefresh()
   }
 
   function onEditorEdit() {
-    editingRef.current = true
-    setEditing(true)
+    if (!editingRef.current) {
+      editingRef.current = true
+      setEditing(true)
+    }
   }
 
   async function revealAttachment(target: string) {
@@ -458,7 +571,7 @@ export function DocumentViewContainer() {
       const next = value.trim()
       if (!next || next === displayTitle) return
       updateContent(setFrontmatterTitle(contentRef.current, next))
-      if (!conflictRef.current) await save()
+      if (!conflictRef.current) await save(false, false, true)
       return
     }
 
@@ -558,6 +671,13 @@ export function DocumentViewContainer() {
   }, [path])
 
   useEffect(() => {
+    autosaveRef.current?.configure({
+      enabled: autosaveEnabled,
+      debounceMs: autosaveDebounceMs,
+    })
+  }, [autosaveEnabled, autosaveDebounceMs])
+
+  useEffect(() => {
     if (!lineEffectMountedRef.current) {
       lineEffectMountedRef.current = true
       return
@@ -571,7 +691,6 @@ export function DocumentViewContainer() {
   const lastEvent = useEventsStore((state) => state.lastEvent)
   useEffect(() => {
     if (!lastEvent || lastEvent.type !== 'file.changed' || lastEvent.path !== path) return
-    if (Date.now() < ignoreSelfSaveUntilRef.current) return
     if (conflictRef.current) return
     if (lastEvent.change === 'deleted') {
       navigate('/doc')
@@ -579,6 +698,7 @@ export function DocumentViewContainer() {
     }
     if (dirtyRef.current) {
       setExternalChange(true)
+      autosaveRef.current?.pause()
     } else {
       void loadDoc(path)
     }
@@ -615,17 +735,32 @@ export function DocumentViewContainer() {
       event.preventDefault()
       event.returnValue = ''
     }
+    const flushAutosave = () => {
+      void autosaveRef.current?.flush()
+    }
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') flushAutosave()
+    }
+    const handleOnline = () => {
+      autosaveRef.current?.retryNow()
+    }
     window.addEventListener('keydown', handleKeydown)
     window.addEventListener('beforeunload', handleBeforeUnload)
+    window.addEventListener('blur', flushAutosave)
+    window.addEventListener('online', handleOnline)
+    document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       window.removeEventListener('keydown', handleKeydown)
       window.removeEventListener('beforeunload', handleBeforeUnload)
+      window.removeEventListener('blur', flushAutosave)
+      window.removeEventListener('online', handleOnline)
+      document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [])
 
   useEffect(
     () => () => {
-      window.clearTimeout(saveTimerRef.current)
+      autosaveRef.current?.dispose()
       window.clearTimeout(noticeTimerRef.current)
       window.clearTimeout(metaTimerRef.current)
       stopOutlineTracking()
@@ -654,12 +789,13 @@ export function DocumentViewContainer() {
           autofocus
           onReady={openEditorReady}
           onEdit={onEditorEdit}
+          onChange={onEditorChange}
           onUpdateMarkdown={onBlockSuiteUpdate}
         />
       </Suspense>
     )
   } else if (view === 'source') {
-    body = <SourceEditor value={content} onChange={updateContent} />
+    body = <SourceEditor value={content} onChange={onSourceChange} />
   } else if (view === 'graph') {
     body = (
       <Suspense fallback={null}>
@@ -715,7 +851,10 @@ export function DocumentViewContainer() {
         }
         onJumpToLine={(line) => void jumpToLine(line)}
         onReload={() => void loadDoc(path)}
-        onDismissExternalChange={() => setExternalChange(false)}
+        onDismissExternalChange={() => {
+          setExternalChange(false)
+          if (!conflictRef.current) autosaveRef.current?.resume()
+        }}
         onOverwrite={() => void save(true)}
         onReloadConflict={reloadFromConflict}
       />
