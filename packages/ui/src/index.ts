@@ -4,7 +4,9 @@ import './styles/organisms.css'
 import './styles/templates.css'
 
 export { BrandLogo } from './atoms/BrandLogo'
+export { BrandLogoAnimated } from './atoms/BrandLogoAnimated'
 export type { BrandLogoProps } from './atoms/BrandLogo'
+export type { BrandLogoAnimatedProps } from './atoms/BrandLogoAnimated'
 export {
   Button,
   Chip,
@@ -25,6 +27,8 @@ export type {
   VisuallyHiddenProps,
 } from './atoms/controls'
 export * from './atoms/icons'
+export { Skeleton } from './atoms/Skeleton'
+export type { SkeletonProps } from './atoms/Skeleton'
 
 export { ConfirmDialog } from './molecules/ConfirmDialog'
 export type { ConfirmDialogProps } from './molecules/ConfirmDialog'
@@ -39,6 +43,8 @@ export type { PromptDialogProps } from './molecules/PromptDialog'
 export { SearchField } from './molecules/SearchField'
 export type { SearchFieldProps } from './molecules/SearchField'
 
+export { DocumentSkeleton } from './organisms/DocumentSkeleton'
+export type { DocumentSkeletonProps } from './organisms/DocumentSkeleton'
 export { CommandPaletteDialog } from './organisms/CommandPaletteDialog'
 export type {
   CommandPaletteDialogProps,

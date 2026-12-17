@@ -12,3 +12,9 @@ export {
 export type { SplitFrontmatter } from './blocksuite/frontmatter'
 export { extractOutline } from './blocksuite/outline'
 export type { OutlineItem } from './blocksuite/outline'
+export {
+  copyDocumentSelection,
+  deleteDocumentSelection,
+  hasBlockSelection,
+  undoDocumentSession,
+} from './blocksuite/editing'

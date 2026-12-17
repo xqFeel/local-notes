@@ -31,6 +31,47 @@
   --graph-node-tag: #8250df;
   --graph-link: #d0d7de;
   --graph-label: #1f2328;
+
+  /* Shape, elevation and motion */
+  --radius-xs: 0.35rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.7rem;
+  --radius-lg: 0.9rem;
+  --radius-xl: 1.15rem;
+  --radius-pill: 999px;
+
+  --shadow-xs: 0 1px 2px rgb(15 23 42 / 0.05);
+  --shadow-sm:
+    0 1px 2px rgb(15 23 42 / 0.05),
+    0 4px 12px -6px rgb(15 23 42 / 0.1);
+  --shadow-md:
+    0 2px 4px rgb(15 23 42 / 0.05),
+    0 10px 24px -10px rgb(15 23 42 / 0.16);
+  --shadow-lg:
+    0 2px 6px rgb(15 23 42 / 0.06),
+    0 18px 44px -16px rgb(15 23 42 / 0.22);
+  --shadow-popover:
+    0 4px 12px -2px rgb(15 23 42 / 0.1),
+    0 20px 50px -16px rgb(15 23 42 / 0.25);
+  --inner-highlight: inset 0 1px 0 rgb(255 255 255 / 0.65);
+
+  --accent-soft: color-mix(in srgb, var(--accent) 9%, transparent);
+  --accent-soft-strong: color-mix(in srgb, var(--accent) 15%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 38%, var(--border-strong));
+  --hover-tint: color-mix(in srgb, var(--accent) 7%, var(--surface-hover));
+  --glass-bg: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
+  --glass-bg-strong: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+  --glass-border: color-mix(in srgb, var(--border-strong) 60%, transparent);
+  --scrollbar-thumb: color-mix(in srgb, var(--text-faint) 45%, transparent);
+  --skeleton-base: color-mix(in srgb, var(--surface-hover) 78%, transparent);
+  --skeleton-highlight: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.3, 1.35, 0.55, 1);
+  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+  --dur-slow: 320ms;
 }
 
 [data-theme='dark'] {
@@ -65,4 +106,24 @@
   --graph-node-tag: #bc8cff;
   --graph-link: #3c3c3c;
   --graph-label: #e6e6e6;
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-sm:
+    0 1px 2px rgb(0 0 0 / 0.3),
+    0 4px 12px -6px rgb(0 0 0 / 0.45);
+  --shadow-md:
+    0 2px 4px rgb(0 0 0 / 0.3),
+    0 10px 24px -10px rgb(0 0 0 / 0.55);
+  --shadow-lg:
+    0 2px 6px rgb(0 0 0 / 0.35),
+    0 18px 44px -16px rgb(0 0 0 / 0.65);
+  --shadow-popover:
+    0 4px 12px -2px rgb(0 0 0 / 0.4),
+    0 20px 50px -16px rgb(0 0 0 / 0.7);
+  --inner-highlight: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --glass-bg: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+  --glass-bg-strong: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  --glass-border: color-mix(in srgb, var(--border-strong) 50%, transparent);
+  --hover-tint: color-mix(in srgb, var(--accent) 12%, var(--surface-hover));
+  --scrollbar-thumb: color-mix(in srgb, var(--text-faint) 55%, transparent);
 }

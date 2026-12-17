@@ -7,7 +7,7 @@ import {
 import type { EditorHandle, OutlinePosition } from '@/modules/editor'
 import type { OutlineItem } from '@custom-notes/editor'
 import { extractOutline, setFrontmatterTitle, splitFrontmatter } from '@custom-notes/editor'
-import { PromptDialog } from '@custom-notes/ui'
+import { DocumentSkeleton, PromptDialog } from '@custom-notes/ui'
 import {
   lazy,
   Suspense,
@@ -26,7 +26,7 @@ import { useTreeStore } from '@/modules/tree'
 import { useWorkspaceShell } from '@/modules/workspace'
 import { AutosaveController, type AutosaveOutcome } from '../model/autosave'
 import { AttachmentDialog, type AttachmentItem } from '../components/AttachmentDialog'
-import { DocumentOutline, type DocumentOutlineHandle } from '../components/DocumentOutline'
+import { DocumentOutline } from '../components/DocumentOutline'
 import { DocumentTopbar, type ViewMode } from '../components/DocumentTopbar'
 import { DocumentView } from '../components/DocumentView'
 import { SourceEditor } from '../components/SourceEditor'
@@ -96,7 +96,6 @@ export function DocumentViewContainer() {
   const autosaveDebounceMs = useSettingsStore((state) => state.autosaveDebounceMs)
 
   const editorRef = useRef<EditorHandle>(null)
-  const outlineHandleRef = useRef<DocumentOutlineHandle>(null)
   const contentRef = useRef('')
   const savedContentRef = useRef('')
   const baseHashRef = useRef('')
@@ -105,6 +104,7 @@ export function DocumentViewContainer() {
   const viewRef = useRef<ViewMode>('document')
   const pathRef = useRef(path)
   const loadedPathRef = useRef('')
+  const ignoreSelfSaveUntilRef = useRef(0)
   const editSeqRef = useRef(0)
   const loadingRef = useRef(loading)
   const pendingLineRef = useRef<number | null>(null)
@@ -221,7 +221,6 @@ export function DocumentViewContainer() {
   }, [])
 
   const handleOutlineUserScroll = useCallback(() => {
-    outlineHandleRef.current?.stopSpin()
     outlineLockIdRef.current = null
   }, [])
 
@@ -439,6 +438,7 @@ export function DocumentViewContainer() {
     const task = (async (): Promise<AutosaveOutcome> => {
       try {
         const data = await api.put<FileContent>('/files/content', payload)
+        ignoreSelfSaveUntilRef.current = Date.now() + 2000
         const active =
           loadedPathRef.current === currentPath && pathRef.current === currentPath
         if (active) {
@@ -691,6 +691,8 @@ export function DocumentViewContainer() {
   const lastEvent = useEventsStore((state) => state.lastEvent)
   useEffect(() => {
     if (!lastEvent || lastEvent.type !== 'file.changed' || lastEvent.path !== path) return
+    // Our own save also triggers the watcher; never reload the editor for it.
+    if (Date.now() < ignoreSelfSaveUntilRef.current) return
     if (conflictRef.current) return
     if (lastEvent.change === 'deleted') {
       navigate('/doc')
@@ -779,7 +781,13 @@ export function DocumentViewContainer() {
   let body: ReactNode = null
   if (view === 'document') {
     body = (
-      <Suspense fallback={<div className="doc-editor-loading">正在加载编辑器…</div>}>
+      <Suspense
+        fallback={
+          <div className="doc-editor-loading">
+            <DocumentSkeleton label="正在加载编辑器…" />
+          </div>
+        }
+      >
         <BlockSuiteEditorContainer
           key={path}
           ref={editorRef}
@@ -843,7 +851,6 @@ export function DocumentViewContainer() {
         body={body}
         outline={
           <DocumentOutline
-            ref={outlineHandleRef}
             items={outline}
             activeId={activeOutlineId}
             onSelect={(item) => void selectOutline(item)}

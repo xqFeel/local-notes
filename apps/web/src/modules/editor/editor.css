@@ -28,14 +28,15 @@
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
-  padding: 0.62rem 0.9rem;
-  border: 1px solid var(--border-strong);
-  border-radius: 0.75rem;
-  background: var(--bg-elevated);
+  padding: 0.65rem 0.95rem;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg-strong);
   color: var(--text);
   text-align: left;
   pointer-events: none;
-  box-shadow: 0 8px 22px rgb(0 0 0 / 10%);
+  box-shadow: var(--shadow-md), var(--inner-highlight);
+  backdrop-filter: blur(16px);
   animation: bs-guide-blink 1.9s ease-in-out infinite;
 }
 
@@ -94,6 +95,13 @@
   color: var(--text-muted);
   font-size: 0.875rem;
   text-align: center;
+}
+
+.bs-editor-state-loading {
+  display: block;
+  overflow: auto;
+  padding: 0;
+  text-align: left;
 }
 
 .bs-editor-state-text {

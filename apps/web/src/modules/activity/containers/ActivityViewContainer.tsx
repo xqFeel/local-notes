@@ -44,7 +44,7 @@ function collectPageFiles(nodes: TreeEntry[], pageDir: string, out: string[] = [
 
 /** Container for the implementation-flow view: directory loading, flow reset and export. */
 export function ActivityViewContainer({ docPath }: ActivityViewContainerProps) {
-  const [sourceOpen, setSourceOpen] = useState(true)
+  const [sourceOpen, setSourceOpen] = useState(false)
   const canvasRef = useRef<ActivityCanvasHandle>(null)
   const directoryTokenRef = useRef(0)
   const fitTimerRef = useRef<number | undefined>(undefined)
@@ -99,7 +99,7 @@ export function ActivityViewContainer({ docPath }: ActivityViewContainerProps) {
     return '宇宙安全开发术语/导出/公共流程.md'
   }
 
-  async function saveExport(markdown: string) {
+  async function saveExport(markdown: string): Promise<boolean> {
     const path = exportTarget()
     try {
       let exists = false
@@ -120,8 +120,10 @@ export function ActivityViewContainer({ docPath }: ActivityViewContainerProps) {
       await api.put('/files/content', { path, content: markdown })
       await useTreeStore.getState().refresh()
       notice.success(`已导出到 ${path}`)
+      return true
     } catch (error) {
       notice.error(error instanceof Error ? error.message : '导出失败')
+      return false
     }
   }
 
@@ -140,7 +142,7 @@ export function ActivityViewContainer({ docPath }: ActivityViewContainerProps) {
     <ActivityView
       sourceOpen={sourceOpen}
       onToggleSource={() => setSourceOpen((value) => !value)}
-      canvas={<ActivityCanvasContainer ref={canvasRef} onExport={(markdown) => void saveExport(markdown)} />}
+      canvas={<ActivityCanvasContainer ref={canvasRef} onExport={(markdown) => saveExport(markdown)} />}
       glossary={<GlossaryPanelContainer hint="拖拽术语到右侧 frame" />}
     />
   )

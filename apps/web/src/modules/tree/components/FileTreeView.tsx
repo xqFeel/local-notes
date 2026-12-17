@@ -1,3 +1,4 @@
+import { Skeleton } from '@custom-notes/ui'
 import type { ReactNode } from 'react'
 
 export interface FileTreeViewProps {
@@ -16,7 +17,24 @@ export function FileTreeView({ error, loading, hasNodes, tree, onCreateDoc }: Fi
 
       {hasNodes ? (
         <ul className="tree-root">{tree}</ul>
-      ) : !loading ? (
+      ) : loading ? (
+        <div className="tree-skeleton" role="status" aria-label="正在加载文件树…">
+          {[0, 1, 2, 3, 4, 5].map((index) => (
+            <div
+              key={index}
+              className="tree-skeleton-row"
+              style={{ paddingLeft: `${4 + (index % 3) * 12}px` }}
+            >
+              <Skeleton width={12} height={12} radius="4px" />
+              <Skeleton
+                width={`${46 + ((index * 17) % 30)}%`}
+                height={12}
+                radius="6px"
+              />
+            </div>
+          ))}
+        </div>
+      ) : (
         <div className="tree-empty">
           <div className="tree-empty-mark" aria-hidden="true">
             <svg viewBox="0 0 32 32" fill="none">
@@ -43,7 +61,7 @@ export function FileTreeView({ error, loading, hasNodes, tree, onCreateDoc }: Fi
             新建文档
           </button>
         </div>
-      ) : null}
+      )}
     </div>
   )
 }

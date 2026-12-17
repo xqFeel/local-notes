@@ -299,7 +299,8 @@ interface ActivityState {
   sequence: number
   version: number
   loadCommonFlow: (pageName: string) => void
-  addFrame: (x?: number, y?: number) => string
+  addFrame: (rect: FrameRect) => string
+  removeFrame: (id: string) => void
   addNode: (
     kind: ActivityNodeKind,
     label: string,
@@ -321,8 +322,57 @@ interface ActivityState {
   removeEdge: (id: string) => void
   setEdgeType: (id: string, type: ActivityEdgeType) => void
   setEdgeLabel: (id: string, label: string) => void
-  finishFrameDrag: (id: string, next: { x: number; y: number }, start: FrameRect) => void
+  renameFrame: (id: string, title: string) => void
+  finishFrameDrag: (id: string, next: { x: number; y: number }) => void
   resizeFrame: (id: string, next: FrameRect) => void
+}
+
+function framesTooClose(a: FrameRect, b: FrameRect): boolean {
+  return (
+    a.x < b.x + b.width + FRAME_GAP &&
+    a.x + a.width + FRAME_GAP > b.x &&
+    a.y < b.y + b.height + FRAME_GAP &&
+    a.y + a.height + FRAME_GAP > b.y
+  )
+}
+
+/**
+ * Keep the dragged frame at least FRAME_GAP away from every other frame in all
+ * directions. Other frames stay put so frames can be arranged either
+ * vertically or horizontally; the dragged frame resolves to the nearest side.
+ */
+function resolveFramePosition(
+  frames: ActivityFrame[],
+  id: string,
+  next: { x: number; y: number },
+): { x: number; y: number } {
+  const frame = frames.find((item) => item.id === id)
+  if (!frame) return next
+  const others = frames.filter((item) => item.id !== id)
+  const origin = { x: next.x, y: next.y }
+  let x = next.x
+  let y = next.y
+
+  for (let iteration = 0; iteration < 12; iteration += 1) {
+    const rect: FrameRect = { x, y, width: frame.width, height: frame.height }
+    const conflict = others.find((other) => framesTooClose(rect, other))
+    if (!conflict) break
+
+    const candidates = [
+      { x: conflict.x + conflict.width + FRAME_GAP, y },
+      { x: conflict.x - FRAME_GAP - frame.width, y },
+      { x, y: conflict.y + conflict.height + FRAME_GAP },
+      { x, y: conflict.y - FRAME_GAP - frame.height },
+    ]
+    const distance = (candidate: { x: number; y: number }) =>
+      (candidate.x - origin.x) ** 2 + (candidate.y - origin.y) ** 2
+    const best = candidates.reduce((left, right) =>
+      distance(left) <= distance(right) ? left : right,
+    )
+    x = best.x
+    y = best.y
+  }
+  return { x, y }
 }
 
 function shiftFramesOnResize(
@@ -347,63 +397,23 @@ function shiftFramesOnResize(
     }
     let x = other.x
     let y = other.y
-    const horizontalOverlap =
-      other.x < old.x + old.width && other.x + other.width > old.x
-    const verticalOverlap =
-      other.y < old.y + old.height && other.y + other.height > old.y
 
-    if (other.y >= old.y + old.height && horizontalOverlap) {
+    const horizontalProximity =
+      other.x < old.x + old.width + FRAME_GAP &&
+      other.x + other.width + FRAME_GAP > old.x
+    const verticalProximity =
+      other.y < old.y + old.height + FRAME_GAP &&
+      other.y + other.height + FRAME_GAP > old.y
+
+    if (other.y >= old.y + old.height && horizontalProximity) {
       y += dy + dh
-    } else if (other.y + other.height <= old.y && horizontalOverlap) {
+    } else if (other.y + other.height <= old.y && horizontalProximity) {
       y += dy
     }
 
-    if (other.x >= old.x + old.width && verticalOverlap) {
+    if (other.x >= old.x + old.width && verticalProximity) {
       x += dx + dw
-    } else if (other.x + other.width <= old.x && verticalOverlap) {
-      x += dx
-    }
-    return x === other.x && y === other.y ? other : { ...other, x, y }
-  })
-}
-
-function shiftFramesOnMove(
-  frames: ActivityFrame[],
-  frame: ActivityFrame,
-  next: { x: number; y: number },
-  start: FrameRect,
-): ActivityFrame[] {
-  const dx = next.x - start.x
-  const dy = next.y - start.y
-
-  return frames.map((other) => {
-    if (other.id === frame.id) {
-      return { ...other, x: next.x, y: next.y }
-    }
-    let x = other.x
-    let y = other.y
-    const horizontalOverlap =
-      other.x < start.x + start.width && other.x + other.width > start.x
-    const verticalOverlap =
-      other.y < start.y + start.height && other.y + other.height > start.y
-
-    if (dy > 0 && other.y >= start.y + start.height && horizontalOverlap) {
-      y += dy
-    } else if (
-      dy < 0 &&
-      other.y + other.height <= start.y &&
-      horizontalOverlap
-    ) {
-      y += dy
-    }
-
-    if (dx > 0 && other.x >= start.x + start.width && verticalOverlap) {
-      x += dx
-    } else if (
-      dx < 0 &&
-      other.x + other.width <= start.x &&
-      verticalOverlap
-    ) {
+    } else if (other.x + other.width <= old.x && verticalProximity) {
       x += dx
     }
     return x === other.x && y === other.y ? other : { ...other, x, y }
@@ -429,31 +439,56 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     }))
   },
 
-  addFrame: (x = 0, y) => {
+  addFrame: (rect) => {
     const state = get()
     const sequence = state.sequence + 1
     const id = `frame-custom-${sequence}`
-    const bottom = state.frames.reduce(
-      (max, frame) => Math.max(max, frame.y + frame.height),
-      0,
-    )
     const count =
       state.frames.filter((frame) => frame.id.startsWith('frame-custom-')).length + 1
-    const frame: ActivityFrame = {
+    const width = Math.max(380, Math.round(rect.width))
+    const height = Math.max(220, Math.round(rect.height))
+    const draft: ActivityFrame = {
       id,
       title: `自定义 Frame ${count}`,
       description: '手动添加的补充区域：放置本页补充节点',
-      x,
-      y: y ?? bottom + 40,
-      width: 520,
-      height: 260,
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      width,
+      height,
     }
+    const resolved = resolveFramePosition(
+      [...state.frames, draft],
+      id,
+      { x: draft.x, y: draft.y },
+    )
+    const frame: ActivityFrame = { ...draft, ...resolved }
     set({
       frames: [...state.frames, frame],
       sequence,
       version: state.version + 1,
     })
     return id
+  },
+
+  removeFrame: (id) => {
+    set((state) => {
+      const frame = state.frames.find((item) => item.id === id)
+      if (!frame) return state
+      return {
+        frames: state.frames.filter((item) => item.id !== id),
+        nodes: state.nodes.map((node) =>
+          node.parentId === id
+            ? {
+                ...node,
+                parentId: undefined,
+                x: node.x + frame.x,
+                y: node.y + frame.y,
+              }
+            : node,
+        ),
+        version: state.version + 1,
+      }
+    })
   },
 
   addNode: (kind, label, parentId, x, y, shape) => {
@@ -541,12 +576,24 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     }))
   },
 
-  finishFrameDrag: (id, next, start) => {
+  renameFrame: (id, title) => {
+    set((state) => ({
+      frames: state.frames.map((frame) =>
+        frame.id === id ? { ...frame, title } : frame,
+      ),
+      version: state.version + 1,
+    }))
+  },
+
+  finishFrameDrag: (id, next) => {
     set((state) => {
       const frame = state.frames.find((item) => item.id === id)
       if (!frame) return state
+      const resolved = resolveFramePosition(state.frames, id, next)
       return {
-        frames: shiftFramesOnMove(state.frames, frame, next, start),
+        frames: state.frames.map((item) =>
+          item.id === id ? { ...item, ...resolved } : item,
+        ),
         version: state.version + 1,
       }
     })

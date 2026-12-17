@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { WorkspaceLayout } from '@/modules/workspace'
 
@@ -21,6 +21,12 @@ const documentElement = (
 )
 
 export function App() {
+  useEffect(() => {
+    const disableContextMenu = (event: MouseEvent) => event.preventDefault()
+    document.addEventListener('contextmenu', disableContextMenu)
+    return () => document.removeEventListener('contextmenu', disableContextMenu)
+  }, [])
+
   return (
     <Routes>
       <Route element={<WorkspaceLayout />}>

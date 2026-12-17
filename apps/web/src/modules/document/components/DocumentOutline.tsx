@@ -1,16 +1,12 @@
 import type { OutlineItem } from '@custom-notes/editor'
 import clsx from 'clsx'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, FocusEvent, PointerEvent } from 'react'
 
 export interface DocumentOutlineProps {
   items: OutlineItem[]
   activeId: string
   onSelect: (item: OutlineItem) => void
-}
-
-export interface DocumentOutlineHandle {
-  stopSpin: () => void
 }
 
 const OUTLINE_TICK_PITCH = 26
@@ -67,16 +63,8 @@ function buildOutlineMask(slots: number, clearTop: boolean, clearBottom: boolean
   return `linear-gradient(to bottom, ${stops.join(', ')})`
 }
 
-interface SpinState {
-  index: number
-  remaining: number
-  direction: 1 | -1
-  stepNumber: number
-}
-
 /** Presentational right-edge heading ticks with hover summary card. */
-export const DocumentOutline = forwardRef<DocumentOutlineHandle, DocumentOutlineProps>(
-  function DocumentOutline({ items, activeId, onSelect }, ref) {
+export function DocumentOutline({ items, activeId, onSelect }: DocumentOutlineProps) {
   const asideRef = useRef<HTMLElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const audioRef = useRef<AudioContext | null>(null)
@@ -88,8 +76,6 @@ export const DocumentOutline = forwardRef<DocumentOutlineHandle, DocumentOutline
     direction: 0 as 0 | 1 | -1,
   })
   const energyTimerRef = useRef<number | undefined>(undefined)
-  const spinTimerRef = useRef<number | undefined>(undefined)
-  const spinRef = useRef<SpinState | null>(null)
   const currentIndexRef = useRef(0)
   const itemsRef = useRef(items)
   const onSelectRef = useRef(onSelect)
@@ -182,71 +168,6 @@ export const DocumentOutline = forwardRef<DocumentOutlineHandle, DocumentOutline
     }, 180)
   }
 
-  const stopSpin = useCallback(() => {
-    window.clearTimeout(spinTimerRef.current)
-    spinTimerRef.current = undefined
-    spinRef.current = null
-  }, [])
-
-  useImperativeHandle(ref, () => ({ stopSpin }), [stopSpin])
-
-  function stepTo(index: number, strength: number) {
-    const item = itemsRef.current[index]
-    if (!item) return
-    currentIndexRef.current = index
-    onSelectRef.current(item)
-    playTick(strength)
-    setOutlineEnergy(strength)
-  }
-
-  function startSpin(direction: 1 | -1, steps: number, strength: number) {
-    const list = itemsRef.current
-    if (!list.length) return
-    const start = Math.max(0, Math.min(list.length - 1, currentIndexRef.current))
-    const target = Math.max(0, Math.min(list.length - 1, start + direction * steps))
-    const total = Math.abs(target - start)
-    if (!total) return
-
-    stopSpin()
-    const state: SpinState = {
-      index: start,
-      remaining: total,
-      direction,
-      stepNumber: 0,
-    }
-    spinRef.current = state
-
-    const schedule = (wait: number) => {
-      spinTimerRef.current = window.setTimeout(() => {
-        const current = spinRef.current
-        if (!current) return
-        const listNow = itemsRef.current
-        const nextIndex = Math.max(
-          0,
-          Math.min(listNow.length - 1, current.index + current.direction),
-        )
-        if (nextIndex === current.index) {
-          stopSpin()
-          return
-        }
-        current.index = nextIndex
-        current.remaining -= 1
-        current.stepNumber += 1
-        const nextStrength = Math.min(1, strength + current.stepNumber * 0.11)
-        stepTo(nextIndex, nextStrength)
-        if (current.remaining <= 0) {
-          spinRef.current = null
-          spinTimerRef.current = undefined
-          return
-        }
-        // Each successive chapter arrives faster, giving a slow -> fast spin-up.
-        const waitNext = Math.max(34, 150 - current.stepNumber * 26)
-        schedule(waitNext)
-      }, wait)
-    }
-    schedule(0)
-  }
-
   function handleWheel(rawDeltaY: number, deltaMode: number) {
     const raw = Math.abs(rawDeltaY)
     if (!raw) return
@@ -272,20 +193,18 @@ export const DocumentOutline = forwardRef<DocumentOutlineHandle, DocumentOutline
       state.accum = 0
     }
 
-    if (!itemsRef.current.length) return
-    const spin = spinRef.current
-    if (spin) {
-      if (spin.direction === direction) {
-        const extra = Math.max(1, Math.min(6, Math.round(state.energy / 80)))
-        spin.remaining = Math.min(8, spin.remaining + extra)
-        return
-      }
-      stopSpin()
-    }
-
+    const list = itemsRef.current
+    if (!list.length) return
     const steps = Math.max(1, Math.min(8, Math.round(state.energy / 60)))
     const strength = Math.max(0.15, Math.min(1, Math.pow(state.energy / 170, 0.58)))
-    startSpin(direction, steps, strength)
+    const base = Math.max(0, Math.min(list.length - 1, currentIndexRef.current))
+    const target = Math.max(0, Math.min(list.length - 1, base + direction * steps))
+    if (target === base) return
+
+    currentIndexRef.current = target
+    onSelectRef.current(list[target])
+    playTick(strength)
+    setOutlineEnergy(strength)
   }
 
   function showCard(item: OutlineItem, event: PointerEvent<HTMLButtonElement> | FocusEvent<HTMLButtonElement>) {
@@ -303,9 +222,7 @@ export const DocumentOutline = forwardRef<DocumentOutlineHandle, DocumentOutline
   }
 
   useEffect(() => {
-    if (activeIndex >= 0 && !spinRef.current) {
-      currentIndexRef.current = activeIndex
-    }
+    if (activeIndex >= 0) currentIndexRef.current = activeIndex
   }, [activeIndex])
 
   useEffect(() => {
@@ -324,8 +241,6 @@ export const DocumentOutline = forwardRef<DocumentOutlineHandle, DocumentOutline
   useEffect(
     () => () => {
       window.clearTimeout(energyTimerRef.current)
-      window.clearTimeout(spinTimerRef.current)
-      spinRef.current = null
       const context = audioRef.current
       audioRef.current = null
       tickBufferRef.current = null
@@ -376,10 +291,7 @@ export const DocumentOutline = forwardRef<DocumentOutlineHandle, DocumentOutline
             title={item.title}
             aria-label={item.title}
             aria-current={item.id === activeId ? 'location' : undefined}
-            onClick={() => {
-              stopSpin()
-              onSelect(item)
-            }}
+            onClick={() => onSelect(item)}
             onPointerEnter={(event) => showCard(item, event)}
             onPointerLeave={hideCard}
             onFocus={(event) => showCard(item, event)}
@@ -397,4 +309,4 @@ export const DocumentOutline = forwardRef<DocumentOutlineHandle, DocumentOutline
       ) : null}
     </aside>
   )
-})
+}

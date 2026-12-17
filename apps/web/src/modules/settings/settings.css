@@ -3,15 +3,18 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: var(--bg);
 }
 
 .settings-header {
   flex: none;
   padding: 0.75rem 1.25rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  box-shadow: var(--shadow-xs);
+  backdrop-filter: blur(18px);
 }
 
 .settings-header h1 {
@@ -29,6 +32,11 @@
   grid-template-columns: minmax(6rem, max-content) 1fr;
   gap: 0.75rem 1rem;
   margin: 0;
+  padding: 1.25rem;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-sm), var(--inner-highlight);
 }
 
 .settings-list dt {

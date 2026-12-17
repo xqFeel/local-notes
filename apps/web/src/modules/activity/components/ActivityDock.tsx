@@ -1,9 +1,13 @@
+import clsx from 'clsx'
 import type { DragEvent } from 'react'
 import { ACTIVITY_SHAPES, type ActivityShape } from '../store/activityStore'
 
 export interface ActivityDockProps {
+  selectionMode: boolean
+  frameDrawMode: boolean
+  onToggleSelection: () => void
+  onToggleFrameDraw: () => void
   onShapeDragStart: (event: DragEvent<HTMLButtonElement>, shape: ActivityShape) => void
-  onFrameDragStart: (event: DragEvent<HTMLButtonElement>) => void
 }
 
 function ShapeIcon({ shape }: { shape: ActivityShape }) {
@@ -48,8 +52,14 @@ function ShapeIcon({ shape }: { shape: ActivityShape }) {
   )
 }
 
-/** Presentational bottom dock: draggable shapes and Frame tool. */
-export function ActivityDock({ onShapeDragStart, onFrameDragStart }: ActivityDockProps) {
+/** Presentational bottom dock: draggable shapes and marquee selection tool. */
+export function ActivityDock({
+  selectionMode,
+  frameDrawMode,
+  onToggleSelection,
+  onToggleFrameDraw,
+  onShapeDragStart,
+}: ActivityDockProps) {
   return (
     <div className="activity-dock" role="toolbar" aria-label="实现图工具栏">
       <div className="shape-row">
@@ -72,10 +82,10 @@ export function ActivityDock({ onShapeDragStart, onFrameDragStart }: ActivityDoc
 
       <button
         type="button"
-        className="dock-button"
-        draggable
-        title="拖拽 Frame 到画布"
-        onDragStart={onFrameDragStart}
+        className={clsx('dock-button', frameDrawMode && 'active')}
+        aria-pressed={frameDrawMode}
+        title={frameDrawMode ? '退出 Frame 绘制' : '点击后框选创建 Frame'}
+        onClick={onToggleFrameDraw}
       >
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path
@@ -87,6 +97,28 @@ export function ActivityDock({ onShapeDragStart, onFrameDragStart }: ActivityDoc
           />
         </svg>
         <span>Frame</span>
+      </button>
+
+      <button
+        type="button"
+        className={clsx('dock-button', selectionMode && 'active')}
+        aria-pressed={selectionMode}
+        title={selectionMode ? '退出框选工具' : '框选工具'}
+        onClick={onToggleSelection}
+      >
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect
+            x="2.6"
+            y="3.2"
+            width="10.8"
+            height="9.6"
+            rx="1.4"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeDasharray="2.2 2"
+          />
+        </svg>
+        <span>框选</span>
       </button>
     </div>
   )

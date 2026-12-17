@@ -5,11 +5,20 @@
   max-height: 220px;
   padding: 0.75rem 0.9rem 0.85rem;
   overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 0.65rem;
-  background: var(--surface);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg-strong);
   color: var(--text);
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  box-shadow: var(--shadow-popover), var(--inner-highlight);
+  backdrop-filter: blur(22px) saturate(1.2);
+  animation: doc-card-in 220ms var(--ease-spring);
+}
+
+@keyframes doc-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
 }
 
 .doc-card-head {
@@ -54,7 +63,9 @@
 }
 
 .doc-card-icon:hover:not(:disabled) {
-  background: var(--surface-hover);
+  background: var(--accent-soft);
+  color: var(--accent);
+  transform: scale(1.06);
 }
 
 .doc-card-open:disabled {

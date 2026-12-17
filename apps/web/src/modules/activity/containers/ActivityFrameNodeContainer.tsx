@@ -8,11 +8,13 @@ export function ActivityFrameNodeContainer(props: NodeProps<FrameFlowNode>) {
   const id = props.id
   const stored = useActivityStore((state) => state.frames.find((frame) => frame.id === id))
   const resizeFrame = useActivityStore((state) => state.resizeFrame)
+  const renameFrame = useActivityStore((state) => state.renameFrame)
   const frame = stored ?? props.data
 
   return (
     <FrameNodeView
       title={frame.title}
+      onRename={(title) => renameFrame(id, title)}
       resizer={
         <NodeResizer
           minWidth={380}

@@ -1,4 +1,4 @@
-import { BrandLogo } from '@custom-notes/ui'
+import { BrandLogo, Skeleton } from '@custom-notes/ui'
 import clsx from 'clsx'
 import type { TreeNode } from '@/modules/tree'
 
@@ -34,6 +34,75 @@ function formatDate(value?: number): string {
   }).format(new Date(value / 1_000_000))
 }
 
+function DashboardSkeleton() {
+  return (
+    <div className="dashboard-skeleton" role="status" aria-label="正在整理工作台…">
+      <div className="stats-grid">
+        {[0, 1, 2, 3].map((index) => (
+          <article key={index} className="stat-card skeleton-card">
+            <Skeleton width={42} height={10} radius="6px" />
+            <Skeleton width={62 + (index % 2) * 10} height={28} radius="8px" />
+            <Skeleton width={78} height={9} radius="5px" />
+          </article>
+        ))}
+      </div>
+
+      <div className="dashboard-columns">
+        <section className="dashboard-panel skeleton-panel">
+          <div className="panel-head">
+            <div className="skeleton-title-group">
+              <Skeleton width={92} height={14} radius="6px" />
+              <Skeleton width={54} height={9} radius="5px" />
+            </div>
+          </div>
+          <div className="skeleton-list">
+            {[0, 1, 2, 3, 4].map((index) => (
+              <div key={index} className="skeleton-row">
+                <div className="skeleton-row-main">
+                  <Skeleton
+                    width={`${38 + ((index * 13) % 24)}%`}
+                    height={13}
+                    radius="6px"
+                  />
+                  <Skeleton
+                    width={`${58 + ((index * 9) % 22)}%`}
+                    height={10}
+                    radius="5px"
+                  />
+                </div>
+                <Skeleton width={58 + (index % 2) * 12} height={10} radius="5px" />
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="dashboard-panel skeleton-panel">
+          <div className="panel-head">
+            <div className="skeleton-title-group">
+              <Skeleton width={54} height={14} radius="6px" />
+              <Skeleton width={38} height={9} radius="5px" />
+            </div>
+          </div>
+          <div className="skeleton-tags">
+            {[0, 1, 2, 3, 4, 5].map((index) => (
+              <Skeleton
+                key={index}
+                width={54 + (index % 3) * 14}
+                height={24}
+                radius="999px"
+              />
+            ))}
+          </div>
+          <div className="skeleton-index-note">
+            <Skeleton width={8} height={8} radius="50%" />
+            <Skeleton width={96} height={10} radius="5px" />
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}
+
 /** Presentational landing dashboard with empty state, stats, recent docs and tags. */
 export function DashboardView({
   loading,
@@ -63,7 +132,7 @@ export function DashboardView({
       </header>
 
       {loading ? (
-        <div className="dashboard-loading">正在整理工作台…</div>
+        <DashboardSkeleton />
       ) : documentCount === 0 ? (
         <div className="dashboard-empty">
           <span className="empty-kicker">从这里开始</span>

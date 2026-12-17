@@ -7,6 +7,7 @@ import {
   MarkerType,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   useReactFlow,
   type Connection,
   type Edge,
@@ -16,6 +17,7 @@ import {
   type OnNodesChange,
 } from '@xyflow/react'
 import { DND_MIME } from '@custom-notes/shared'
+import clsx from 'clsx'
 import {
   forwardRef,
   useCallback,
@@ -36,14 +38,12 @@ import { activityToMarkdown } from '../lib/mermaid'
 import {
   ACTIVITY_SHAPES,
   activityNodeSize,
-  FRAME_GAP,
   useActivityStore,
   type ActivityEdge,
   type ActivityEdgeType,
   type ActivityFrame,
   type ActivityNode,
   type ActivityShape,
-  type FrameRect,
 } from '../store/activityStore'
 import type {
   ActivityEdgeData,
@@ -55,7 +55,6 @@ import '../activity.css'
 
 const TERM_MIME = DND_MIME.term
 const SHAPE_MIME = DND_MIME.shape
-const FRAME_MIME = DND_MIME.frame
 const SNAP_THRESHOLD = 6
 
 const nodeTypes = {
@@ -67,12 +66,19 @@ type ActivityFlowEdge = Edge<ActivityEdgeData> & {
   pathOptions?: { borderRadius: number; offset: number }
 }
 
+interface AlignBox {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
 export interface ActivityCanvasHandle {
   fitAll: () => void
 }
 
 export interface ActivityCanvasContainerProps {
-  onExport: (markdown: string) => void
+  onExport: (markdown: string) => Promise<boolean> | boolean | void
 }
 
 function sourceHandleOf(handle?: string) {
@@ -130,7 +136,7 @@ function buildFlowNodes(
       data: frame as FrameNodeData,
       draggable: true,
       selectable: true,
-      deletable: false,
+      deletable: true,
       zIndex: -1,
       width: frame.width,
       height: frame.height,
@@ -162,15 +168,6 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max)
 }
 
-function framesOverlap(a: FrameRect, b: FrameRect) {
-  return (
-    a.x < b.x + b.width + FRAME_GAP &&
-    a.x + a.width + FRAME_GAP > b.x &&
-    a.y < b.y + b.height + FRAME_GAP &&
-    a.y + a.height + FRAME_GAP > b.y
-  )
-}
-
 interface ActivityCanvasInnerProps extends ActivityCanvasContainerProps {
   handleRef: ForwardedRef<ActivityCanvasHandle>
 }
@@ -197,7 +194,7 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
 
   const draggingNodeIdRef = useRef<string | null>(null)
   const snapDiffRef = useRef({ x: 0, y: 0 })
-  const frameDragStartRef = useRef<ActivityFrame | null>(null)
+  const exportResetRef = useRef<number | undefined>(undefined)
   const [guideLinesX, setGuideLinesX] = useState<number[]>([])
   const [guideLinesY, setGuideLinesY] = useState<number[]>([])
 
@@ -205,6 +202,15 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
     null,
   )
   const [edgeLabelDraft, setEdgeLabelDraft] = useState('')
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [frameDrawMode, setFrameDrawMode] = useState(false)
+  const [drawRect, setDrawRect] = useState<{
+    x: number
+    y: number
+    width: number
+    height: number
+  } | null>(null)
+  const [exportStatus, setExportStatus] = useState<'idle' | 'busy' | 'done'>('idle')
 
   // Store is the canonical model; mirror it into React Flow's controlled state
   // while preserving selection and measured dimensions owned by the canvas.
@@ -231,7 +237,20 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
       if (change.type === 'remove') removed.push(change.id)
     }
     setNodes((previous) => applyNodeChanges(changes, previous))
-    for (const id of removed) removeNode(id)
+    if (!removed.length) return
+    const store = useActivityStore.getState()
+    const removedFrames = new Set(
+      removed.filter((id) => store.frames.some((frame) => frame.id === id)),
+    )
+    for (const id of removedFrames) store.removeFrame(id)
+    for (const id of removed) {
+      if (removedFrames.has(id)) continue
+      const node = store.nodes.find((item) => item.id === id)
+      // Deleting a frame keeps its child content, even if the marquee also
+      // selected the children together with the frame.
+      if (node?.parentId && removedFrames.has(node.parentId)) continue
+      removeNode(id)
+    }
   }
 
   const handleEdgesChange: OnEdgesChange<ActivityFlowEdge> = (changes) => {
@@ -301,29 +320,6 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
       )
   }
 
-  function frameCollides(rect: FrameRect, excludeId?: string) {
-    return useActivityStore
-      .getState()
-      .frames.find((frame) => frame.id !== excludeId && framesOverlap(rect, frame))
-  }
-
-  function placeFrameWithoutOverlap(
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    excludeId?: string,
-  ) {
-    let nextX = x
-    const nextY = y
-    for (let attempt = 0; attempt < 50; attempt += 1) {
-      const other = frameCollides({ x: nextX, y: nextY, width, height }, excludeId)
-      if (!other) break
-      nextX = other.x + other.width + FRAME_GAP
-    }
-    return { x: nextX, y: nextY }
-  }
-
   function addShapeAt(shape: ActivityShape, label: string, point: { x: number; y: number }) {
     const kind = 'action' as const
     const size = activityNodeSize({ kind, shape })
@@ -338,11 +334,6 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
     store.addNode(kind, label, undefined, point.x - size.width / 2, point.y - size.height / 2, shape)
   }
 
-  function addFrameAt(point: { x: number; y: number }) {
-    const position = placeFrameWithoutOverlap(point.x - 260, point.y - 130, 520, 260)
-    useActivityStore.getState().addFrame(position.x, position.y)
-  }
-
   function onShapeDragStart(event: DragEvent<HTMLButtonElement>, shape: ActivityShape) {
     if (!event.dataTransfer) return
     event.dataTransfer.effectAllowed = 'copy'
@@ -350,17 +341,9 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
     event.dataTransfer.setData('text/plain', shape)
   }
 
-  function onFrameDragStart(event: DragEvent<HTMLButtonElement>) {
-    if (!event.dataTransfer) return
-    event.dataTransfer.effectAllowed = 'copy'
-    event.dataTransfer.setData(FRAME_MIME, 'frame')
-    event.dataTransfer.setData('text/plain', 'Frame')
-  }
-
   function dragType(event: DragEvent<HTMLDivElement>) {
     const types = event.dataTransfer?.types ?? []
     if (types.includes(SHAPE_MIME)) return 'shape'
-    if (types.includes(FRAME_MIME)) return 'frame'
     if (types.includes(TERM_MIME)) return 'term'
     return null
   }
@@ -376,11 +359,6 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
     if (!type) return
     event.preventDefault()
     const point = screenToFlowPosition({ x: event.clientX, y: event.clientY })
-
-    if (type === 'frame') {
-      addFrameAt(point)
-      return
-    }
 
     if (type === 'shape') {
       const raw = event.dataTransfer?.getData(SHAPE_MIME) ?? ''
@@ -398,11 +376,48 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
 
   function setSnapOffset(nodeId: string, dx: number, dy: number) {
     const element = canvasRef.current?.querySelector<HTMLElement>(
-      `.react-flow__node[data-id="${nodeId}"] .activity-node`,
+      `.react-flow__node[data-id="${nodeId}"] .activity-node, .react-flow__node[data-id="${nodeId}"] .frame-node`,
     )
     if (!element) return
     element.style.setProperty('--snap-dx', `${dx}px`)
     element.style.setProperty('--snap-dy', `${dy}px`)
+  }
+
+  function applyAlignmentSnap(nodeId: string, box: AlignBox, targets: AlignBox[]) {
+    const viewport = getViewport()
+    const threshold = SNAP_THRESHOLD / (viewport.zoom || 1)
+    let bestX: { diff: number; line: number } | null = null
+    let bestY: { diff: number; line: number } | null = null
+    const linesX = new Set<number>()
+    const linesY = new Set<number>()
+    const sourceX = [box.x, box.x + box.w / 2, box.x + box.w]
+    const sourceY = [box.y, box.y + box.h / 2, box.y + box.h]
+
+    for (const other of targets) {
+      const targetX = [other.x, other.x + other.w / 2, other.x + other.w]
+      const targetY = [other.y, other.y + other.h / 2, other.y + other.h]
+      for (const source of sourceX) {
+        for (const line of targetX) {
+          const diff = line - source
+          if (Math.abs(diff) > threshold) continue
+          linesX.add(line)
+          if (!bestX || Math.abs(diff) < Math.abs(bestX.diff)) bestX = { diff, line }
+        }
+      }
+      for (const source of sourceY) {
+        for (const line of targetY) {
+          const diff = line - source
+          if (Math.abs(diff) > threshold) continue
+          linesY.add(line)
+          if (!bestY || Math.abs(diff) < Math.abs(bestY.diff)) bestY = { diff, line }
+        }
+      }
+    }
+
+    snapDiffRef.current = { x: bestX?.diff ?? 0, y: bestY?.diff ?? 0 }
+    setSnapOffset(nodeId, snapDiffRef.current.x, snapDiffRef.current.y)
+    setGuideLinesX([...linesX].map((line) => viewport.x + line * viewport.zoom))
+    setGuideLinesY([...linesY].map((line) => viewport.y + line * viewport.zoom))
   }
 
   function activityBox(nodeId: string) {
@@ -430,9 +445,8 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
     setGuideLinesY([])
     snapDiffRef.current = { x: 0, y: 0 }
     if (node.type === 'frame') {
-      const frame = useActivityStore.getState().frames.find((item) => item.id === node.id)
-      frameDragStartRef.current = frame ? { ...frame } : null
       draggingNodeIdRef.current = null
+      setSnapOffset(node.id, 0, 0)
       return
     }
     if (node.type !== 'activity') {
@@ -444,73 +458,54 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
   }
 
   const onNodeDrag: OnNodeDrag<ActivityGraphNode> = (_event, node) => {
-    if (node.type === 'frame') return
+    const store = useActivityStore.getState()
+    if (node.type === 'frame') {
+      const frame = store.frames.find((item) => item.id === node.id)
+      if (!frame) return
+      const targets = store.frames
+        .filter((item) => item.id !== node.id)
+        .map((item) => ({ x: item.x, y: item.y, w: item.width, h: item.height }))
+      applyAlignmentSnap(
+        node.id,
+        { x: node.position.x, y: node.position.y, w: frame.width, h: frame.height },
+        targets,
+      )
+      return
+    }
     if (node.type !== 'activity' || draggingNodeIdRef.current !== node.id) return
 
-    const store = useActivityStore.getState()
     const stored = store.nodes.find((item) => item.id === node.id)
     if (!stored?.parentId) return
     const frame = store.frames.find((item) => item.id === stored.parentId)
     if (!frame) return
 
-    const box = {
+    const box: AlignBox = {
       x: frame.x + node.position.x,
       y: frame.y + node.position.y,
       w: node.measured?.width ?? node.width ?? activityNodeSize(stored).width,
       h: node.measured?.height ?? node.height ?? activityNodeSize(stored).height,
     }
-    const viewport = getViewport()
-    const threshold = SNAP_THRESHOLD / (viewport.zoom || 1)
-    let bestX: { diff: number; line: number } | null = null
-    let bestY: { diff: number; line: number } | null = null
-    const linesX = new Set<number>()
-    const linesY = new Set<number>()
-
+    const targets: AlignBox[] = []
     for (const sibling of store.nodes) {
       if (sibling.id === node.id || sibling.parentId !== stored.parentId) continue
       const other = activityBox(sibling.id)
-      if (!other) continue
-      const targetX = [other.x, other.x + other.w / 2, other.x + other.w]
-      const targetY = [other.y, other.y + other.h / 2, other.y + other.h]
-      const sourceX = [box.x, box.x + box.w / 2, box.x + box.w]
-      const sourceY = [box.y, box.y + box.h / 2, box.y + box.h]
-
-      for (const source of sourceX) {
-        for (const line of targetX) {
-          const diff = line - source
-          if (Math.abs(diff) > threshold) continue
-          linesX.add(line)
-          if (!bestX || Math.abs(diff) < Math.abs(bestX.diff)) bestX = { diff, line }
-        }
-      }
-      for (const source of sourceY) {
-        for (const line of targetY) {
-          const diff = line - source
-          if (Math.abs(diff) > threshold) continue
-          linesY.add(line)
-          if (!bestY || Math.abs(diff) < Math.abs(bestY.diff)) bestY = { diff, line }
-        }
-      }
+      if (other) targets.push(other)
     }
-
-    snapDiffRef.current = { x: bestX?.diff ?? 0, y: bestY?.diff ?? 0 }
-    setSnapOffset(node.id, snapDiffRef.current.x, snapDiffRef.current.y)
-    setGuideLinesX([...linesX].map((line) => viewport.x + line * viewport.zoom))
-    setGuideLinesY([...linesY].map((line) => viewport.y + line * viewport.zoom))
+    applyAlignmentSnap(node.id, box, targets)
   }
 
   const onNodeDragStop: OnNodeDrag<ActivityGraphNode> = (_event, node) => {
     const store = useActivityStore.getState()
     if (node.type === 'frame') {
       const frame = store.frames.find((item) => item.id === node.id)
+      setSnapOffset(node.id, 0, 0)
       if (frame) {
-        const start =
-          frameDragStartRef.current?.id === frame.id
-            ? frameDragStartRef.current
-            : { ...frame }
-        store.finishFrameDrag(frame.id, { x: node.position.x, y: node.position.y }, start)
+        store.finishFrameDrag(frame.id, {
+          x: node.position.x + snapDiffRef.current.x,
+          y: node.position.y + snapDiffRef.current.y,
+        })
       }
-      frameDragStartRef.current = null
+      snapDiffRef.current = { x: 0, y: 0 }
       setGuideLinesX([])
       setGuideLinesY([])
       return
@@ -540,15 +535,126 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
 
   useImperativeHandle(handleRef, () => ({ fitAll }), [fitAll])
 
-  function exportMermaid() {
+  useEffect(() => () => window.clearTimeout(exportResetRef.current), [])
+
+  useEffect(() => {
+    if (!frameDrawMode) return
+    let start: { clientX: number; clientY: number } | null = null
+
+    const localPoint = (event: PointerEvent) => {
+      const bounds = canvasRef.current?.getBoundingClientRect()
+      if (!bounds) return null
+      return {
+        x: Math.min(Math.max(event.clientX - bounds.left, 0), bounds.width),
+        y: Math.min(Math.max(event.clientY - bounds.top, 0), bounds.height),
+        bounds,
+      }
+    }
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return
+      const target = event.target
+      if (!(target instanceof Element) || !target.closest('.react-flow__pane')) return
+      event.preventDefault()
+      event.stopPropagation()
+      const point = localPoint(event)
+      if (!point) return
+      start = { clientX: event.clientX, clientY: event.clientY }
+      setDrawRect({ x: point.x, y: point.y, width: 0, height: 0 })
+    }
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (!start) return
+      const point = localPoint(event)
+      if (!point) return
+      const sx = start.clientX - point.bounds.left
+      const sy = start.clientY - point.bounds.top
+      setDrawRect({
+        x: Math.min(sx, point.x),
+        y: Math.min(sy, point.y),
+        width: Math.abs(point.x - sx),
+        height: Math.abs(point.y - sy),
+      })
+    }
+
+    const onPointerUp = (event: PointerEvent) => {
+      if (!start) return
+      const point = localPoint(event)
+      const origin = start
+      start = null
+      setDrawRect(null)
+      setFrameDrawMode(false)
+      if (!point) return
+      const sx = origin.clientX - point.bounds.left
+      const sy = origin.clientY - point.bounds.top
+      const left = Math.min(sx, point.x)
+      const top = Math.min(sy, point.y)
+      const right = Math.max(sx, point.x)
+      const bottom = Math.max(sy, point.y)
+      if (right - left < 16 || bottom - top < 16) return
+
+      const first = screenToFlowPosition({
+        x: point.bounds.left + left,
+        y: point.bounds.top + top,
+      })
+      const second = screenToFlowPosition({
+        x: point.bounds.left + right,
+        y: point.bounds.top + bottom,
+      })
+      useActivityStore.getState().addFrame({
+        x: Math.round(first.x),
+        y: Math.round(first.y),
+        width: Math.round(second.x - first.x),
+        height: Math.round(second.y - first.y),
+      })
+    }
+
+    const onPointerCancel = () => {
+      start = null
+      setDrawRect(null)
+      setFrameDrawMode(false)
+    }
+
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('pointermove', onPointerMove, true)
+    window.addEventListener('pointerup', onPointerUp, true)
+    window.addEventListener('pointercancel', onPointerCancel, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('pointermove', onPointerMove, true)
+      window.removeEventListener('pointerup', onPointerUp, true)
+      window.removeEventListener('pointercancel', onPointerCancel, true)
+    }
+  }, [frameDrawMode, screenToFlowPosition])
+
+  async function exportMermaid() {
+    if (exportStatus === 'busy') return
     const state = useActivityStore.getState()
-    onExport(activityToMarkdown(state.frames, state.nodes, state.edges))
+    setExportStatus('busy')
+    try {
+      const result = await onExport(
+        activityToMarkdown(state.frames, state.nodes, state.edges),
+      )
+      if (result === false) {
+        setExportStatus('idle')
+        return
+      }
+      setExportStatus('done')
+      window.clearTimeout(exportResetRef.current)
+      exportResetRef.current = window.setTimeout(() => setExportStatus('idle'), 1800)
+    } catch {
+      setExportStatus('idle')
+    }
   }
 
   return (
     <div
       ref={canvasRef}
-      className="activity-canvas"
+      className={clsx(
+        'activity-canvas',
+        selectionMode && 'selection-mode',
+        frameDrawMode && 'frame-draw-mode',
+      )}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
     >
@@ -561,6 +667,11 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
         connectionMode={ConnectionMode.Loose}
         nodesConnectable
         edgesReconnectable={false}
+        selectionOnDrag={selectionMode && !frameDrawMode}
+        panOnDrag={!selectionMode && !frameDrawMode}
+        nodesDraggable={!selectionMode && !frameDrawMode}
+        selectionMode={SelectionMode.Partial}
+        onSelectionEnd={() => setSelectionMode(false)}
         minZoom={0.2}
         maxZoom={2}
         deleteKeyCode={['Backspace', 'Delete']}
@@ -573,6 +684,18 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
       />
+
+      {drawRect ? (
+        <div
+          className="frame-draw-rect"
+          style={{
+            left: `${drawRect.x}px`,
+            top: `${drawRect.y}px`,
+            width: `${drawRect.width}px`,
+            height: `${drawRect.height}px`,
+          }}
+        />
+      ) : null}
 
       {guideLinesX.map((line) => (
         <div
@@ -602,16 +725,57 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
       ) : null}
 
       <div className="activity-export">
-        <button type="button" className="export-button" onClick={exportMermaid}>
-          导出 Mermaid
+        <button
+          type="button"
+          className={clsx('export-button', `is-${exportStatus}`)}
+          disabled={exportStatus === 'busy'}
+          title="导出当前流程为 Mermaid Markdown"
+          onClick={() => void exportMermaid()}
+        >
+          {exportStatus === 'done' ? (
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="m3.2 8.3 3 3 6.6-6.6"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M8 2.2v7.4M5.2 6.8 8 9.6l2.8-2.8M2.8 11.5v1.1c0 .7.5 1.2 1.2 1.2h8c.7 0 1.2-.5 1.2-1.2v-1.1"
+                stroke="currentColor"
+                strokeWidth="1.45"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          )}
+          <span>
+            {exportStatus === 'busy'
+              ? '导出中…'
+              : exportStatus === 'done'
+                ? '已导出'
+                : '导出 Mermaid'}
+          </span>
         </button>
       </div>
 
-      <ActivityDock onShapeDragStart={onShapeDragStart} onFrameDragStart={onFrameDragStart} />
-
-      <div className="activity-hint">
-        拖拽形状或 Frame 到画布 · 选中节点拖连接点连线 · 拖动节点自动对齐 · 双击改名
-      </div>
+      <ActivityDock
+        selectionMode={selectionMode}
+        frameDrawMode={frameDrawMode}
+        onToggleSelection={() => {
+          setFrameDrawMode(false)
+          setSelectionMode((value) => !value)
+        }}
+        onToggleFrameDraw={() => {
+          setSelectionMode(false)
+          setFrameDrawMode((value) => !value)
+        }}
+        onShapeDragStart={onShapeDragStart}
+      />
     </div>
   )
 }

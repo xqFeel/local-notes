@@ -6,7 +6,14 @@ import 'katex/dist/katex.min.css'
 import { RefNodeSlotsProvider } from '@blocksuite/affine-inline-reference'
 import { TextSelection } from '@blocksuite/std'
 import { api, relativeAssetPath } from '@custom-notes/shared'
-import type { DocumentSession } from '@custom-notes/editor'
+import { DocumentSkeleton } from '@custom-notes/ui'
+import {
+  copyDocumentSelection,
+  deleteDocumentSelection,
+  hasBlockSelection,
+  undoDocumentSession,
+  type DocumentSession,
+} from '@custom-notes/editor'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { DocumentCardPopoverContainer } from '@/modules/doc-preview'
 import type { EditorHandle, OutlinePosition } from './types'
@@ -146,8 +153,9 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     const disposablesRef = useRef<Array<{ dispose: () => void }>>([])
     const draggingBlockRef = useRef(false)
     const dragGuideRef = useRef<HTMLDivElement | null>(null)
-    const scrollAnimationRef = useRef<number | null>(null)
+    const scrollTimersRef = useRef<number[]>([])
     const scrollCleanupRef = useRef<(() => void) | null>(null)
+    const programmaticScrollRef = useRef(false)
     const userEditedRef = useRef(false)
     const exportTimerRef = useRef<number | undefined>(undefined)
     const lastExportedRef = useRef('')
@@ -171,10 +179,24 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       dragGuideRef.current = null
     }
 
+    function releaseSmoothScroll() {
+      programmaticScrollRef.current = false
+      scrollCleanupRef.current?.()
+      scrollCleanupRef.current = null
+    }
+
     function cancelSmoothScroll() {
-      if (scrollAnimationRef.current !== null) {
-        window.cancelAnimationFrame(scrollAnimationRef.current)
-        scrollAnimationRef.current = null
+      for (const timer of scrollTimersRef.current) window.clearTimeout(timer)
+      scrollTimersRef.current = []
+      if (programmaticScrollRef.current) {
+        programmaticScrollRef.current = false
+        const host = hostRef.current
+        if (host) {
+          // Replace the browser's smooth scroll animation with a direct
+          // placement at the current offset so the next wheel input starts
+          // from where the user actually is, without being pulled back.
+          host.scrollTo({ top: host.scrollTop, behavior: 'auto' })
+        }
       }
       scrollCleanupRef.current?.()
       scrollCleanupRef.current = null
@@ -497,62 +519,63 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
 
     function smoothScrollBlock(el: HTMLElement, align: 'center' | 'start') {
       const container = hostRef.current
+      cancelSmoothScroll()
+
+      const alignToTarget = () => {
+        programmaticScrollRef.current = true
+        el.scrollIntoView({ block: align, behavior: 'smooth' })
+      }
+
+      // Let the browser own the smooth scroll; native user wheel/touch input
+      // interrupts it cleanly when we explicitly cancel the animation.
       if (!container) {
         el.scrollIntoView({ block: align, behavior: 'smooth' })
         return
       }
+      alignToTarget()
 
-      cancelSmoothScroll()
+      // Lazy code previews can grow the document while the smooth scroll is in
+      // flight. Re-align only while layout height changes; stop immediately
+      // once the user takes over with any scroll input.
       const startedAt = performance.now()
-      let lastFrame = startedAt
-      let stableSince = startedAt
-
-      const targetFor = () => {
-        const containerRect = container.getBoundingClientRect()
-        const rect = el.getBoundingClientRect()
-        const contentTop = rect.top - containerRect.top + container.scrollTop
-        const offset =
-          align === 'center' ? Math.max(0, (container.clientHeight - rect.height) / 2) : 0
-        return contentTop - offset
+      let lastHeight = container.scrollHeight
+      const check = () => {
+        const host = hostRef.current
+        if (!host) return
+        if (host.scrollHeight !== lastHeight) {
+          lastHeight = host.scrollHeight
+          const hostRect = host.getBoundingClientRect()
+          const rect = el.getBoundingClientRect()
+          const desiredTop =
+            align === 'center' ? (host.clientHeight - rect.height) / 2 : 0
+          const currentTop = rect.top - hostRect.top
+          if (Math.abs(currentTop - desiredTop) > 4) alignToTarget()
+        }
+        if (performance.now() - startedAt < 1400) {
+          const timer = window.setTimeout(check, 220)
+          scrollTimersRef.current.push(timer)
+        } else {
+          releaseSmoothScroll()
+        }
       }
+      const firstTimer = window.setTimeout(check, 220)
+      scrollTimersRef.current.push(firstTimer)
 
       const userCancel = () => cancelSmoothScroll()
-      container.addEventListener('wheel', userCancel, { passive: true, once: true })
-      container.addEventListener('pointerdown', userCancel, { once: true })
-      container.addEventListener('touchstart', userCancel, { passive: true, once: true })
+      const inputs: Array<[string, AddEventListenerOptions]> = [
+        ['wheel', { capture: true, passive: true }],
+        ['pointerdown', { capture: true }],
+        ['touchstart', { capture: true, passive: true }],
+        ['keydown', { capture: true }],
+      ]
+      for (const [type, options] of inputs) {
+        window.addEventListener(type, userCancel, options)
+      }
       scrollCleanupRef.current = () => {
-        container.removeEventListener('wheel', userCancel)
-        container.removeEventListener('pointerdown', userCancel)
-        container.removeEventListener('touchstart', userCancel)
-      }
-
-      const frame = () => {
-        const now = performance.now()
-        const dt = Math.min(50, now - lastFrame)
-        lastFrame = now
-        const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight)
-        const target = Math.min(Math.max(0, targetFor()), maxScroll)
-        const current = container.scrollTop
-        const diff = target - current
-
-        if (Math.abs(diff) < 0.5) {
-          container.scrollTop = target
-          // Lazy code previews can grow the document while scrolling reaches them.
-          // Keep following the target briefly so one click settles at the target.
-          if (now - stableSince > 1200 || now - startedAt > 4500) {
-            scrollAnimationRef.current = null
-            scrollCleanupRef.current?.()
-            scrollCleanupRef.current = null
-            return
-          }
-        } else {
-          stableSince = now
-          const factor = 1 - Math.exp(-dt / 80)
-          container.scrollTop = current + diff * factor
+        for (const [type, options] of inputs) {
+          window.removeEventListener(type, userCancel, options)
         }
-        scrollAnimationRef.current = window.requestAnimationFrame(frame)
       }
-      scrollAnimationRef.current = window.requestAnimationFrame(frame)
     }
 
     function highlightBlock(el: HTMLElement, align: 'center' | 'start' = 'center') {
@@ -739,6 +762,69 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     }
 
     useEffect(() => {
+      const handleShortcut = (event: KeyboardEvent) => {
+        if (event.defaultPrevented || event.isComposing) return
+        const session = sessionRef.current
+        const host = hostRef.current
+        if (!session || !host) return
+
+        const active = document.activeElement
+        const targetNode = event.target instanceof Node ? event.target : null
+        const editorFocused =
+          (active instanceof Node && host.contains(active)) ||
+          (targetNode !== null && host.contains(targetNode))
+
+        if (!editorFocused && active instanceof Element) {
+          if (
+            active.closest(
+              'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="combobox"]',
+            )
+          ) {
+            return
+          }
+        }
+
+        const mod = event.ctrlKey || event.metaKey
+        const key = event.key.toLowerCase()
+        const plainMod = mod && !event.altKey && !event.shiftKey
+
+        if (plainMod && key === 'z') {
+          event.preventDefault()
+          event.stopPropagation()
+          undoDocumentSession(session)
+          return
+        }
+
+        if (plainMod && key === 'c') {
+          if (editorFocused) return
+          if (copyDocumentSelection(session)) {
+            event.preventDefault()
+            event.stopPropagation()
+          }
+          return
+        }
+
+        if (plainMod && key === 'v') {
+          if (!editorFocused) {
+            host.querySelector<HTMLElement>('affine-page-root')?.focus()
+          }
+          return
+        }
+
+        if (key === 'delete' && !mod && !event.altKey && !event.shiftKey) {
+          if (!hasBlockSelection(session)) return
+          if (deleteDocumentSelection(session)) {
+            event.preventDefault()
+            event.stopPropagation()
+          }
+        }
+      }
+
+      window.addEventListener('keydown', handleShortcut, true)
+      return () => window.removeEventListener('keydown', handleShortcut, true)
+    }, [])
+
+    useEffect(() => {
       mountedRef.current = true
       return () => {
         mountedRef.current = false
@@ -799,10 +885,15 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         />
 
         {status !== 'ready' ? (
-          <div className="bs-editor-state" role="status">
-            {status === 'loading' ? (
-              <p className="bs-editor-state-text">正在加载编辑器…</p>
-            ) : status === 'error' ? (
+          <div
+            className={
+              status === 'error'
+                ? 'bs-editor-state'
+                : 'bs-editor-state bs-editor-state-loading'
+            }
+            role="status"
+          >
+            {status === 'error' ? (
               <>
                 <p className="bs-editor-state-text bs-editor-state-error">
                   {errorMessage || '编辑器初始化失败'}
@@ -816,7 +907,9 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
                 </button>
               </>
             ) : (
-              <p className="bs-editor-state-text">准备中…</p>
+              <DocumentSkeleton
+                label={status === 'loading' ? '正在加载编辑器…' : '准备中…'}
+              />
             )}
           </div>
         ) : null}

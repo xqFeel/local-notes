@@ -1,3 +1,4 @@
+import { DocumentSkeleton } from '@custom-notes/ui'
 import type { ReactNode } from 'react'
 import type { ViewMode } from './DocumentTopbar'
 
@@ -85,7 +86,9 @@ export function DocumentView({
       ) : null}
 
       {loading ? (
-        <div className="doc-empty">加载中…</div>
+        <div className="doc-empty">
+          <DocumentSkeleton label="正在加载文档…" />
+        </div>
       ) : (
         <div className="doc-body">
           <div
