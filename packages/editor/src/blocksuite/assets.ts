@@ -1,6 +1,6 @@
 import type { AssetsManager, BlobCRUD } from '@blocksuite/store'
 
-import { isRemote, resolveVaultRelative, vaultRootRelative } from '@custom-notes/shared'
+import { isRemote, resolveVaultRelative, vaultRootRelative } from '@local-notes/shared'
 
 import { mapOutsideCode } from './markdown-utils'
 
@@ -49,6 +49,7 @@ export async function prepareImageAssets(
   markdown: string,
   notePath: string,
   blob: BlobCRUD,
+  assetUrlBuilder?: (path: string) => string,
 ): Promise<ImageAssets> {
   const manager = await createAssetsManager(blob)
   const restore = new Map<string, ImageRestore>()
@@ -68,9 +69,10 @@ export async function prepareImageAssets(
 
     for (const vaultPath of candidates) {
       try {
-        const response = await fetch(
-          `/api/assets?path=${encodeURIComponent(vaultPath)}`,
-        )
+        const assetUrl = assetUrlBuilder
+          ? assetUrlBuilder(vaultPath)
+          : `/api/assets?path=${encodeURIComponent(vaultPath)}`
+        const response = await fetch(assetUrl)
         if (!response.ok) continue
 
         const raw = await response.blob()

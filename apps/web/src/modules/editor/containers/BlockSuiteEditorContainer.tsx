@@ -1,31 +1,31 @@
-import '@custom-notes/editor/theme.css'
+import '@local-notes/editor/theme.css'
 import '@toeverything/theme/style.css'
 import '@toeverything/theme/fonts.css'
 import 'katex/dist/katex.min.css'
 
 import { RefNodeSlotsProvider } from '@blocksuite/affine-inline-reference'
 import { TextSelection } from '@blocksuite/std'
-import { api, relativeAssetPath } from '@custom-notes/shared'
-import { DocumentSkeleton } from '@custom-notes/ui'
+import { api, relativeAssetPath } from '@local-notes/shared'
+import { DocumentSkeleton } from '@local-notes/ui'
 import {
   copyDocumentSelection,
   deleteDocumentSelection,
   hasBlockSelection,
   undoDocumentSession,
   type DocumentSession,
-} from '@custom-notes/editor'
+} from '@local-notes/editor'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { DocumentCardPopoverContainer } from '@/modules/doc-preview'
 import type { EditorHandle, OutlinePosition } from './types'
 import '../editor.css'
 
-type DocumentModule = typeof import('@custom-notes/editor')
+type DocumentModule = typeof import('@local-notes/editor')
 
 interface Runtime {
   documentModule: DocumentModule
 }
 
-const RUNTIME_KEY = '__customNotesBlockSuiteRuntime'
+const RUNTIME_KEY = '__localNotesBlockSuiteRuntime'
 type RuntimeWindow = Window & { [RUNTIME_KEY]?: Promise<Runtime> }
 
 interface ReferenceItem {
@@ -40,7 +40,7 @@ function loadRuntime(): Promise<Runtime> {
   const target = window as RuntimeWindow
   if (!target[RUNTIME_KEY]) {
     target[RUNTIME_KEY] = (async () => {
-      const documentModule = await import('@custom-notes/editor')
+      const documentModule = await import('@local-notes/editor')
       return { documentModule }
     })().catch((error: unknown) => {
       delete target[RUNTIME_KEY]
@@ -92,6 +92,9 @@ export interface BlockSuiteEditorContainerProps {
   markdown: string
   path?: string
   title?: string
+  readOnly?: boolean
+  linkedGroupId?: string
+  allowAssetUpload?: boolean
   autofocus?: boolean
   exportDelay?: number
   onUpdateMarkdown?: (markdown: string) => void
@@ -108,6 +111,9 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       markdown,
       path = '',
       title = '',
+      readOnly = false,
+      linkedGroupId,
+      allowAssetUpload = true,
       autofocus = false,
       exportDelay = 800,
       onUpdateMarkdown,
@@ -122,6 +128,9 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       markdown,
       path,
       title,
+      readOnly,
+      linkedGroupId,
+      allowAssetUpload,
       autofocus,
       exportDelay,
       onUpdateMarkdown,
@@ -134,6 +143,9 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       markdown,
       path,
       title,
+      readOnly,
+      linkedGroupId,
+      allowAssetUpload,
       autofocus,
       exportDelay,
       onUpdateMarkdown,
@@ -306,7 +318,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
 
     function insertImageBlock(blobId: string) {
       const active = sessionRef.current
-      if (!active) return
+      if (!active || propsRef.current.readOnly) return
       const store = active.store
       const note = store.getBlocksByFlavour('affine:note')[0]?.model
       if (!note) return
@@ -330,7 +342,11 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
 
     async function uploadImages(files: File[]) {
       const active = sessionRef.current
-      if (!active || !files.length) return
+      if (!active || !files.length || propsRef.current.readOnly) return
+      if (!propsRef.current.allowAssetUpload) {
+        propsRef.current.onError?.('当前引用组权限不允许上传新附件')
+        return
+      }
       const notePath = propsRef.current.path
       if (!notePath) {
         propsRef.current.onError?.('当前笔记没有路径，无法保存图片')
@@ -342,7 +358,11 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
           const form = new FormData()
           form.append('note_path', notePath)
           form.append('file', file)
-          const data = await api.upload<{ path: string; url: string }>('/assets', form)
+          const linkedGroupId = propsRef.current.linkedGroupId
+          const uploadPath = linkedGroupId
+            ? `/linked-groups/${encodeURIComponent(linkedGroupId)}/assets`
+            : '/assets'
+          const data = await api.upload<{ path: string; url: string }>(uploadPath, form)
 
           const response = await fetch(data.url)
           if (!response.ok) throw new Error(`读取上传图片失败（${response.status}）`)
@@ -375,6 +395,11 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     }
 
     function handlePaste(event: ClipboardEvent) {
+      if (propsRef.current.readOnly) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       const files = filesFrom(event)
       if (!files.length) return
       event.preventDefault()
@@ -383,6 +408,11 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     }
 
     function handleDrop(event: DragEvent) {
+      if (propsRef.current.readOnly) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       const files = filesFrom(event)
       if (!files.length) return
       event.preventDefault()
@@ -391,6 +421,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     }
 
     function handleDragOver(event: DragEvent) {
+      if (propsRef.current.readOnly) return
       if (!event.dataTransfer?.types.includes('Files')) return
       event.preventDefault()
       event.dataTransfer.dropEffect = 'copy'
@@ -399,6 +430,10 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     function handleBlockDragStart(event: DragEvent) {
       const host = hostRef.current
       if (!host || !(event.target instanceof Node) || !host.contains(event.target)) return
+      if (propsRef.current.readOnly) {
+        event.preventDefault()
+        return
+      }
       if (event.dataTransfer?.types.includes('Files')) return
       draggingBlockRef.current = true
     }
@@ -667,6 +702,12 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
           notePath,
           displayTitle,
           references,
+          propsRef.current.linkedGroupId
+            ? {
+                assetUrl: (assetPath: string) =>
+                  `/api/linked-groups/${encodeURIComponent(propsRef.current.linkedGroupId!)}/asset?path=${encodeURIComponent(assetPath)}`,
+              }
+            : undefined,
         )
         if (token !== buildTokenRef.current) {
           next.dispose()
@@ -679,7 +720,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         lastTitleRef.current = displayTitle
 
         const subscription = next.store.slots.blockUpdated.subscribe(() => {
-          scheduleExport()
+          if (!propsRef.current.readOnly) scheduleExport()
         })
         disposablesRef.current.push({ dispose: () => subscription.unsubscribe() })
 
@@ -687,6 +728,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         // transaction, covering every block/meta mutation.
         const handleYUpdate = () => {
           if (sessionRef.current !== next) return
+          if (propsRef.current.readOnly) return
           userEditedRef.current = true
           propsRef.current.onChange?.()
           scheduleExport()
@@ -697,6 +739,8 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         })
 
         next.host.classList.add('bs-editor-instance')
+        next.host.dataset.readonly = propsRef.current.readOnly ? 'true' : 'false'
+        next.store.readonly = propsRef.current.readOnly
         const viewport = document.createElement('div')
         viewport.className = 'affine-page-viewport'
         viewport.appendChild(next.host)
@@ -714,12 +758,27 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         const host = hostRef.current
         if (host) {
           const inputHandler = () => {
+            if (propsRef.current.readOnly) return
             userEditedRef.current = true
           }
           const editHandler = () => {
             userEditedRef.current = true
             setEmptyGuideHidden(true)
             propsRef.current.onEdit?.()
+          }
+          const beforeInputHandler = (event: Event) => {
+            if (propsRef.current.readOnly) {
+              event.preventDefault()
+              event.stopPropagation()
+              return
+            }
+            editHandler()
+          }
+          const cutHandler = (event: Event) => {
+            if (propsRef.current.readOnly) {
+              event.preventDefault()
+              event.stopPropagation()
+            }
           }
           const pasteHandler = (event: Event) => handlePaste(event as ClipboardEvent)
           const dropHandler = (event: Event) => handleDrop(event as DragEvent)
@@ -728,10 +787,49 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
           const blockDragOver = (event: Event) => handleBlockDragOver(event as DragEvent)
           const blockDragLeave = (event: Event) => handleBlockDragLeave(event as DragEvent)
           const blockDrop = () => endBlockDrag()
+          const readonlyKeyHandler = (event: Event) => {
+            if (!propsRef.current.readOnly) return
+            const keyEvent = event as KeyboardEvent
+            const mod = keyEvent.ctrlKey || keyEvent.metaKey
+            const key = keyEvent.key.toLowerCase()
+            const allowMod = mod && !keyEvent.altKey && ['c', 'a', 'f'].includes(key)
+            const allowPlain = [
+              'ArrowUp',
+              'ArrowDown',
+              'ArrowLeft',
+              'ArrowRight',
+              'PageUp',
+              'PageDown',
+              'Home',
+              'End',
+              'Tab',
+              'Escape',
+              'Shift',
+              'Control',
+              'Alt',
+              'Meta',
+            ].includes(keyEvent.key)
+            if (allowMod || allowPlain) return
+            keyEvent.preventDefault()
+            keyEvent.stopPropagation()
+            keyEvent.stopImmediatePropagation()
+          }
+          const readonlyClickHandler = (event: Event) => {
+            if (!propsRef.current.readOnly) return
+            const target = event.target
+            if (target instanceof Element && target.closest('input, textarea, select')) {
+              event.preventDefault()
+              event.stopPropagation()
+              event.stopImmediatePropagation()
+            }
+          }
 
           host.addEventListener('pointerdown', inputHandler, true)
           host.addEventListener('keydown', inputHandler, true)
-          host.addEventListener('beforeinput', editHandler, true)
+          host.addEventListener('keydown', readonlyKeyHandler, true)
+          host.addEventListener('click', readonlyClickHandler, true)
+          host.addEventListener('beforeinput', beforeInputHandler, true)
+          host.addEventListener('cut', cutHandler, true)
           host.addEventListener('paste', pasteHandler, true)
           host.addEventListener('drop', dropHandler, true)
           host.addEventListener('dragover', dragOverHandler, true)
@@ -745,7 +843,10 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
             dispose: () => {
               host.removeEventListener('pointerdown', inputHandler, true)
               host.removeEventListener('keydown', inputHandler, true)
-              host.removeEventListener('beforeinput', editHandler, true)
+              host.removeEventListener('keydown', readonlyKeyHandler, true)
+              host.removeEventListener('click', readonlyClickHandler, true)
+              host.removeEventListener('beforeinput', beforeInputHandler, true)
+              host.removeEventListener('cut', cutHandler, true)
               host.removeEventListener('paste', pasteHandler, true)
               host.removeEventListener('drop', dropHandler, true)
               host.removeEventListener('dragover', dragOverHandler, true)
@@ -762,7 +863,11 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         setStatus('ready')
         propsRef.current.onReady?.()
         window.setTimeout(updateGuidePosition, 0)
-        if (propsRef.current.autofocus && isEmptyDocRef.current) {
+        if (
+          propsRef.current.autofocus &&
+          isEmptyDocRef.current &&
+          !propsRef.current.readOnly
+        ) {
           window.setTimeout(() => focusEditorStart(false), 0)
         }
       } catch (error) {
@@ -803,6 +908,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         const plainMod = mod && !event.altKey && !event.shiftKey
 
         if (plainMod && key === 'z') {
+          if (propsRef.current.readOnly) return
           event.preventDefault()
           event.stopPropagation()
           undoDocumentSession(session)
@@ -826,6 +932,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         }
 
         if (key === 'delete' && !mod && !event.altKey && !event.shiftKey) {
+          if (propsRef.current.readOnly) return
           if (!hasBlockSelection(session)) return
           if (deleteDocumentSelection(session)) {
             event.preventDefault()
@@ -857,6 +964,15 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     }, [path, markdown, resolvedTitle])
 
     useEffect(() => {
+      if (editorElRef.current) {
+        editorElRef.current.dataset.readonly = readOnly ? 'true' : 'false'
+      }
+      if (sessionRef.current) {
+        sessionRef.current.store.readonly = readOnly
+      }
+    }, [readOnly])
+
+    useEffect(() => {
       const handleResize = () => {
         if (isEmptyDocRef.current && !emptyGuideHidden) updateGuidePosition()
       }
@@ -878,9 +994,9 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     )
 
     return (
-      <div className="bs-editor">
+      <div className="bs-editor" data-readonly={readOnly ? 'true' : 'false'}>
         <div ref={hostRef} className="bs-editor-host" />
-        {status === 'ready' && isEmptyDoc && !emptyGuideHidden ? (
+        {status === 'ready' && isEmptyDoc && !emptyGuideHidden && !readOnly ? (
           <div
             className="bs-empty-guide"
             style={{ left: `${guideLeft}px`, top: `${guideTop}px` }}

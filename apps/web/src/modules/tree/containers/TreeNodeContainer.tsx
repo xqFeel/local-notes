@@ -7,18 +7,32 @@ import {
   isFlowFileName,
   normalizeEntryName,
   routePathFromParam,
-} from '@custom-notes/shared'
+} from '@local-notes/shared'
 import { useEffect, useRef, useState } from 'react'
 import type { DragEvent, KeyboardEvent } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { confirmAction, notice } from '@/modules/feedback'
+import {
+  linkedDocUrl,
+  linkedFlowUrl,
+  linkedGroupsApi,
+  useLinkedGroupsStore,
+  type LinkedPermission,
+} from '@/modules/folder-import'
 import { useTreeStore } from '../store/treeStore'
-import { useTreeDragStore, type TreeDragItem } from '../store/treeDragStore'
+import {
+  ROOT_DROP_TARGET,
+  dragItemKey,
+  useTreeDragStore,
+  type TreeDragItem,
+} from '../store/treeDragStore'
 import type { TreeNode } from '../model/types'
 import { TreeNodeView } from '../components/TreeNodeView'
 
 export interface TreeNodeContainerProps {
   node: TreeNode
+  groupId?: string
+  permission?: LinkedPermission
   selectedPath: string
   onSelect: (node: TreeNode) => void
   onCreateFolder: (node: TreeNode) => void
@@ -52,6 +66,8 @@ function isValidMoveTarget(targetDir: string, item: TreeDragItem): boolean {
 /** Container for a tree node: expansion, drag move, rename and delete actions. */
 export function TreeNodeContainer({
   node,
+  groupId,
+  permission = 'full',
   selectedPath,
   onSelect,
   onCreateFolder,
@@ -64,11 +80,19 @@ export function TreeNodeContainer({
   const location = useLocation()
   const params = useParams()
   const currentPath = routePathFromParam(params['*'])
+  const routeGroupId = location.pathname.startsWith('/linked/') ? params.groupId : undefined
+  const sameGroupRoute = groupId ? routeGroupId === groupId : routeGroupId === undefined
   const refresh = useTreeStore((state) => state.refresh)
   const flowNode = isFlowNode(node)
-  const dragging = useTreeDragStore((state) => state.dragging?.path === node.path)
+  const isLinked = Boolean(groupId)
+  const canManage = !isLinked || permission === 'full'
+  const targetKey = dragItemKey(groupId, node.path)
+  const dragging = useTreeDragStore((state) => {
+    const item = state.dragging
+    return Boolean(item && dragItemKey(item.groupId, item.path) === targetKey)
+  })
   const dropTarget = useTreeDragStore((state) =>
-    node.type === 'dir' ? state.target === node.path : false,
+    node.type === 'dir' ? state.target === targetKey : false,
   )
 
   const [open, setOpen] = useState(node.type === 'dir' && node.path.split('/').length <= 1)
@@ -115,13 +139,11 @@ export function TreeNodeContainer({
   }
 
   function onDragStart(event: DragEvent<HTMLDivElement>) {
-    if (renaming || !event.dataTransfer) {
+    if (renaming || !event.dataTransfer || !canManage) {
       event.preventDefault()
       return
     }
-    const canDrag =
-      node.type === 'dir' ||
-      (node.type === 'file' && (flowNode || node.is_markdown !== false))
+    const canDrag = node.type === 'dir' || (node.type === 'file' && (flowNode || node.is_markdown !== false))
     if (!canDrag) {
       event.preventDefault()
       return
@@ -131,12 +153,13 @@ export function TreeNodeContainer({
       name: node.name,
       type: node.type,
       fileKind: node.fileKind,
+      groupId,
     }
     event.dataTransfer.effectAllowed = 'copyMove'
     event.dataTransfer.setData(DND_MIME.tree, JSON.stringify(item))
     event.dataTransfer.setData('text/plain', node.path)
-    if (node.type === 'file' && !flowNode && node.is_markdown !== false) {
-      // Markdown files remain draggable into the glossary drawer as well.
+    if (!isLinked && node.type === 'file' && !flowNode && node.is_markdown !== false) {
+      // Vault Markdown files remain draggable into the glossary drawer.
       event.dataTransfer.setData(DND_MIME.doc, JSON.stringify({ path: node.path }))
     }
     useTreeDragStore.getState().setDragging(item)
@@ -149,19 +172,23 @@ export function TreeNodeContainer({
 
   function onDragOver(event: DragEvent<HTMLDivElement>) {
     const state = useTreeDragStore.getState()
-    const item = state.dragging
-    if (!item) return
     // Keep the event away from the root drop zone for every row.
     event.stopPropagation()
+    const item = state.dragging
+    if (!item || !canManage) {
+      if (state.target === ROOT_DROP_TARGET) state.setTarget(null)
+      return
+    }
     if (node.type !== 'dir') return
-    if (!isValidMoveTarget(node.path, item)) {
+    if ((item.groupId ?? '') !== (groupId ?? '') || !isValidMoveTarget(node.path, item)) {
       clearExpandTimer()
-      if (state.target === node.path) state.setTarget(null)
+      if (state.target === targetKey) state.setTarget(null)
+      if (state.target === ROOT_DROP_TARGET) state.setTarget(null)
       return
     }
     event.preventDefault()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-    if (state.target !== node.path) state.setTarget(node.path)
+    if (state.target !== targetKey) state.setTarget(targetKey)
     if (!open && expandTimerRef.current === undefined) {
       expandTimerRef.current = window.setTimeout(() => {
         expandTimerRef.current = undefined
@@ -175,7 +202,7 @@ export function TreeNodeContainer({
     if (next instanceof Node && event.currentTarget.contains(next)) return
     clearExpandTimer()
     const state = useTreeDragStore.getState()
-    if (state.target === node.path) state.setTarget(null)
+    if (state.target === targetKey) state.setTarget(null)
   }
 
   function onDrop(event: DragEvent<HTMLDivElement>) {
@@ -186,7 +213,11 @@ export function TreeNodeContainer({
     event.stopPropagation()
     clearExpandTimer()
     const targetDir = node.type === 'dir' ? node.path : ''
-    const valid = node.type === 'dir' && isValidMoveTarget(targetDir, item)
+    const valid =
+      canManage &&
+      node.type === 'dir' &&
+      (item.groupId ?? '') === (groupId ?? '') &&
+      isValidMoveTarget(targetDir, item)
     state.reset()
     if (!valid) return
     setOpen(true)
@@ -194,6 +225,7 @@ export function TreeNodeContainer({
   }
 
   function startRename() {
+    if (!canManage) return
     setRenameValue(flowNode ? flowDisplayName(node.name) : node.name)
     setRenaming(true)
   }
@@ -218,11 +250,28 @@ export function TreeNodeContainer({
   }
 
   function viewUrl(path: string): string {
+    if (isLinked && groupId) {
+      const linkedMatch = /^\/linked\/[^/]+\/(flow|doc)(?:\/|$)/.exec(location.pathname)
+      const kind = linkedMatch?.[1] ?? 'doc'
+      return kind === 'flow' ? linkedFlowUrl(groupId, path) : linkedDocUrl(groupId, path)
+    }
     return location.pathname.startsWith('/flow') ? flowPathToUrl(path) : docPathToUrl(path)
+  }
+
+  async function refreshCurrentTree() {
+    if (isLinked && groupId) {
+      await useLinkedGroupsStore.getState().refreshGroup(groupId)
+    } else {
+      await refresh()
+    }
   }
 
   async function commitRename() {
     if (busy || !renaming) return
+    if (!canManage) {
+      cancelRename()
+      return
+    }
     const kind = node.type === 'dir' ? 'folder' : flowNode ? 'flow' : 'doc'
     const normalized = normalizeEntryName(renameValue, kind)
     if (normalized.error) {
@@ -242,18 +291,30 @@ export function TreeNodeContainer({
 
     setBusy(true)
     try {
-      await api.post(
-        node.type === 'dir' ? '/folders/rename' : flowNode ? '/flows/rename' : '/files/rename',
-        {
-          from: node.path,
-          to: target,
-        },
-      )
+      if (isLinked && groupId) {
+        if (node.type === 'dir') {
+          await linkedGroupsApi.renameFolder(groupId, node.path, target)
+        } else {
+          await linkedGroupsApi.renameFile(groupId, node.path, target)
+        }
+      } else {
+        await api.post(
+          node.type === 'dir' ? '/folders/rename' : flowNode ? '/flows/rename' : '/files/rename',
+          {
+            from: node.path,
+            to: target,
+          },
+        )
+      }
       cancelRename()
-      await refresh()
-      if (currentPath === node.path) {
+      await refreshCurrentTree()
+      if (sameGroupRoute && currentPath === node.path) {
         navigate(viewUrl(target))
-      } else if (node.type === 'dir' && currentPath.startsWith(`${node.path}/`)) {
+      } else if (
+        sameGroupRoute &&
+        node.type === 'dir' &&
+        currentPath.startsWith(`${node.path}/`)
+      ) {
         const next = target + currentPath.slice(node.path.length)
         navigate(viewUrl(next))
       }
@@ -265,11 +326,12 @@ export function TreeNodeContainer({
   }
 
   async function deleteItem() {
+    if (!canManage) return
     const confirmed = await confirmAction({
       title: '删除',
       message:
         node.type === 'dir'
-          ? `删除 ${node.name}？此操作不可撤销。`
+          ? `删除 ${node.name}？${isLinked ? '将直接删除引用组对应外部文件夹中的内容，' : ''}此操作不可撤销。`
           : flowNode
             ? `删除流程 ${flowDisplayName(node.name)}？只删除流程文件，不影响 Markdown 文档。`
             : `删除 ${node.name}？此操作不可撤销。`,
@@ -279,17 +341,26 @@ export function TreeNodeContainer({
     if (!confirmed) return
     setBusy(true)
     try {
-      await api.del(
-        node.type === 'dir'
-          ? `/folders?path=${encodeURIComponent(node.path)}`
-          : flowNode
-            ? `/flows?path=${encodeURIComponent(node.path)}`
-            : `/files?path=${encodeURIComponent(node.path)}`,
-      )
-      await refresh()
+      if (isLinked && groupId) {
+        if (node.type === 'dir') {
+          await linkedGroupsApi.deleteFolder(groupId, node.path)
+        } else {
+          await linkedGroupsApi.deleteFile(groupId, node.path)
+        }
+      } else {
+        await api.del(
+          node.type === 'dir'
+            ? `/folders?path=${encodeURIComponent(node.path)}`
+            : flowNode
+              ? `/flows?path=${encodeURIComponent(node.path)}`
+              : `/files?path=${encodeURIComponent(node.path)}`,
+        )
+      }
+      await refreshCurrentTree()
       if (
-        currentPath === node.path ||
-        (node.type === 'dir' && currentPath.startsWith(`${node.path}/`))
+        sameGroupRoute &&
+        (currentPath === node.path ||
+          (node.type === 'dir' && currentPath.startsWith(`${node.path}/`)))
       ) {
         navigate('/doc')
       }
@@ -308,6 +379,7 @@ export function TreeNodeContainer({
       renaming={renaming}
       renameValue={renameValue}
       busy={busy}
+      canManage={canManage}
       dragging={dragging}
       dropTarget={dropTarget}
       onActivate={activate}
@@ -332,6 +404,8 @@ export function TreeNodeContainer({
             <TreeNodeContainer
               key={child.path}
               node={child}
+              groupId={groupId}
+              permission={permission}
               selectedPath={selectedPath}
               onSelect={onSelect}
               onCreateFolder={onCreateFolder}

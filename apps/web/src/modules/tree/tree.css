@@ -324,3 +324,246 @@
   color: var(--danger);
   font-size: 0.74rem;
 }
+
+/* directly referenced folder groups */
+.linked-group-item {
+  margin-top: 0.2rem;
+}
+
+.linked-group-item + .linked-group-item {
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  padding-top: 0.2rem;
+}
+
+.linked-group-header {
+  gap: 0.15rem;
+  padding-right: 0.15rem;
+}
+
+.linked-group-header.active-group {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.linked-group-folder {
+  color: var(--text-muted);
+}
+
+.linked-group-header.active-group .linked-group-folder {
+  color: var(--accent);
+}
+
+.linked-group-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.linked-group-header.is-broken .linked-group-path {
+  color: var(--text-muted);
+}
+
+.linked-group-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.02rem;
+}
+
+.linked-group-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.linked-group-action:hover,
+.linked-group-action:focus-visible {
+  background: var(--hover-tint);
+  color: var(--text);
+}
+
+.linked-group-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.linked-group-action:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.linked-group-action svg {
+  width: 13px;
+  height: 13px;
+}
+
+.linked-group-action.is-loading svg {
+  animation: linked-action-spin 0.85s linear infinite;
+}
+
+@keyframes linked-action-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.linked-permission-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 1.05rem;
+  padding: 0 0.32rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  color: var(--text-muted);
+  font-size: 0.58rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.linked-permission-badge.is-edit {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.linked-permission-badge.is-full {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+  background: var(--accent-soft-strong);
+  color: var(--text);
+  font-weight: 650;
+}
+
+.linked-group-hint {
+  margin: 0.1rem 0 0.35rem 1.75rem;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  line-height: 1.45;
+}
+
+.linked-group-hint.is-error {
+  color: var(--danger);
+}
+
+.linked-group-children {
+  padding-left: 1em;
+}
+
+.flow-linked-badge {
+  margin-left: 0.15rem;
+}
+
+/* permission change dialog */
+.permission-dialog-overlay {
+  z-index: 82;
+}
+
+.permission-dialog-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  width: min(480px, calc(100vw - 2rem));
+  padding: 1.05rem 1.15rem 1rem;
+}
+
+.permission-dialog-panel h2 {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 650;
+}
+
+.permission-dialog-path {
+  margin: 0;
+  padding: 0.42rem 0.55rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+}
+
+.permission-dialog-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.permission-dialog-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.permission-dialog-option:hover {
+  border-color: var(--border-strong);
+  background: var(--hover-tint);
+}
+
+.permission-dialog-option.selected {
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.permission-dialog-option input {
+  margin: 0.2rem 0 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+
+.permission-dialog-option > span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.permission-dialog-option-title {
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.permission-dialog-option-desc {
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  line-height: 1.45;
+}
+
+.permission-dialog-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.73rem;
+}
+
+.permission-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-top: 0.15rem;
+}

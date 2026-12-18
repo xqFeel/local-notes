@@ -1,4 +1,4 @@
-import { Skeleton } from '@custom-notes/ui'
+import { Skeleton } from '@local-notes/ui'
 import clsx from 'clsx'
 import type { DragEvent, ReactNode } from 'react'
 

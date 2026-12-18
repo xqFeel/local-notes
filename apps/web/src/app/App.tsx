@@ -56,6 +56,15 @@ export function App() {
             </Suspense>
           }
         />
+        <Route path="/linked/:groupId/doc/*" element={documentElement} />
+        <Route
+          path="/linked/:groupId/flow/*"
+          element={
+            <Suspense fallback={null}>
+              <FlowPageContainer />
+            </Suspense>
+          }
+        />
         <Route
           path="/flow-templates"
           element={

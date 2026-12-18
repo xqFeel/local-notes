@@ -9,7 +9,7 @@ import {
   SidebarToggleIcon,
   StatusDot,
   type StatusTone,
-} from '@custom-notes/ui'
+} from '@local-notes/ui'
 import clsx from 'clsx'
 
 export type ViewMode = 'document' | 'source' | 'graph'
@@ -25,6 +25,10 @@ export interface DocumentTopbarProps {
   hasSaved?: boolean
   canDownload?: boolean
   hasAttachments?: boolean
+  canEditTitle?: boolean
+  canRename?: boolean
+  canDelete?: boolean
+  showGraph?: boolean
   onChangeView: (view: ViewMode) => void
   onEditTitle: () => void
   onDownload: () => void
@@ -60,6 +64,10 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
     onToggleSidebar,
     canDownload = true,
     hasAttachments = false,
+    canEditTitle = true,
+    canRename = true,
+    canDelete = true,
+    showGraph = true,
     onChangeView,
     onEditTitle,
     onDownload,
@@ -68,6 +76,10 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
     onDelete,
   } = props
   const status = statusOf(props)
+  const viewButtons = showGraph
+    ? VIEW_BUTTONS
+    : VIEW_BUTTONS.filter((item) => item.value !== 'graph')
+  const hasMoreActions = canRename || hasAttachments || canDelete
 
   return (
     <header className="doc-topbar">
@@ -83,7 +95,7 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
         ) : null}
 
         <div className="view-switch" role="tablist" aria-label="视图">
-          {VIEW_BUTTONS.map(({ value, title: label, Icon }) => (
+          {viewButtons.map(({ value, title: label, Icon }) => (
             <button
               key={value}
               type="button"
@@ -103,59 +115,69 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
         </span>
         <StatusDot tone={status.tone} className="doc-status-dot" title={status.label} />
 
-        <IconButton label="修改标题" onClick={onEditTitle}>
-          <EditIcon />
-        </IconButton>
+        {canEditTitle ? (
+          <IconButton label="修改标题" onClick={onEditTitle}>
+            <EditIcon />
+          </IconButton>
+        ) : null}
 
-        <DropdownMenu
-          trigger={({ toggle }) => (
-            <IconButton
-              label="更多"
-              onClick={(event) => {
-                event.stopPropagation()
-                toggle()
-              }}
-            >
-              <MoreIcon />
-            </IconButton>
-          )}
-        >
-          {(close) => (
-            <div className="topbar-menu">
-              <button
-                type="button"
-                onClick={() => {
-                  close()
-                  onRename()
+        {hasMoreActions ? (
+          <DropdownMenu
+            trigger={({ toggle }) => (
+              <IconButton
+                label="更多"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  toggle()
                 }}
               >
-                重命名
-              </button>
-              {hasAttachments ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    close()
-                    onAttachments()
-                  }}
-                >
-                  显示相关附件
-                </button>
-              ) : null}
-              <div className="topbar-menu-divider" />
-              <button
-                type="button"
-                className="danger"
-                onClick={() => {
-                  close()
-                  onDelete()
-                }}
-              >
-                删除
-              </button>
-            </div>
-          )}
-        </DropdownMenu>
+                <MoreIcon />
+              </IconButton>
+            )}
+          >
+            {(close) => (
+              <div className="topbar-menu">
+                {canRename ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close()
+                      onRename()
+                    }}
+                  >
+                    重命名
+                  </button>
+                ) : null}
+                {hasAttachments ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close()
+                      onAttachments()
+                    }}
+                  >
+                    显示相关附件
+                  </button>
+                ) : null}
+                {canDelete ? (
+                  <>
+                    <div className="topbar-menu-divider" />
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={() => {
+                        close()
+                        onDelete()
+                      }}
+                    >
+                      删除
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            )}
+          </DropdownMenu>
+        ) : null}
       </div>
 
       <div className="topbar-right">

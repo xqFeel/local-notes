@@ -254,3 +254,81 @@ export function CloseIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+export function CopyIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="9" y="9" width="11" height="11" rx="2" stroke="currentColor" strokeWidth="1.6" />
+      <path
+        d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </IconBase>
+  )
+}
+
+export function CheckIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path
+        d="m5 12.5 4.2 4.2L19 7"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </IconBase>
+  )
+}
+
+export function RefreshIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path
+        d="M20 11a8 8 0 0 0-14.6-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.6 4.3L20 15.5M20 20v-4.5h-4.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </IconBase>
+  )
+}
+
+export function AlertTriangleIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path
+        d="M12 4 3.2 19.2h17.6L12 4Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path d="M12 9.5v4.4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <circle cx="12" cy="16.7" r="0.9" fill="currentColor" />
+    </IconBase>
+  )
+}
+
+export function FolderOpenIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path
+        d="M3 7V5.8A1.8 1.8 0 0 1 4.8 4h4.1l1.9 1.9h6.4A1.8 1.8 0 0 1 19 7.7V9"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M3.5 10h16.2a1 1 0 0 1 .96 1.28l-1.7 6.1A2 2 0 0 1 17.04 19H4.9a1.9 1.9 0 0 1-1.9-1.9V10Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+    </IconBase>
+  )
+}
+

@@ -16,7 +16,7 @@ import {
   type OnNodeDrag,
   type OnNodesChange,
 } from '@xyflow/react'
-import { DND_MIME } from '@custom-notes/shared'
+import { DND_MIME } from '@local-notes/shared'
 import clsx from 'clsx'
 import {
   forwardRef,
@@ -51,6 +51,7 @@ import type {
   ActivityNodeData,
   FrameNodeData,
 } from '../model/flowTypes'
+import { FlowReadOnlyContext } from '../model/flowReadOnly'
 import '../activity.css'
 
 const TERM_MIME = DND_MIME.term
@@ -80,6 +81,7 @@ export interface ActivityCanvasHandle {
 export interface ActivityCanvasContainerProps {
   onExport?: (markdown: string) => Promise<boolean> | boolean | void
   exportTitle?: string
+  readOnly?: boolean
 }
 
 function sourceHandleOf(handle?: string) {
@@ -126,6 +128,7 @@ function buildFlowNodes(
   frames: ActivityFrame[],
   nodes: ActivityNode[],
   previous: ActivityGraphNode[] = [],
+  readOnly = false,
 ): ActivityGraphNode[] {
   const previousById = new Map(previous.map((node) => [node.id, node]))
   const frameNodes = frames.map((frame): ActivityGraphNode => {
@@ -135,9 +138,9 @@ function buildFlowNodes(
       type: 'frame',
       position: { x: frame.x, y: frame.y },
       data: frame as FrameNodeData,
-      draggable: true,
+      draggable: !readOnly,
       selectable: true,
-      deletable: true,
+      deletable: !readOnly,
       zIndex: -1,
       width: frame.width,
       height: frame.height,
@@ -155,8 +158,9 @@ function buildFlowNodes(
       data: node as ActivityNodeData,
       parentId: node.parentId,
       extent: node.parentId ? 'parent' : undefined,
-      draggable: true,
+      draggable: !readOnly,
       selectable: true,
+      deletable: !readOnly,
       zIndex: 2,
       selected: old?.selected ?? false,
       measured: old?.measured,
@@ -173,7 +177,7 @@ interface ActivityCanvasInnerProps extends ActivityCanvasContainerProps {
   handleRef: ForwardedRef<ActivityCanvasHandle>
 }
 
-function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanvasInnerProps) {
+function ActivityCanvasInner({ onExport, exportTitle, readOnly = false, handleRef }: ActivityCanvasInnerProps) {
   const frames = useActivityStore((state) => state.frames)
   const storeNodes = useActivityStore((state) => state.nodes)
   const storeEdges = useActivityStore((state) => state.edges)
@@ -187,7 +191,7 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
 
   const canvasRef = useRef<HTMLDivElement>(null)
   const [nodes, setNodes] = useState<ActivityGraphNode[]>(() =>
-    buildFlowNodes(frames, storeNodes),
+    buildFlowNodes(frames, storeNodes, [], readOnly),
   )
   const [flowEdges, setFlowEdges] = useState<ActivityFlowEdge[]>(() =>
     storeEdges.map((edge) => toFlowEdge(edge)),
@@ -216,8 +220,8 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
   // Store is the canonical model; mirror it into React Flow's controlled state
   // while preserving selection and measured dimensions owned by the canvas.
   useEffect(() => {
-    setNodes((previous) => buildFlowNodes(frames, storeNodes, previous))
-  }, [frames, storeNodes])
+    setNodes((previous) => buildFlowNodes(frames, storeNodes, previous, readOnly))
+  }, [frames, storeNodes, readOnly])
 
   useEffect(() => {
     setFlowEdges((previous) => {
@@ -233,6 +237,13 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
     : undefined
 
   const handleNodesChange: OnNodesChange<ActivityGraphNode> = (changes) => {
+    if (readOnly) {
+      const safe = changes.filter(
+        (change) => change.type !== 'remove' && change.type !== 'position',
+      )
+      if (safe.length) setNodes((previous) => applyNodeChanges(safe, previous))
+      return
+    }
     const removed: string[] = []
     for (const change of changes) {
       if (change.type === 'remove') removed.push(change.id)
@@ -255,6 +266,11 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
   }
 
   const handleEdgesChange: OnEdgesChange<ActivityFlowEdge> = (changes) => {
+    if (readOnly) {
+      const safe = changes.filter((change) => change.type !== 'remove')
+      if (safe.length) setFlowEdges((previous) => applyEdgeChanges(safe, previous))
+      return
+    }
     const removed: string[] = []
     for (const change of changes) {
       if (change.type === 'remove') removed.push(change.id)
@@ -264,6 +280,7 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
   }
 
   function onConnect(connection: Connection) {
+    if (readOnly) return
     if (!connection.source || !connection.target) return
     if (connection.source === connection.target) return
     const handle = connection.sourceHandle ?? undefined
@@ -283,6 +300,7 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
   }
 
   function onEdgeClick(event: ReactMouseEvent, edge: Edge) {
+    if (readOnly) return
     const rect = canvasRef.current?.getBoundingClientRect()
     if (!rect) return
     const width = 190
@@ -327,6 +345,7 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
     point: { x: number; y: number },
     termRef?: ActivityNode['termRef'],
   ) {
+    if (readOnly) return
     const kind = 'action' as const
     const size = activityNodeSize({ kind, shape })
     const frame = frameAtPoint(point)
@@ -363,12 +382,14 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
   }
 
   function handleDragOver(event: DragEvent<HTMLDivElement>) {
+    if (readOnly) return
     if (!dragType(event)) return
     event.preventDefault()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
+    if (readOnly) return
     const type = dragType(event)
     if (!type) return
     event.preventDefault()
@@ -474,6 +495,7 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
   }
 
   const onNodeDragStart: OnNodeDrag<ActivityGraphNode> = (_event, node) => {
+    if (readOnly) return
     setGuideLinesX([])
     setGuideLinesY([])
     snapDiffRef.current = { x: 0, y: 0 }
@@ -491,6 +513,7 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
   }
 
   const onNodeDrag: OnNodeDrag<ActivityGraphNode> = (_event, node) => {
+    if (readOnly) return
     const store = useActivityStore.getState()
     if (node.type === 'frame') {
       const frame = store.frames.find((item) => item.id === node.id)
@@ -528,6 +551,7 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
   }
 
   const onNodeDragStop: OnNodeDrag<ActivityGraphNode> = (_event, node) => {
+    if (readOnly) return
     const store = useActivityStore.getState()
     if (node.type === 'frame') {
       const frame = store.frames.find((item) => item.id === node.id)
@@ -563,7 +587,7 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
   }
 
   const fitAll = useCallback(() => {
-    void fitView({ padding: 0.1, duration: 300, minZoom: 0.35 })
+    void fitView({ padding: 0.14, duration: 300, minZoom: 0.35, maxZoom: 1.6 })
   }, [fitView])
 
   useImperativeHandle(handleRef, () => ({ fitAll }), [fitAll])
@@ -571,7 +595,7 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
   useEffect(() => () => window.clearTimeout(exportResetRef.current), [])
 
   useEffect(() => {
-    if (!frameDrawMode) return
+    if (!frameDrawMode || readOnly) return
     let start: { clientX: number; clientY: number } | null = null
 
     const localPoint = (event: PointerEvent) => {
@@ -658,7 +682,7 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
       window.removeEventListener('pointerup', onPointerUp, true)
       window.removeEventListener('pointercancel', onPointerCancel, true)
     }
-  }, [frameDrawMode, screenToFlowPosition])
+  }, [frameDrawMode, screenToFlowPosition, readOnly])
 
   async function exportMermaid() {
     if (!onExport || exportStatus === 'busy') return
@@ -687,36 +711,42 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
         'activity-canvas',
         selectionMode && 'selection-mode',
         frameDrawMode && 'frame-draw-mode',
+        readOnly && 'is-readonly',
       )}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
     >
-      <ReactFlow
-        nodes={nodes}
-        edges={flowEdges}
-        nodeTypes={nodeTypes}
-        onNodesChange={handleNodesChange}
-        onEdgesChange={handleEdgesChange}
-        connectionMode={ConnectionMode.Loose}
-        nodesConnectable
-        edgesReconnectable={false}
-        selectionOnDrag={selectionMode && !frameDrawMode}
-        panOnDrag={!selectionMode && !frameDrawMode}
-        nodesDraggable={!selectionMode && !frameDrawMode}
-        selectionMode={SelectionMode.Partial}
-        onSelectionEnd={() => setSelectionMode(false)}
-        minZoom={0.2}
-        maxZoom={2}
-        deleteKeyCode={['Backspace', 'Delete']}
-        onConnect={onConnect}
-        onEdgeClick={onEdgeClick}
-        onPaneClick={closeEdgeMenu}
-        onNodeClick={closeEdgeMenu}
-        onMoveStart={closeEdgeMenu}
-        onNodeDragStart={onNodeDragStart}
-        onNodeDrag={onNodeDrag}
-        onNodeDragStop={onNodeDragStop}
-      />
+      <FlowReadOnlyContext.Provider value={readOnly}>
+        <ReactFlow
+          nodes={nodes}
+          edges={flowEdges}
+          nodeTypes={nodeTypes}
+          onNodesChange={handleNodesChange}
+          onEdgesChange={handleEdgesChange}
+          connectionMode={ConnectionMode.Loose}
+          nodesConnectable={!readOnly}
+          edgesReconnectable={false}
+          elementsSelectable
+          selectionOnDrag={!readOnly && selectionMode && !frameDrawMode}
+          panOnDrag={!selectionMode && !frameDrawMode}
+          nodesDraggable={!readOnly && !selectionMode && !frameDrawMode}
+          selectionMode={SelectionMode.Partial}
+          onSelectionEnd={() => {
+            if (!readOnly) setSelectionMode(false)
+          }}
+          minZoom={0.2}
+          maxZoom={2}
+          deleteKeyCode={readOnly ? null : ['Backspace', 'Delete']}
+          onConnect={readOnly ? undefined : onConnect}
+          onEdgeClick={readOnly ? undefined : onEdgeClick}
+          onPaneClick={closeEdgeMenu}
+          onNodeClick={closeEdgeMenu}
+          onMoveStart={closeEdgeMenu}
+          onNodeDragStart={readOnly ? undefined : onNodeDragStart}
+          onNodeDrag={readOnly ? undefined : onNodeDrag}
+          onNodeDragStop={readOnly ? undefined : onNodeDragStop}
+        />
+      </FlowReadOnlyContext.Provider>
 
       {drawRect ? (
         <div
@@ -798,19 +828,21 @@ function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanva
         </div>
       ) : null}
 
-      <ActivityDock
-        selectionMode={selectionMode}
-        frameDrawMode={frameDrawMode}
-        onToggleSelection={() => {
-          setFrameDrawMode(false)
-          setSelectionMode((value) => !value)
-        }}
-        onToggleFrameDraw={() => {
-          setSelectionMode(false)
-          setFrameDrawMode((value) => !value)
-        }}
-        onShapeDragStart={onShapeDragStart}
-      />
+      {!readOnly ? (
+        <ActivityDock
+          selectionMode={selectionMode}
+          frameDrawMode={frameDrawMode}
+          onToggleSelection={() => {
+            setFrameDrawMode(false)
+            setSelectionMode((value) => !value)
+          }}
+          onToggleFrameDraw={() => {
+            setSelectionMode(false)
+            setFrameDrawMode((value) => !value)
+          }}
+          onShapeDragStart={onShapeDragStart}
+        />
+      ) : null}
     </div>
   )
 }

@@ -167,6 +167,7 @@ export async function createDocumentSession(
   notePath = '',
   displayTitle = '',
   references: DocRef[] = [],
+  options: { assetUrl?: (path: string) => string } = {},
 ): Promise<DocumentSession> {
   const { storeManager: stores, viewManager: views } = managers()
   setReferenceIndex(references, notePath)
@@ -185,7 +186,7 @@ export async function createDocumentSession(
   const adapter = new MarkdownAdapter(transformer, seedStore.provider)
   const frontmatter = splitFrontmatter(markdown)
   const body = frontmatter.body
-  const imageAssets = await prepareImageAssets(body, notePath, workspace.blobSync)
+  const imageAssets = await prepareImageAssets(body, notePath, workspace.blobSync, options.assetUrl)
 
   const snapshot = await adapter.toDocSnapshot({
     file: body,

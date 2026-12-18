@@ -5,11 +5,18 @@ import {
   flowPathToUrl,
   normalizeEntryName,
   routePathFromParam,
-} from '@custom-notes/shared'
-import { DocumentSkeleton, PromptDialog, StatusDot, type StatusTone } from '@custom-notes/ui'
+} from '@local-notes/shared'
+import { DocumentSkeleton, PromptDialog, StatusDot, type StatusTone } from '@local-notes/ui'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { confirmAction, notice } from '@/modules/feedback'
+import {
+  linkedFlowUrl,
+  linkedGroupsApi,
+  permissionLabel,
+  useLinkedGroupsStore,
+  type LinkedPermission,
+} from '@/modules/folder-import'
 import { GlossaryPanelContainer } from '@/modules/glossary'
 import { ActivityView } from '../components/ActivityView'
 import {
@@ -58,6 +65,18 @@ export function FlowPageContainer() {
   const navigate = useNavigate()
   const params = useParams()
   const path = routePathFromParam(params['*'])
+  const groupId = params.groupId
+  const isLinked = Boolean(groupId)
+  const linkedGroupsLoaded = useLinkedGroupsStore((state) => state.loaded)
+  const linkedGroup = useLinkedGroupsStore((state) =>
+    groupId ? state.groups.find((group) => group.id === groupId) : undefined,
+  )
+  useEffect(() => {
+    if (groupId && !linkedGroupsLoaded) void useLinkedGroupsStore.getState().load()
+  }, [groupId, linkedGroupsLoaded])
+  const linkedPermission: LinkedPermission = linkedGroup?.permission ?? 'readonly'
+  const readOnly = isLinked && linkedPermission === 'readonly'
+  const canManageFiles = !isLinked || linkedPermission === 'full'
   const canvasRef = useRef<ActivityCanvasHandle>(null)
 
   const [loading, setLoading] = useState(true)
@@ -71,6 +90,11 @@ export function FlowPageContainer() {
   const [renameOpen, setRenameOpen] = useState(false)
 
   const pathRef = useRef(path)
+  const readOnlyRef = useRef(readOnly)
+  const loadedIsLinkedRef = useRef(false)
+  const loadedGroupIdRef = useRef<string | undefined>(undefined)
+  const loadedReadOnlyRef = useRef(false)
+  const canManageFilesRef = useRef(canManageFiles)
   const baseHashRef = useRef('')
   const dirtyRef = useRef(false)
   const loadedRef = useRef(false)
@@ -79,9 +103,12 @@ export function FlowPageContainer() {
   const saveFlowRef = useRef<(force?: boolean) => Promise<boolean>>(async () => false)
   const fitTimerRef = useRef<number | undefined>(undefined)
 
-  useEffect(() => {
-    pathRef.current = path
-  }, [path])
+  pathRef.current = path
+  readOnlyRef.current = readOnly
+  if (loadedIsLinkedRef.current === isLinked && loadedGroupIdRef.current === groupId) {
+    loadedReadOnlyRef.current = readOnly
+  }
+  canManageFilesRef.current = canManageFiles
 
   useEffect(() => {
     let disposed = false
@@ -97,6 +124,9 @@ export function FlowPageContainer() {
     setDirty(false)
     dirtyRef.current = false
     loadedRef.current = false
+    loadedIsLinkedRef.current = false
+    loadedGroupIdRef.current = undefined
+    loadedReadOnlyRef.current = false
     baseHashRef.current = ''
 
     const scheduleSave = () => {
@@ -108,29 +138,58 @@ export function FlowPageContainer() {
 
     const saveNow = async (force = false): Promise<boolean> => {
       if (!loadedRef.current || activeToken !== loadToken) return true
+      if (loadedReadOnlyRef.current) {
+        dirtyRef.current = false
+        setDirty(false)
+        return true
+      }
       if (!force && !dirtyRef.current) return true
       if (savingRef.current) return false
       const targetPath = path
+      const startIsLinked = loadedIsLinkedRef.current
+      const startGroupId = loadedGroupIdRef.current
       const snapshot = currentDocument()
       dirtyRef.current = false
       setDirty(false)
       savingRef.current = true
       setSaving(true)
       try {
-        const response = await saveFlowFile(targetPath, snapshot, baseHashRef.current)
-        if (pathRef.current === targetPath) {
-          baseHashRef.current = response.hash
+        let hash: string
+        if (startIsLinked && startGroupId) {
+          const response = await linkedGroupsApi.writeContent(startGroupId, {
+            path: targetPath,
+            flow: snapshot,
+            base_hash: baseHashRef.current,
+          })
+          if (response.kind !== 'flow') throw new Error('文件不是有效的 Flow 文档')
+          hash = response.hash
+        } else {
+          const response = await saveFlowFile(targetPath, snapshot, baseHashRef.current)
+          hash = response.hash
+        }
+        const active =
+          pathRef.current === targetPath &&
+          loadedIsLinkedRef.current === startIsLinked &&
+          loadedGroupIdRef.current === startGroupId
+        if (active) {
+          baseHashRef.current = hash
           setHasSaved(true)
           setError('')
         }
         savingRef.current = false
         setSaving(false)
-        if (dirtyRef.current && pathRef.current === targetPath) scheduleSave()
+        if (dirtyRef.current && active) {
+          scheduleSave()
+        }
         return true
       } catch (err) {
         savingRef.current = false
         setSaving(false)
-        if (pathRef.current === targetPath) {
+        if (
+          pathRef.current === targetPath &&
+          loadedIsLinkedRef.current === startIsLinked &&
+          loadedGroupIdRef.current === startGroupId
+        ) {
           dirtyRef.current = true
           setDirty(true)
           setError(err instanceof Error ? err.message : '保存 Flow 失败')
@@ -147,7 +206,17 @@ export function FlowPageContainer() {
         return
       }
       try {
-        const response = await fetchFlowFile(path)
+        let response: {
+          flow: FlowDocument
+          hash: string
+        }
+        if (isLinked && groupId) {
+          const linked = await linkedGroupsApi.readFile(groupId, path)
+          if (linked.kind !== 'flow') throw new Error('文件不是有效的 Flow 文档')
+          response = { flow: linked.flow, hash: linked.hash }
+        } else {
+          response = await fetchFlowFile(path)
+        }
         if (disposed || activeToken !== loadToken) return
         const flow = response.flow
         if (flow.kind !== FLOW_KIND) {
@@ -157,6 +226,9 @@ export function FlowPageContainer() {
           throw new Error(`不支持的 Flow 版本：${flow.schemaVersion}`)
         }
         baseHashRef.current = response.hash
+        loadedIsLinkedRef.current = isLinked
+        loadedGroupIdRef.current = groupId
+        loadedReadOnlyRef.current = readOnlyRef.current
         const repaired = useActivityStore.getState().hydrate({
           frames: flow.frames,
           nodes: flow.nodes,
@@ -173,11 +245,12 @@ export function FlowPageContainer() {
         unsubscribe = useActivityStore.subscribe((state, previous) => {
           if (disposed || !loadedRef.current) return
           if (state.version === previous.version) return
+          if (loadedReadOnlyRef.current) return
           dirtyRef.current = true
           setDirty(true)
           scheduleSave()
         })
-        if (repaired) {
+        if (repaired && !loadedReadOnlyRef.current) {
           dirtyRef.current = true
           setDirty(true)
           scheduleSave()
@@ -185,6 +258,9 @@ export function FlowPageContainer() {
       } catch (err) {
         if (disposed || activeToken !== loadToken) return
         loadedRef.current = false
+        loadedIsLinkedRef.current = false
+        loadedGroupIdRef.current = undefined
+        loadedReadOnlyRef.current = false
         setLoading(false)
         setLoaded(false)
         setError(err instanceof Error ? err.message : '加载 Flow 失败')
@@ -205,7 +281,7 @@ export function FlowPageContainer() {
       disposed = true
       activeToken = Symbol()
     }
-  }, [path])
+  }, [path, groupId, isLinked])
 
   function showDiagnostic(message: string) {
     setDiagnostics(message)
@@ -214,22 +290,41 @@ export function FlowPageContainer() {
   async function saveExport(markdown: string): Promise<boolean> {
     const target = exportTarget(path)
     try {
-      let exists = false
-      try {
-        await api.get<{ hash: string }>(`/files/content?path=${encodeURIComponent(target)}`)
-        exists = true
-      } catch {
-        // Missing export file: create below.
-      }
-      if (!exists) {
+      if (isLinked && groupId) {
         try {
-          await api.post('/files', { path: target, content: markdown })
+          const existing = await linkedGroupsApi.readFile(groupId, target)
+          if (existing.kind !== 'markdown') throw new Error('导出目标不是 Markdown 文档')
+          await linkedGroupsApi.writeContent(groupId, {
+            path: target,
+            content: markdown,
+            base_hash: existing.hash,
+          })
         } catch {
-          // Concurrent export may have created it; PUT still applies.
+          try {
+            await linkedGroupsApi.createFile(groupId, target, markdown)
+          } catch {
+            await linkedGroupsApi.writeContent(groupId, { path: target, content: markdown })
+          }
         }
+        await useLinkedGroupsStore.getState().refreshGroup(groupId)
+      } else {
+        let exists = false
+        try {
+          await api.get<{ hash: string }>(`/files/content?path=${encodeURIComponent(target)}`)
+          exists = true
+        } catch {
+          // Missing export file: create below.
+        }
+        if (!exists) {
+          try {
+            await api.post('/files', { path: target, content: markdown })
+          } catch {
+            // Concurrent export may have created it; PUT still applies.
+          }
+        }
+        await api.put('/files/content', { path: target, content: markdown })
+        notifyTreeRefresh()
       }
-      await api.put('/files/content', { path: target, content: markdown })
-      notifyTreeRefresh()
       notice.success(`已导出到 ${target}`)
       return true
     } catch (err) {
@@ -239,6 +334,7 @@ export function FlowPageContainer() {
   }
 
   async function confirmRename(value: string) {
+    if (!canManageFilesRef.current) return
     setRenameOpen(false)
     const normalized = normalizeEntryName(value, 'flow')
     if (normalized.error) {
@@ -252,17 +348,26 @@ export function FlowPageContainer() {
     const saved = await saveFlowRef.current(true)
     if (!saved) return
     try {
-      await renameFlowFile(path, target)
-      dirtyRef.current = false
-      loadedRef.current = false
-      notifyTreeRefresh()
-      navigate(flowPathToUrl(target))
+      if (isLinked && groupId) {
+        await linkedGroupsApi.renameFile(groupId, path, target)
+        await useLinkedGroupsStore.getState().refreshGroup(groupId)
+        dirtyRef.current = false
+        loadedRef.current = false
+        navigate(linkedFlowUrl(groupId, target))
+      } else {
+        await renameFlowFile(path, target)
+        dirtyRef.current = false
+        loadedRef.current = false
+        notifyTreeRefresh()
+        navigate(flowPathToUrl(target))
+      }
     } catch (err) {
       notice.error(err instanceof Error ? err.message : '重命名失败')
     }
   }
 
   async function deleteCurrent() {
+    if (!canManageFilesRef.current) return
     const confirmed = await confirmAction({
       title: '删除流程',
       message: `删除流程 ${flowDisplayName(path.split('/').pop() ?? '')}？只删除流程文件，不影响 Markdown 文档。`,
@@ -271,11 +376,16 @@ export function FlowPageContainer() {
     })
     if (!confirmed) return
     try {
-      await deleteFlowFile(path)
+      if (isLinked && groupId) {
+        await linkedGroupsApi.deleteFile(groupId, path)
+        await useLinkedGroupsStore.getState().refreshGroup(groupId)
+      } else {
+        await deleteFlowFile(path)
+        notifyTreeRefresh()
+      }
       dirtyRef.current = false
       loadedRef.current = false
       window.clearTimeout(saveTimerRef.current)
-      notifyTreeRefresh()
       navigate('/doc')
     } catch (err) {
       notice.error(err instanceof Error ? err.message : '删除失败')
@@ -310,15 +420,24 @@ export function FlowPageContainer() {
           <span className="doc-title" title={title}>
             {title}
           </span>
+          {isLinked ? (
+            <span className={`linked-permission-badge is-${linkedPermission} flow-linked-badge`}>
+              {permissionLabel(linkedPermission)}
+            </span>
+          ) : null}
           <StatusDot tone={tone} className="doc-status-dot" title={statusLabel} />
         </div>
         <div className="flow-topbar-actions">
-          <button type="button" className="flow-topbar-button" onClick={() => setRenameOpen(true)}>
-            重命名
-          </button>
-          <button type="button" className="flow-topbar-button danger" onClick={() => void deleteCurrent()}>
-            删除
-          </button>
+          {canManageFiles ? (
+            <>
+              <button type="button" className="flow-topbar-button" onClick={() => setRenameOpen(true)}>
+                重命名
+              </button>
+              <button type="button" className="flow-topbar-button danger" onClick={() => void deleteCurrent()}>
+                删除
+              </button>
+            </>
+          ) : null}
         </div>
       </header>
 
@@ -342,12 +461,17 @@ export function FlowPageContainer() {
               canvas={
                 <ActivityCanvasContainer
                   ref={canvasRef}
+                  readOnly={readOnly}
                   exportTitle={title}
-                  onExport={async (markdown) => {
-                    const ok = await saveExport(markdown)
-                    showDiagnostic(ok ? '' : '导出失败，请检查 Vault 权限或导出路径')
-                    return ok
-                  }}
+                  onExport={
+                    !isLinked || linkedPermission === 'full'
+                      ? async (markdown) => {
+                          const ok = await saveExport(markdown)
+                          showDiagnostic(ok ? '' : '导出失败，请检查 Vault 权限或导出路径')
+                          return ok
+                        }
+                      : undefined
+                  }
                 />
               }
               glossary={<GlossaryPanelContainer />}

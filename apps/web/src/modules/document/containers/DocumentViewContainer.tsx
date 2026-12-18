@@ -3,11 +3,11 @@ import {
   docPathToUrl,
   normalizeEntryName,
   routePathFromParam,
-} from '@custom-notes/shared'
+} from '@local-notes/shared'
 import type { EditorHandle, OutlinePosition } from '@/modules/editor'
-import type { OutlineItem } from '@custom-notes/editor'
-import { extractOutline, setFrontmatterTitle, splitFrontmatter } from '@custom-notes/editor'
-import { DocumentSkeleton, PromptDialog } from '@custom-notes/ui'
+import type { OutlineItem } from '@local-notes/editor'
+import { extractOutline, setFrontmatterTitle, splitFrontmatter } from '@local-notes/editor'
+import { DocumentSkeleton, PromptDialog } from '@local-notes/ui'
 import {
   lazy,
   Suspense,
@@ -20,6 +20,12 @@ import {
 } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { confirmAction, notice as toast } from '@/modules/feedback'
+import {
+  linkedDocUrl,
+  linkedGroupsApi,
+  useLinkedGroupsStore,
+  type LinkedPermission,
+} from '@/modules/folder-import'
 import { useEventsStore } from '@/modules/realtime'
 import { useSettingsStore } from '@/modules/settings'
 import { useTreeStore } from '@/modules/tree'
@@ -63,7 +69,21 @@ export function DocumentViewContainer() {
   const workspace = useWorkspaceShell()
   const [searchParams] = useSearchParams()
   const path = routePathFromParam(params['*'])
+  const groupId = params.groupId
+  const isLinked = Boolean(groupId)
   const title = path.split('/').pop() ?? ''
+
+  const linkedGroupsLoaded = useLinkedGroupsStore((state) => state.loaded)
+  const linkedGroup = useLinkedGroupsStore((state) =>
+    groupId ? state.groups.find((group) => group.id === groupId) : undefined,
+  )
+  useEffect(() => {
+    if (groupId && !linkedGroupsLoaded) void useLinkedGroupsStore.getState().load()
+  }, [groupId, linkedGroupsLoaded])
+  const linkedPermission: LinkedPermission = linkedGroup?.permission ?? 'readonly'
+  const canEditContent = !isLinked || linkedPermission === 'edit' || linkedPermission === 'full'
+  const readOnly = !canEditContent
+  const canManageFiles = !isLinked || linkedPermission === 'full'
 
   const lineParam = useMemo(() => {
     const raw = searchParams.get('line')
@@ -100,6 +120,10 @@ export function DocumentViewContainer() {
   const conflictRef = useRef(false)
   const viewRef = useRef<ViewMode>('document')
   const pathRef = useRef(path)
+  const readOnlyRef = useRef(readOnly)
+  const loadedIsLinkedRef = useRef(false)
+  const loadedGroupIdRef = useRef<string | undefined>(undefined)
+  const loadedReadOnlyRef = useRef(false)
   const loadedPathRef = useRef('')
   const ignoreSelfSaveUntilRef = useRef(0)
   const editSeqRef = useRef(0)
@@ -124,6 +148,10 @@ export function DocumentViewContainer() {
   }
 
   pathRef.current = path
+  readOnlyRef.current = readOnly
+  if (loadedIsLinkedRef.current === isLinked && loadedGroupIdRef.current === groupId) {
+    loadedReadOnlyRef.current = readOnly
+  }
   loadingRef.current = loading
   conflictRef.current = conflict
   viewRef.current = view
@@ -171,6 +199,12 @@ export function DocumentViewContainer() {
 
   async function loadDocumentMeta(targetPath = path) {
     if (!targetPath) {
+      setWarnings([])
+      setAttachments([])
+      setAssetsPath('')
+      return
+    }
+    if (isLinked) {
       setWarnings([])
       setAttachments([])
       setAssetsPath('')
@@ -313,10 +347,13 @@ export function DocumentViewContainer() {
   async function loadDoc(targetPath = path) {
     outlineLockIdRef.current = null
     const previousPath = loadedPathRef.current
-    if (previousPath && previousPath !== targetPath) {
+    const scopeChanged =
+      loadedIsLinkedRef.current !== isLinked || loadedGroupIdRef.current !== groupId
+    if (previousPath && (previousPath !== targetPath || scopeChanged)) {
       autosaveRef.current?.pause()
       if (dirtyRef.current && !conflictRef.current) {
-        // Best-effort flush of the previous document before switching away.
+        // Flush the previous document against its own scope (group/vault)
+        // before switching to another path or reference group.
         await saveRef.current(false, true, true)
       }
       autosaveRef.current?.clear()
@@ -326,6 +363,9 @@ export function DocumentViewContainer() {
     if (!targetPath) {
       autosaveRef.current?.clear()
       loadedPathRef.current = ''
+      loadedIsLinkedRef.current = false
+      loadedGroupIdRef.current = undefined
+      loadedReadOnlyRef.current = false
       editSeqRef.current = 0
       contentRef.current = ''
       savedContentRef.current = ''
@@ -352,14 +392,30 @@ export function DocumentViewContainer() {
     setEditing(false)
     let success = false
     try {
-      const data = await api.get<FileContent>(
-        `/files/content?path=${encodeURIComponent(targetPath)}`,
-      )
+      let data: FileContent
+      if (isLinked && groupId) {
+        const linked = await linkedGroupsApi.readFile(groupId, targetPath)
+        if (linked.kind !== 'markdown') throw new Error('文件不是 Markdown 文档')
+        data = {
+          path: linked.path,
+          content: linked.content,
+          mtime_ns: linked.mtime_ns,
+          size: linked.size,
+          hash: linked.hash,
+        }
+      } else {
+        data = await api.get<FileContent>(
+          `/files/content?path=${encodeURIComponent(targetPath)}`,
+        )
+      }
       if (token !== loadTokenRef.current) return
       contentRef.current = data.content
       savedContentRef.current = data.content
       baseHashRef.current = data.hash
       loadedPathRef.current = targetPath
+      loadedIsLinkedRef.current = isLinked
+      loadedGroupIdRef.current = groupId
+      loadedReadOnlyRef.current = readOnlyRef.current
       editSeqRef.current = 0
       dirtyRef.current = false
       autosaveRef.current?.clear()
@@ -375,6 +431,9 @@ export function DocumentViewContainer() {
       savedContentRef.current = ''
       baseHashRef.current = ''
       loadedPathRef.current = ''
+      loadedIsLinkedRef.current = false
+      loadedGroupIdRef.current = undefined
+      loadedReadOnlyRef.current = false
       editSeqRef.current = 0
       dirtyRef.current = false
       autosaveRef.current?.clear()
@@ -399,6 +458,9 @@ export function DocumentViewContainer() {
     if (savingRef.current && savePromiseRef.current) {
       await savePromiseRef.current
     }
+    if (loadedReadOnlyRef.current) return 'skipped'
+    const startIsLinked = loadedIsLinkedRef.current
+    const startGroupId = loadedGroupIdRef.current
     const currentPath = loadedPathRef.current
     if (!currentPath) return 'skipped'
     if (conflictRef.current && !force) {
@@ -429,7 +491,7 @@ export function DocumentViewContainer() {
       setSaving(true)
       setError('')
     }
-    const payload: Record<string, string> = {
+    const payload: { path: string; content: string; base_hash?: string } = {
       path: currentPath,
       content: contentToSave,
     }
@@ -439,10 +501,26 @@ export function DocumentViewContainer() {
 
     const task = (async (): Promise<AutosaveOutcome> => {
       try {
-        const data = await api.put<FileContent>('/files/content', payload)
+        let data: FileContent
+        if (startIsLinked && startGroupId) {
+          const linked = await linkedGroupsApi.writeContent(startGroupId, payload)
+          if (linked.kind !== 'markdown') throw new Error('文件不是 Markdown 文档')
+          data = {
+            path: linked.path,
+            content: linked.content,
+            mtime_ns: linked.mtime_ns,
+            size: linked.size,
+            hash: linked.hash,
+          }
+        } else {
+          data = await api.put<FileContent>('/files/content', payload)
+        }
         ignoreSelfSaveUntilRef.current = Date.now() + 2000
         const active =
-          loadedPathRef.current === currentPath && pathRef.current === currentPath
+          loadedPathRef.current === currentPath &&
+          pathRef.current === currentPath &&
+          loadedGroupIdRef.current === startGroupId &&
+          loadedIsLinkedRef.current === startIsLinked
         if (active) {
           const stillDirty =
             editSeqRef.current !== seqAtStart || contentRef.current !== contentToSave
@@ -477,7 +555,10 @@ export function DocumentViewContainer() {
       } catch (err) {
         const message = err instanceof Error ? err.message : '保存失败'
         const active =
-          loadedPathRef.current === currentPath && pathRef.current === currentPath
+          loadedPathRef.current === currentPath &&
+          pathRef.current === currentPath &&
+          loadedGroupIdRef.current === startGroupId &&
+          loadedIsLinkedRef.current === startIsLinked
         if (!force && message.includes('changed on disk')) {
           if (active) {
             conflictRef.current = true
@@ -517,11 +598,13 @@ export function DocumentViewContainer() {
   }
 
   function onBlockSuiteUpdate(markdown: string) {
+    if (readOnlyRef.current) return
     updateContent(markdown)
     scheduleMetaRefresh()
   }
 
   function onEditorChange() {
+    if (readOnlyRef.current) return
     editSeqRef.current += 1
     if (!editingRef.current) {
       editingRef.current = true
@@ -531,6 +614,7 @@ export function DocumentViewContainer() {
   }
 
   function onSourceChange(next: string) {
+    if (readOnlyRef.current) return
     updateContent(next)
     editSeqRef.current += 1
     autosaveRef.current?.markDirty()
@@ -538,6 +622,7 @@ export function DocumentViewContainer() {
   }
 
   function onEditorEdit() {
+    if (readOnlyRef.current) return
     if (!editingRef.current) {
       editingRef.current = true
       setEditing(true)
@@ -569,6 +654,10 @@ export function DocumentViewContainer() {
     if (!mode || !path) return
 
     if (mode === 'title') {
+      if (readOnlyRef.current) {
+        setPrompt(null)
+        return
+      }
       setPrompt(null)
       const next = value.trim()
       if (!next || next === displayTitle) return
@@ -577,6 +666,7 @@ export function DocumentViewContainer() {
       return
     }
 
+    if (!canManageFiles) return
     const normalized = normalizeEntryName(value, 'doc')
     if (normalized.error) {
       toast.error(normalized.error)
@@ -592,16 +682,22 @@ export function DocumentViewContainer() {
     setPrompt(null)
 
     try {
-      await api.post('/files/rename', { from: path, to: target })
-      await useTreeStore.getState().refresh()
-      navigate(docPathToUrl(target))
+      if (isLinked && groupId) {
+        await linkedGroupsApi.renameFile(groupId, path, target)
+        await useLinkedGroupsStore.getState().refreshGroup(groupId)
+        navigate(linkedDocUrl(groupId, target))
+      } else {
+        await api.post('/files/rename', { from: path, to: target })
+        await useTreeStore.getState().refresh()
+        navigate(docPathToUrl(target))
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '重命名失败')
     }
   }
 
   async function deleteCurrent() {
-    if (!path) return
+    if (!path || !canManageFiles) return
     const confirmed = await confirmAction({
       title: '删除文档',
       message: `删除 ${path.split('/').pop() ?? path}？此操作不可撤销。`,
@@ -611,15 +707,22 @@ export function DocumentViewContainer() {
     if (!confirmed) return
 
     try {
-      await api.del(`/files?path=${encodeURIComponent(path)}`)
-      await useTreeStore.getState().refresh()
-      navigate('/doc')
+      if (isLinked && groupId) {
+        await linkedGroupsApi.deleteFile(groupId, path)
+        await useLinkedGroupsStore.getState().refreshGroup(groupId)
+        navigate('/doc')
+      } else {
+        await api.del(`/files?path=${encodeURIComponent(path)}`)
+        await useTreeStore.getState().refresh()
+        navigate('/doc')
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除失败')
     }
   }
 
   function changeView(next: ViewMode) {
+    if (isLinked && next === 'graph') return
     viewRef.current = next
     setView(next)
     if (next === 'document') {
@@ -689,7 +792,14 @@ export function DocumentViewContainer() {
     }
     return () => window.clearTimeout(loadDelayRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path])
+  }, [path, groupId])
+
+  useEffect(() => {
+    if (isLinked && viewRef.current === 'graph') {
+      viewRef.current = 'document'
+      setView('document')
+    }
+  }, [isLinked])
 
   useEffect(() => {
     autosaveRef.current?.configure({
@@ -711,6 +821,7 @@ export function DocumentViewContainer() {
   const version = useEventsStore((state) => state.version)
   const lastEvent = useEventsStore((state) => state.lastEvent)
   useEffect(() => {
+    if (isLinked) return
     if (!lastEvent || lastEvent.type !== 'file.changed' || lastEvent.path !== path) return
     // Our own save also triggers the watcher; never reload the editor for it.
     if (Date.now() < ignoreSelfSaveUntilRef.current) return
@@ -811,12 +922,15 @@ export function DocumentViewContainer() {
         }
       >
         <BlockSuiteEditorContainer
-          key={path}
+          key={`${groupId ?? 'vault'}:${path}`}
           ref={editorRef}
           markdown={content}
           path={path}
           title={displayTitle}
-          autofocus
+          readOnly={readOnly}
+          linkedGroupId={groupId}
+          allowAssetUpload={canManageFiles}
+          autofocus={!readOnly}
           onReady={openEditorReady}
           onEdit={onEditorEdit}
           onChange={onEditorChange}
@@ -825,8 +939,8 @@ export function DocumentViewContainer() {
       </Suspense>
     )
   } else if (view === 'source') {
-    body = <SourceEditor value={content} onChange={onSourceChange} />
-  } else if (view === 'graph') {
+    body = <SourceEditor value={content} onChange={onSourceChange} readOnly={readOnly} />
+  } else if (view === 'graph' && !isLinked) {
     body = (
       <Suspense fallback={null}>
         <GraphCanvasContainer scope="local" path={path} depth={0} />
@@ -848,7 +962,11 @@ export function DocumentViewContainer() {
             conflict={conflict}
             hasSaved={hasSaved}
             canDownload={Boolean(path)}
-            hasAttachments={attachments.some((item) => item.referenced)}
+            hasAttachments={!isLinked && attachments.some((item) => item.referenced)}
+            canEditTitle={canEditContent}
+            canRename={canManageFiles}
+            canDelete={canManageFiles}
+            showGraph={!isLinked}
             onChangeView={changeView}
             onEditTitle={() => setPrompt('title')}
             onDownload={() => void downloadCurrent()}

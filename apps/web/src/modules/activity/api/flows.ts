@@ -1,4 +1,4 @@
-import { api } from '@custom-notes/shared'
+import { api } from '@local-notes/shared'
 import type { FlowSnapshot } from '../store/activityStore'
 
 export interface FlowDocument extends FlowSnapshot {
@@ -14,7 +14,7 @@ export interface FlowFileResponse {
   mtime_ns: number
 }
 
-export const FLOW_KIND = 'custom-notes.flow'
+export const FLOW_KIND = 'local-notes.flow'
 export const FLOW_SCHEMA_VERSION = 1
 
 export async function fetchFlowFile(path: string): Promise<FlowFileResponse> {

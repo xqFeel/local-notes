@@ -13,6 +13,7 @@ import {
 export interface ActivityNodeViewProps {
   data: ActivityNode
   selected?: boolean
+  readOnly?: boolean
   onRename: (label: string) => void
   termOpen?: boolean
   onToggleTerm?: (anchor: HTMLElement) => void
@@ -49,6 +50,7 @@ const DETAIL_ROWS: Array<{
 export function ActivityNodeView({
   data,
   selected = false,
+  readOnly = false,
   onRename,
   termOpen = false,
   onToggleTerm,
@@ -71,7 +73,7 @@ export function ActivityNodeView({
   }, [editing])
 
   function startEditing() {
-    if (editing) return
+    if (editing || readOnly) return
     setDraft(data.label)
     setEditing(true)
   }
@@ -113,7 +115,7 @@ export function ActivityNodeView({
       }}
       onDoubleClick={(event) => {
         event.stopPropagation()
-        startEditing()
+        if (!readOnly) startEditing()
       }}
     >
       <Handle id="connect-top" type="source" position={Position.Top} className="connect-handle" />

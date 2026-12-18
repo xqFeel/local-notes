@@ -7,16 +7,26 @@ import {
   isFlowFileName,
   normalizeEntryName,
   routePathFromParam,
-} from '@custom-notes/shared'
-import { PromptDialog } from '@custom-notes/ui'
+} from '@local-notes/shared'
+import { PromptDialog } from '@local-notes/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { confirmAction, notice } from '@/modules/feedback'
 import { FlowCreationDialogContainer } from '@/modules/flow-templates'
+import {
+  linkedDocUrl,
+  linkedFlowUrl,
+  linkedGroupsApi,
+  useLinkedGroupsStore,
+  type LinkedGroup,
+  type LinkedPermission,
+} from '@/modules/folder-import'
 import { useEventsStore } from '@/modules/realtime'
 import { FileTreeView } from '../components/FileTreeView'
 import { MoveDialog, type MoveDirectoryOption } from '../components/MoveDialog'
+import { PermissionDialog } from '../components/PermissionDialog'
+import { LinkedGroupSectionContainer } from './LinkedGroupSectionContainer'
 import { TreeNodeContainer } from './TreeNodeContainer'
 import type { TreeNode } from '../model/types'
 import { ROOT_DROP_TARGET, useTreeDragStore, type TreeDragItem } from '../store/treeDragStore'
@@ -28,6 +38,17 @@ type CreateKind = 'folder' | 'doc'
 interface CreateDialog {
   kind: CreateKind
   base: string
+  groupId?: string
+}
+
+interface FlowDialogState {
+  baseDir: string
+  groupId?: string
+}
+
+interface MoveNodeState {
+  node: TreeNode
+  groupId?: string
 }
 
 function parentPath(path: string): string {
@@ -60,8 +81,8 @@ function collectDirectories(nodes: TreeNode[], out: MoveDirectoryOption[] = []):
   return out
 }
 
-function toDragItem(node: TreeNode): TreeDragItem {
-  return { path: node.path, name: node.name, type: node.type, fileKind: node.fileKind }
+function toDragItem(node: TreeNode, groupId?: string): TreeDragItem {
+  return { path: node.path, name: node.name, type: node.type, fileKind: node.fileKind, groupId }
 }
 
 /** Container for the sidebar file tree: data loading, creation, selection and move. */
@@ -70,6 +91,8 @@ export function FileTreeContainer() {
   const location = useLocation()
   const params = useParams()
   const currentPath = routePathFromParam(params['*'])
+  const isLinkedRoute = location.pathname.startsWith('/linked/')
+  const routeGroupId = isLinkedRoute ? params.groupId : undefined
 
   const nodes = useTreeStore((state) => state.nodes)
   const loading = useTreeStore((state) => state.loading)
@@ -77,22 +100,39 @@ export function FileTreeContainer() {
   const error = useTreeStore((state) => state.error)
   const load = useTreeStore((state) => state.load)
   const refresh = useTreeStore((state) => state.refresh)
+
+  const groups = useLinkedGroupsStore((state) => state.groups)
+  const trees = useLinkedGroupsStore((state) => state.trees)
+  const groupsLoaded = useLinkedGroupsStore((state) => state.loaded)
+  const groupsError = useLinkedGroupsStore((state) => state.error)
+  const loadGroups = useLinkedGroupsStore((state) => state.load)
+
   const dragging = useTreeDragStore((state) => state.dragging)
   const rootDropActive = useTreeDragStore((state) => state.target === ROOT_DROP_TARGET)
-  const canDropRoot = Boolean(dragging && parentPath(dragging.path) !== '')
+  const canDropRoot = Boolean(dragging && !dragging.groupId && parentPath(dragging.path) !== '')
 
   const version = useEventsStore((state) => state.version)
   const lastEvent = useEventsStore((state) => state.lastEvent)
 
   const [dialog, setDialog] = useState<CreateDialog | null>(null)
-  const [flowDialog, setFlowDialog] = useState<{ baseDir: string } | null>(null)
-  const [moveNodeState, setMoveNodeState] = useState<TreeNode | null>(null)
+  const [flowDialog, setFlowDialog] = useState<FlowDialogState | null>(null)
+  const [moveNodeState, setMoveNodeState] = useState<MoveNodeState | null>(null)
   const [initialName, setInitialName] = useState('')
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
+  const [permissionState, setPermissionState] = useState<{
+    group: LinkedGroup
+    busy: boolean
+    error: string
+  } | null>(null)
   const refreshTimer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
     if (!loaded) void load()
   }, [loaded, load])
+
+  useEffect(() => {
+    if (!groupsLoaded) void loadGroups()
+  }, [groupsLoaded, loadGroups])
 
   useEffect(() => {
     const type = lastEvent?.type
@@ -112,19 +152,19 @@ export function FileTreeContainer() {
     return () => window.removeEventListener(APP_EVENT.treeRefresh, handleRefresh)
   }, [refresh])
 
-  const openCreate = useCallback((kind: CreateKind, node?: TreeNode) => {
+  const openCreate = useCallback((kind: CreateKind, node?: TreeNode, groupId?: string) => {
     const base = node ? (node.type === 'dir' ? node.path : parentPath(node.path)) : ''
-    setDialog({ kind, base })
+    setDialog({ kind, base, groupId })
     setInitialName(defaultName(kind))
   }, [])
 
-  const openCreateFlow = useCallback((node?: TreeNode) => {
+  const openCreateFlow = useCallback((node?: TreeNode, groupId?: string) => {
     const base = node ? (node.type === 'dir' ? node.path : parentPath(node.path)) : ''
-    setFlowDialog({ baseDir: base })
+    setFlowDialog({ baseDir: base, groupId })
   }, [])
 
-  const openMoveRequest = useCallback((node: TreeNode) => {
-    setMoveNodeState(node)
+  const openMoveRequest = useCallback((node: TreeNode, groupId?: string) => {
+    setMoveNodeState({ node, groupId })
   }, [])
 
   useEffect(() => {
@@ -141,22 +181,18 @@ export function FileTreeContainer() {
     }
   }, [openCreate, openCreateFlow])
 
-  function navigateTo(path: string) {
-    navigate(docPathToUrl(path))
-  }
-
   const onSelect = useCallback(
-    (node: TreeNode) => {
+    (node: TreeNode, groupId?: string) => {
       if (node.type !== 'file') return
       if (node.fileKind === 'flow' || isFlowFileName(node.name)) {
-        navigate(flowPathToUrl(node.path))
+        navigate(groupId ? linkedFlowUrl(groupId, node.path) : flowPathToUrl(node.path))
         return
       }
       if (node.is_markdown === false) {
         notice.error('当前阶段只支持编辑 Markdown 文档和流程文件。')
         return
       }
-      navigate(docPathToUrl(node.path))
+      navigate(groupId ? linkedDocUrl(groupId, node.path) : docPathToUrl(node.path))
     },
     [navigate],
   )
@@ -173,16 +209,26 @@ export function FileTreeContainer() {
     (target: TreeNode) => openCreateFlow(target),
     [openCreateFlow],
   )
+  const handleMoveRequestFor = useCallback(
+    (node: TreeNode) => openMoveRequest(node),
+    [openMoveRequest],
+  )
 
   const moveNode = useCallback(
     async (item: TreeDragItem, targetDir: string, skipConfirm = false) => {
+      const groupId = item.groupId
+      const isLinked = Boolean(groupId)
       const from = item.path
       const to = joinPath(targetDir, item.name)
       if (!isValidMoveTarget(targetDir, item)) return
       const flowItem =
         item.type === 'file' && (item.fileKind === 'flow' || isFlowFileName(item.name))
       const label = flowItem ? flowDisplayName(item.name) : item.name
-      const targetLabel = targetDir ? `“${targetDir}”` : '根目录'
+      const targetLabel = targetDir
+        ? `“${targetDir}”`
+        : isLinked
+          ? '引用组根目录'
+          : '根目录'
       if (!skipConfirm) {
         const confirmed = await confirmAction({
           title: '移动',
@@ -195,25 +241,48 @@ export function FileTreeContainer() {
         if (!confirmed) return
       }
       try {
-        if (item.type === 'dir') {
+        if (isLinked && groupId) {
+          if (item.type === 'dir') {
+            await linkedGroupsApi.renameFolder(groupId, from, to)
+          } else {
+            await linkedGroupsApi.renameFile(groupId, from, to)
+          }
+          await useLinkedGroupsStore.getState().refreshGroup(groupId)
+        } else if (item.type === 'dir') {
           await api.post('/folders/rename', { from, to })
+          await refresh()
         } else if (flowItem) {
           await api.post('/flows/rename', { from, to })
+          await refresh()
         } else {
           await api.post('/files/rename', { from, to })
+          await refresh()
         }
-        await refresh()
-        const routeFor = location.pathname.startsWith('/flow') ? flowPathToUrl : docPathToUrl
+
+        const routeGroupId = location.pathname.startsWith('/linked/') ? params.groupId : undefined
+        const sameScope = isLinked ? routeGroupId === groupId : routeGroupId === undefined
+        if (!sameScope) return
+        const linkedMatch = /^\/linked\/[^/]+\/(flow|doc)(?:\/|$)/.exec(location.pathname)
+        const routePathFor = (targetPath: string) => {
+          if (isLinked && groupId) {
+            return linkedMatch?.[1] === 'flow'
+              ? linkedFlowUrl(groupId, targetPath)
+              : linkedDocUrl(groupId, targetPath)
+          }
+          return location.pathname.startsWith('/flow')
+            ? flowPathToUrl(targetPath)
+            : docPathToUrl(targetPath)
+        }
         if (currentPath === from) {
-          navigate(routeFor(to))
+          navigate(routePathFor(to))
         } else if (item.type === 'dir' && currentPath.startsWith(`${from}/`)) {
-          navigate(routeFor(to + currentPath.slice(from.length)))
+          navigate(routePathFor(to + currentPath.slice(from.length)))
         }
       } catch (moveError) {
         notice.error(moveError instanceof Error ? moveError.message : '移动失败')
       }
     },
-    [currentPath, location.pathname, navigate, refresh],
+    [currentPath, location.pathname, navigate, params.groupId, refresh],
   )
 
   const handleMoveDrop = useCallback(
@@ -223,19 +292,32 @@ export function FileTreeContainer() {
     [moveNode],
   )
 
+  const sourceNodesForMove = moveNodeState
+    ? moveNodeState.groupId
+      ? trees[moveNodeState.groupId]?.nodes ?? []
+      : nodes
+    : []
   const moveDialogOptions = moveNodeState
     ? [
-        ...(parentPath(moveNodeState.path) !== ''
-          ? [{ path: '', label: '根目录' } satisfies MoveDirectoryOption]
+        ...(parentPath(moveNodeState.node.path) !== ''
+          ? [
+              {
+                path: '',
+                label: moveNodeState.groupId ? '引用组根目录' : '根目录',
+              } satisfies MoveDirectoryOption,
+            ]
           : []),
-        ...collectDirectories(nodes).filter((option) =>
-          isValidMoveTarget(option.path, toDragItem(moveNodeState)),
+        ...collectDirectories(sourceNodesForMove as TreeNode[]).filter((option) =>
+          isValidMoveTarget(
+            option.path,
+            toDragItem(moveNodeState.node, moveNodeState.groupId),
+          ),
         ),
       ]
     : []
 
   function onRootDragOver(event: DragEvent<HTMLDivElement>) {
-    if (!dragging) return
+    if (!dragging || dragging.groupId) return
     if (parentPath(dragging.path) === '') return
     event.preventDefault()
     event.stopPropagation()
@@ -253,7 +335,7 @@ export function FileTreeContainer() {
   }
 
   function onRootDrop(event: DragEvent<HTMLDivElement>) {
-    if (!dragging) return
+    if (!dragging || dragging.groupId) return
     event.preventDefault()
     event.stopPropagation()
     const item = dragging
@@ -275,6 +357,18 @@ export function FileTreeContainer() {
     setDialog(null)
 
     try {
+      if (current.groupId) {
+        const groupId = current.groupId
+        if (current.kind === 'folder') {
+          await linkedGroupsApi.createFolder(groupId, path)
+          await useLinkedGroupsStore.getState().refreshGroup(groupId)
+          return
+        }
+        await linkedGroupsApi.createFile(groupId, path, '')
+        await useLinkedGroupsStore.getState().refreshGroup(groupId)
+        navigate(linkedDocUrl(groupId, path))
+        return
+      }
       if (current.kind === 'folder') {
         await api.post('/folders', { path })
         await refresh()
@@ -282,37 +376,134 @@ export function FileTreeContainer() {
       }
       await api.post('/files', { path, content: '' })
       await refresh()
-      navigateTo(path)
+      navigate(docPathToUrl(path))
     } catch (createError) {
       notice.error(createError instanceof Error ? createError.message : '创建失败')
     }
   }
 
+  async function confirmPermission(permission: LinkedPermission) {
+    const state = permissionState
+    if (!state) return
+    setPermissionState({ ...state, busy: true, error: '' })
+    try {
+      await useLinkedGroupsStore.getState().updatePermission(state.group.id, permission)
+      notice.success('已更新引用组权限')
+      setPermissionState(null)
+    } catch (error) {
+      setPermissionState({
+        ...state,
+        busy: false,
+        error: error instanceof Error ? error.message : '修改权限失败',
+      })
+    }
+  }
+
+  async function removeGroup(group: LinkedGroup) {
+    const confirmed = await confirmAction({
+      title: '移除引用组',
+      message: `移除对“${group.path}”的引用？只删除引用记录，不会删除外部文件夹及其内容。`,
+      confirmText: '移除',
+      danger: true,
+    })
+    if (!confirmed) return
+    try {
+      await useLinkedGroupsStore.getState().removeGroup(group.id)
+      notice.success('已移除引用组')
+      if (routeGroupId === group.id) navigate('/doc')
+    } catch (error) {
+      notice.error(error instanceof Error ? error.message : '移除引用组失败')
+    }
+  }
+
+  function toggleGroup(groupId: string) {
+    setCollapsedGroups((previous) => {
+      const next = new Set(previous)
+      if (next.has(groupId)) next.delete(groupId)
+      else next.add(groupId)
+      return next
+    })
+  }
+
+  const hasNodes = nodes.length > 0 || groups.length > 0
+
   return (
     <>
       <FileTreeView
-        error={error}
-        loading={loading}
-        hasNodes={nodes.length > 0}
+        error={error || groupsError}
+        loading={loading && !groupsLoaded}
+        hasNodes={hasNodes}
         onCreateDoc={() => openCreate('doc')}
         dragging={canDropRoot}
         rootDropActive={rootDropActive}
         onRootDragOver={onRootDragOver}
         onRootDragLeave={onRootDragLeave}
         onRootDrop={onRootDrop}
-        tree={nodes.map((node) => (
-          <TreeNodeContainer
-            key={node.path}
-            node={node}
-            selectedPath={currentPath}
-            onSelect={onSelect}
-            onCreateFolder={handleCreateFolderFor}
-            onAddDoc={handleAddDocFor}
-            onAddFlow={handleAddFlowFor}
-            onMoveDrop={handleMoveDrop}
-            onMoveRequest={openMoveRequest}
-          />
-        ))}
+        tree={
+          <>
+            {nodes.map((node) => (
+              <TreeNodeContainer
+                key={`vault:${node.path}`}
+                node={node}
+                permission="full"
+                selectedPath={!isLinkedRoute ? currentPath : ''}
+                onSelect={(item) => onSelect(item)}
+                onCreateFolder={handleCreateFolderFor}
+                onAddDoc={handleAddDocFor}
+                onAddFlow={handleAddFlowFor}
+                onMoveDrop={handleMoveDrop}
+                onMoveRequest={handleMoveRequestFor}
+              />
+            ))}
+            {groups.map((group) => {
+              const tree = trees[group.id]
+              const open = !collapsedGroups.has(group.id)
+              const groupTree = tree ?? {
+                nodes: [],
+                status: group.status ?? 'ok',
+                loading: true,
+                error: '',
+              }
+              const active = routeGroupId === group.id
+              return (
+                <LinkedGroupSectionContainer
+                  key={group.id}
+                  group={group}
+                  tree={groupTree}
+                  open={open}
+                  active={active}
+                  onToggle={() => toggleGroup(group.id)}
+                  onEditPermission={() =>
+                    setPermissionState({ group, busy: false, error: '' })
+                  }
+                  onRemove={() => void removeGroup(group)}
+                  onCreateFolder={() => openCreate('folder', undefined, group.id)}
+                  onAddDoc={() => openCreate('doc', undefined, group.id)}
+                  onAddFlow={() => openCreateFlow(undefined, group.id)}
+                  onDropRoot={(item) => void moveNode(item, '')}
+                >
+                  {open && groupTree.status === 'ok'
+                    ? groupTree.nodes.map((child) => (
+                        <TreeNodeContainer
+                          key={`${group.id}:${child.path}`}
+                          node={child as TreeNode}
+                          groupId={group.id}
+                          permission={group.permission}
+                          selectedPath={active ? currentPath : ''}
+                          onSelect={(item) => onSelect(item, group.id)}
+                          onCreateFolder={(node) => openCreate('folder', node, group.id)}
+                          onAddDoc={(node) => openCreate('doc', node, group.id)}
+                          onAddFlow={(node) => openCreateFlow(node, group.id)}
+                          onMoveDrop={handleMoveDrop}
+                          onMoveRequest={(node) => openMoveRequest(node, group.id)}
+                        />
+                      ))
+                    : null}
+                </LinkedGroupSectionContainer>
+              )
+            })}
+          </>
+        }
       />
 
       <PromptDialog
@@ -328,11 +519,18 @@ export function FileTreeContainer() {
       <FlowCreationDialogContainer
         open={Boolean(flowDialog)}
         baseDir={flowDialog?.baseDir ?? ''}
+        groupId={flowDialog?.groupId}
         onCancel={() => setFlowDialog(null)}
         onCreated={(path) => {
+          const groupId = flowDialog?.groupId
           setFlowDialog(null)
-          void refresh()
-          navigate(flowPathToUrl(path))
+          if (groupId) {
+            void useLinkedGroupsStore.getState().refreshGroup(groupId)
+            navigate(linkedFlowUrl(groupId, path))
+          } else {
+            void refresh()
+            navigate(flowPathToUrl(path))
+          }
         }}
       />
 
@@ -340,18 +538,29 @@ export function FileTreeContainer() {
         open={Boolean(moveNodeState)}
         nodeName={
           moveNodeState
-            ? moveNodeState.fileKind === 'flow' || isFlowFileName(moveNodeState.name)
-              ? flowDisplayName(moveNodeState.name)
-              : moveNodeState.name
+            ? moveNodeState.node.fileKind === 'flow' ||
+              isFlowFileName(moveNodeState.node.name)
+              ? flowDisplayName(moveNodeState.node.name)
+              : moveNodeState.node.name
             : ''
         }
         options={moveDialogOptions}
         onCancel={() => setMoveNodeState(null)}
         onConfirm={(targetDir) => {
-          const node = moveNodeState
+          const state = moveNodeState
           setMoveNodeState(null)
-          if (node) void moveNode(toDragItem(node), targetDir, true)
+          if (state) void moveNode(toDragItem(state.node, state.groupId), targetDir, true)
         }}
+      />
+
+      <PermissionDialog
+        group={permissionState?.group ?? null}
+        busy={permissionState?.busy}
+        error={permissionState?.error}
+        onCancel={() => {
+          if (!permissionState?.busy) setPermissionState(null)
+        }}
+        onConfirm={(permission) => void confirmPermission(permission)}
       />
     </>
   )

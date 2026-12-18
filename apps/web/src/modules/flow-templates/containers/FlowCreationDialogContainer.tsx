@@ -1,7 +1,8 @@
-import { api, APP_EVENT, normalizeEntryName } from '@custom-notes/shared'
-import { Button, Input, Modal } from '@custom-notes/ui'
+import { api, APP_EVENT, normalizeEntryName } from '@local-notes/shared'
+import { Button, Input, Modal } from '@local-notes/ui'
 import { useEffect, useId, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { linkedGroupsApi } from '@/modules/folder-import'
 import { TemplatePicker } from '../components/TemplatePicker'
 import { EMPTY_TEMPLATE_ID } from '../model/types'
 import { useTemplateStore } from '../store/templateStore'
@@ -10,6 +11,7 @@ import '../flow-templates.css'
 export interface FlowCreationDialogContainerProps {
   open: boolean
   baseDir: string
+  groupId?: string
   onCancel: () => void
   onCreated: (path: string) => void
 }
@@ -18,6 +20,7 @@ export interface FlowCreationDialogContainerProps {
 export function FlowCreationDialogContainer({
   open,
   baseDir,
+  groupId,
   onCancel,
   onCreated,
 }: FlowCreationDialogContainerProps) {
@@ -56,7 +59,7 @@ export function FlowCreationDialogContainer({
     const path = baseDir ? `${baseDir}/${normalized.name}` : normalized.name
     const now = new Date().toISOString()
     const flow = {
-      kind: 'custom-notes.flow',
+      kind: 'local-notes.flow',
       schemaVersion: 1,
       updatedAt: now,
       sequence: template?.sequence ?? 0,
@@ -67,6 +70,11 @@ export function FlowCreationDialogContainer({
     setBusy(true)
     setFormError('')
     try {
+      if (groupId) {
+        const response = await linkedGroupsApi.createFlow(groupId, path, flow)
+        onCreated(response.path)
+        return
+      }
       const response = await api.post<{ path: string }>('/flows', { path, flow })
       window.dispatchEvent(new CustomEvent(APP_EVENT.treeRefresh))
       onCreated(response.path)

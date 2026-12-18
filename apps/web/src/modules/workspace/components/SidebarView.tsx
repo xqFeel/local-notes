@@ -5,11 +5,12 @@ import {
   DocumentViewIcon,
   DropdownMenu,
   FolderIcon,
+  FolderOpenIcon,
   ModulesIcon,
   MoreIcon,
   SearchField,
   SettingsIcon,
-} from '@custom-notes/ui'
+} from '@local-notes/ui'
 import clsx from 'clsx'
 import type { ReactNode } from 'react'
 
@@ -21,6 +22,7 @@ export interface SidebarViewProps {
   onGoHome: () => void
   onGoSettings: () => void
   onGoFlowTemplates: () => void
+  onOpenFolder: () => void
   onCreateFolder: () => void
   onCreateFlow: () => void
   onCreateDoc: () => void
@@ -37,6 +39,7 @@ export function SidebarView({
   onGoHome,
   onGoSettings,
   onGoFlowTemplates,
+  onOpenFolder,
   onCreateFolder,
   onCreateFlow,
   onCreateDoc,
@@ -93,6 +96,16 @@ export function SidebarView({
                     >
                       <ActivityViewIcon />
                       流程模板管理
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        close()
+                        onOpenFolder()
+                      }}
+                    >
+                      <FolderOpenIcon />
+                      打开文件夹…
                     </button>
                   </div>
                 )}

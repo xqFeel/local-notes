@@ -4,12 +4,14 @@ import { TermRefPopoverContainer, type TermRefAnchor } from '@/modules/glossary'
 import { ActivityNodeView } from '../components/ActivityNodeView'
 import { useActivityStore } from '../store/activityStore'
 import type { ActivityFlowNode } from '../model/flowTypes'
+import { useFlowReadOnly } from '../model/flowReadOnly'
 
 /** Container for one activity node: reads canonical node data and writes renames. */
 export function ActivityNodeContainer(props: NodeProps<ActivityFlowNode>) {
   const id = props.id
   const stored = useActivityStore((state) => state.nodes.find((node) => node.id === id))
   const renameNode = useActivityStore((state) => state.renameNode)
+  const readOnly = useFlowReadOnly()
   const node = stored ?? props.data
   const [termOpen, setTermOpen] = useState(false)
   const [anchor, setAnchor] = useState<TermRefAnchor | undefined>(undefined)
@@ -40,7 +42,10 @@ export function ActivityNodeContainer(props: NodeProps<ActivityFlowNode>) {
     <ActivityNodeView
       data={node}
       selected={props.selected}
-      onRename={(label) => renameNode(id, label)}
+      readOnly={readOnly}
+      onRename={(label) => {
+        if (!readOnly) renameNode(id, label)
+      }}
       termOpen={termOpen}
       onToggleTerm={(button) => {
         const rect = button.getBoundingClientRect()

@@ -4,11 +4,12 @@ import type { KeyboardEvent, ReactNode } from 'react'
 export interface FrameNodeViewProps {
   title: string
   resizer?: ReactNode
+  readOnly?: boolean
   onRename: (title: string) => void
 }
 
 /** Presentational frame body with an editable title outside the top-left corner. */
-export function FrameNodeView({ title, resizer, onRename }: FrameNodeViewProps) {
+export function FrameNodeView({ title, resizer, readOnly = false, onRename }: FrameNodeViewProps) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(title)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -20,7 +21,7 @@ export function FrameNodeView({ title, resizer, onRename }: FrameNodeViewProps) 
   }, [editing])
 
   function startEditing() {
-    if (editing) return
+    if (editing || readOnly) return
     setDraft(title)
     setEditing(true)
   }
@@ -70,7 +71,7 @@ export function FrameNodeView({ title, resizer, onRename }: FrameNodeViewProps) 
             onBlur={commitEditing}
           />
         ) : (
-          <span className="frame-title" title="双击编辑名称">
+          <span className="frame-title" title={readOnly ? title : '双击编辑名称'}>
             {title}
           </span>
         )}

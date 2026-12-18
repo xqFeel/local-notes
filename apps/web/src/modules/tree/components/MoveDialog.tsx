@@ -1,4 +1,4 @@
-import { Button, Modal } from '@custom-notes/ui'
+import { Button, Modal } from '@local-notes/ui'
 import { useEffect, useId, useState } from 'react'
 
 export interface MoveDirectoryOption {

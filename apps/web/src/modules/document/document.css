@@ -590,3 +590,8 @@
   background: var(--surface);
   color: var(--text-muted);
 }
+
+.doc-source-view.is-readonly {
+  cursor: default;
+  caret-color: transparent;
+}

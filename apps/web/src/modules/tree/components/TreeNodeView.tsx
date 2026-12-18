@@ -3,8 +3,8 @@ import {
   DropdownMenu,
   FolderIcon,
   type DropdownMenuProps,
-} from '@custom-notes/ui'
-import { flowDisplayName } from '@custom-notes/shared'
+} from '@local-notes/ui'
+import { flowDisplayName } from '@local-notes/shared'
 import clsx from 'clsx'
 import type { DragEvent, KeyboardEvent, ReactNode } from 'react'
 import type { TreeNode } from '../model/types'
@@ -16,6 +16,7 @@ export interface TreeNodeViewProps {
   renaming: boolean
   renameValue: string
   busy: boolean
+  canManage?: boolean
   dragging?: boolean
   dropTarget?: boolean
   children?: ReactNode
@@ -45,6 +46,7 @@ export function TreeNodeView({
   renaming,
   renameValue,
   busy,
+  canManage = true,
   dragging = false,
   dropTarget = false,
   children,
@@ -68,8 +70,7 @@ export function TreeNodeView({
   const isFlow = node.type === 'file' && node.fileKind === 'flow'
   const isMarkdown =
     node.type === 'file' && !isFlow && (node.fileKind === 'markdown' || node.is_markdown !== false)
-  const canMove =
-    node.type === 'dir' || (node.type === 'file' && (isFlow || node.is_markdown !== false))
+  const canMove = canManage && (node.type === 'dir' || (node.type === 'file' && (isFlow || node.is_markdown !== false)))
   const dragEnabled = canMove && !renaming
   const label = isFlow ? flowDisplayName(node.name) : node.name
 
@@ -157,7 +158,7 @@ export function TreeNodeView({
           </>
         )}
 
-        {!renaming ? (
+        {!renaming && canManage ? (
           <TreeNodeMenu
             canMove={canMove}
             onStartRename={onStartRename}

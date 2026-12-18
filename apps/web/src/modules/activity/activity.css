@@ -1053,3 +1053,38 @@
   width: 100%;
   height: 100%;
 }
+
+/* read-only direct-reference Flow view */
+.activity-canvas.is-readonly .react-flow__resize-control,
+.activity-canvas.is-readonly .node-edit-input,
+.activity-canvas.is-readonly .frame-title-input {
+  display: none !important;
+}
+
+.activity-canvas.is-readonly .react-flow__node {
+  cursor: default;
+}
+
+.activity-canvas.is-readonly .react-flow__node-frame .frame-handle {
+  pointer-events: none;
+}
+
+.activity-canvas.is-readonly .frame-handle:hover .frame-title {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.activity-canvas.is-readonly .activity-node .connect-handle {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.activity-canvas.is-readonly .activity-node.selected .node-card {
+  box-shadow: var(--shadow-sm), var(--inner-highlight);
+  border-color: var(--border-strong);
+  filter: none;
+}
+
+.flow-page .linked-permission-badge {
+  margin-left: 0.1rem;
+}

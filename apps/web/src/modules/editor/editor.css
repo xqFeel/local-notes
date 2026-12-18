@@ -124,3 +124,27 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* read-only BlockSuite document view for direct-reference groups */
+.bs-editor[data-readonly='true'] .bs-editor-host {
+  caret-color: transparent;
+}
+
+.bs-editor[data-readonly='true'] affine-drag-handle-widget,
+.bs-editor[data-readonly='true'] .affine-drag-handle-widget,
+.bs-editor[data-readonly='true'] affine-slash-menu,
+.bs-editor[data-readonly='true'] affine-toolbar-widget,
+.bs-editor[data-readonly='true'] affine-block-popup,
+.bs-editor[data-readonly='true'] .affine-block-popup {
+  display: none !important;
+}
+
+.bs-editor[data-readonly='true'] input[type='checkbox'],
+.bs-editor[data-readonly='true'] input[type='radio'],
+.bs-editor[data-readonly='true'] select {
+  pointer-events: none;
+}
+
+.bs-editor[data-readonly='true'] .affine-page-root [contenteditable='true'] {
+  cursor: default;
+}

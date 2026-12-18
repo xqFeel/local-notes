@@ -1,4 +1,4 @@
-import { api } from '@custom-notes/shared'
+import { api } from '@local-notes/shared'
 import { create } from 'zustand'
 import type { TreeNode, TreeResponse } from '../model/types'
 
