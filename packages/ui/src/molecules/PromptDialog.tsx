@@ -22,12 +22,14 @@ export function PromptDialog({
   onCancel,
 }: PromptDialogProps) {
   const [value, setValue] = useState('')
+  const [error, setError] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
   const titleId = useId()
 
   useEffect(() => {
     if (!open) return
     setValue(initial)
+    setError('')
     const frame = window.requestAnimationFrame(() => {
       inputRef.current?.focus()
       inputRef.current?.select()
@@ -37,7 +39,11 @@ export function PromptDialog({
 
   function confirm() {
     const next = value.trim()
-    if (!next) return
+    if (!next) {
+      setError('名称不能为空')
+      inputRef.current?.focus()
+      return
+    }
     onConfirm(next)
   }
 
@@ -60,7 +66,11 @@ export function PromptDialog({
         ref={inputRef}
         value={value}
         className="prompt-input"
-        onChange={(event) => setValue(event.target.value)}
+        aria-invalid={Boolean(error)}
+        onChange={(event) => {
+          setValue(event.target.value)
+          if (error) setError('')
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault()
@@ -72,16 +82,16 @@ export function PromptDialog({
           }
         }}
       />
+      {error ? (
+        <p className="prompt-error" role="alert">
+          {error}
+        </p>
+      ) : null}
       <div className="prompt-actions">
         <Button variant="secondary" className="prompt-cancel" onClick={onCancel}>
           取消
         </Button>
-        <Button
-          variant="primary"
-          className="prompt-confirm"
-          disabled={!value.trim()}
-          onClick={confirm}
-        >
+        <Button variant="primary" className="prompt-confirm" onClick={confirm}>
           {confirmText}
         </Button>
       </div>

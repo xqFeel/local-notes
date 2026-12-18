@@ -1,21 +1,20 @@
+import type { ReactNode } from 'react'
 import { Kbd } from '../atoms/controls'
-import { MoreIcon, SearchIcon } from '../atoms/icons'
+import { SearchIcon } from '../atoms/icons'
 
 export interface SearchFieldProps {
   onClick: () => void
-  onMore?: () => void
+  actions?: ReactNode
   label?: string
   hotkey?: string
-  moreLabel?: string
 }
 
-/** Sidebar quick-search trigger: opens the command palette. */
+/** Sidebar quick-search trigger with an optional right-aligned action cluster. */
 export function SearchField({
   onClick,
-  onMore,
+  actions,
   label = '快速搜索',
   hotkey = 'Ctrl K',
-  moreLabel = '更多操作',
 }: SearchFieldProps) {
   return (
     <div className="quick-search-row">
@@ -26,15 +25,7 @@ export function SearchField({
         <span className="quick-search-label">{label}</span>
         <Kbd>{hotkey}</Kbd>
       </button>
-      <button
-        className="quick-more"
-        type="button"
-        aria-label={moreLabel}
-        title={moreLabel}
-        onClick={onMore}
-      >
-        <MoreIcon />
-      </button>
+      {actions ? <div className="quick-search-actions">{actions}</div> : null}
     </div>
   )
 }

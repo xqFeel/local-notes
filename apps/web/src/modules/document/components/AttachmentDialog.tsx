@@ -1,4 +1,4 @@
-import { Button, Modal } from '@custom-notes/ui'
+import { Button, CloseIcon, Modal } from '@custom-notes/ui'
 import { useId } from 'react'
 
 export interface AttachmentItem {
@@ -42,7 +42,7 @@ export function AttachmentDialog({
       <header className="attachment-head">
         <h2 id={titleId}>相关附件</h2>
         <button type="button" className="attachment-close" aria-label="关闭" onClick={onClose}>
-          ×
+          <CloseIcon />
         </button>
       </header>
 

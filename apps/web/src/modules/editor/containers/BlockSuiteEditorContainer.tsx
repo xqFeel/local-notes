@@ -28,6 +28,14 @@ interface Runtime {
 const RUNTIME_KEY = '__customNotesBlockSuiteRuntime'
 type RuntimeWindow = Window & { [RUNTIME_KEY]?: Promise<Runtime> }
 
+interface ReferenceItem {
+  note_id: string
+  path: string
+  title: string
+}
+
+let referencesCache: { loadedAt: number; promise: Promise<ReferenceItem[]> } | null = null
+
 function loadRuntime(): Promise<Runtime> {
   const target = window as RuntimeWindow
   if (!target[RUNTIME_KEY]) {
@@ -256,14 +264,20 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       )
     }
 
-    async function loadReferences(): Promise<
-      Array<{ note_id: string; path: string; title: string }>
-    > {
+    async function loadReferences(): Promise<ReferenceItem[]> {
+      const now = Date.now()
+      if (!referencesCache || now - referencesCache.loadedAt > 3000) {
+        const promise = api
+          .get<{ items: ReferenceItem[] }>('/docs/refs')
+          .then((data) => data.items)
+          .catch((error: unknown) => {
+            referencesCache = null
+            throw error
+          })
+        referencesCache = { loadedAt: now, promise }
+      }
       try {
-        const data = await api.get<{
-          items: Array<{ note_id: string; path: string; title: string }>
-        }>('/docs/refs')
-        return data.items
+        return await referencesCache.promise
       } catch {
         return []
       }
@@ -871,7 +885,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
             className="bs-empty-guide"
             style={{ left: `${guideLeft}px`, top: `${guideTop}px` }}
           >
-            <span className="bs-empty-guide-title">快来撰写你的文档吧 ✨</span>
+            <span className="bs-empty-guide-title">开始撰写这篇文档</span>
             <span className="bs-empty-guide-hint">直接输入，或输入 / 唤起命令</span>
           </div>
         ) : null}

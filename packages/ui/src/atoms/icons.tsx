@@ -155,6 +155,58 @@ export function ActivityViewIcon(props: IconProps) {
   )
 }
 
+export function ModulesIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
+      <rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1.1" stroke="currentColor" strokeWidth="1.35" />
+      <rect x="9" y="2.4" width="4.6" height="4.6" rx="1.1" stroke="currentColor" strokeWidth="1.35" />
+      <rect x="2.4" y="9" width="4.6" height="4.6" rx="1.1" stroke="currentColor" strokeWidth="1.35" />
+      <rect x="9" y="9" width="4.6" height="4.6" rx="1.1" stroke="currentColor" strokeWidth="1.35" />
+    </svg>
+  )
+}
+
+export function FolderIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
+      <path
+        d="M2.2 4.2c0-.6.5-1.1 1.1-1.1h2.5c.3 0 .6.1.8.3l.8.8h5.3c.6 0 1.1.5 1.1 1.1v6.4c0 .6-.5 1.1-1.1 1.1H3.3c-.6 0-1.1-.5-1.1-1.1z"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function SettingsIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
+      <circle cx="8" cy="8" r="2.15" stroke="currentColor" strokeWidth="1.35" />
+      <path
+        d="M8 1.9v1.4M8 12.7v1.4M1.9 8h1.4M12.7 8h1.4M3.7 3.7l1 1M11.3 11.3l1 1M12.3 3.7l-1 1M4.7 11.3l-1 1"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+export function ChevronRightIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path
+        d="m10 5 5 5-5 5"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </IconBase>
+  )
+}
+
 export function EditIcon(props: IconProps) {
   return (
     <IconBase {...props}>

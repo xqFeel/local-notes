@@ -55,6 +55,8 @@ export function StatusDot({ tone, className, title }: StatusDotProps) {
     <span
       className={clsx('ui-status-dot', `ui-status-dot-${tone}`, className)}
       title={title}
+      role={title ? 'img' : undefined}
+      aria-label={title}
       aria-hidden={title ? undefined : true}
     />
   )

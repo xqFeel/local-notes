@@ -21,6 +21,10 @@
   animation: ui-modal-in 240ms var(--ease-spring);
 }
 
+.ui-modal-panel:focus {
+  outline: none;
+}
+
 @keyframes ui-overlay-in {
   from {
     opacity: 0;
@@ -183,6 +187,19 @@
   outline: none;
 }
 
+.prompt-error {
+  margin: 0.4rem 0 0;
+  color: var(--danger);
+  font-size: 0.74rem;
+}
+
+.ui-dropdown-menu button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .prompt-actions {
   display: flex;
   justify-content: flex-end;
@@ -318,7 +335,15 @@
   white-space: nowrap;
 }
 
-.quick-more {
+.quick-search-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.quick-more,
+.quick-action {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -330,9 +355,17 @@
   background: var(--bg);
   color: var(--text-muted);
   box-shadow: var(--shadow-xs), var(--inner-highlight);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
 }
 
-.quick-more:hover {
+.quick-more:hover,
+.quick-action:hover,
+.quick-action.active {
   border-color: var(--accent-border);
   background: var(--hover-tint);
   color: var(--accent);
@@ -340,16 +373,56 @@
   box-shadow: var(--shadow-sm);
 }
 
-.quick-more svg {
+.quick-more svg,
+.quick-action svg {
   width: 1rem;
   height: 1rem;
+}
+
+.ui-dropdown-menu .quick-menu {
+  display: flex;
+  min-width: 10rem;
+  flex-direction: column;
+  padding: 0;
+}
+
+.ui-dropdown-menu .quick-menu button {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.42rem 0.55rem;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text);
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ui-dropdown-menu .quick-menu button:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ui-dropdown-menu .quick-menu svg {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+  color: var(--text-muted);
+}
+
+.ui-dropdown-menu .quick-menu button:hover svg {
+  color: var(--accent);
 }
 
 /* Keep focus rings soft and consistent. */
 .ui-button:focus-visible,
 .ui-icon-button:focus-visible,
 .quick-search:focus-visible,
-.quick-more:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--accent-soft-strong), var(--shadow-sm);
+.quick-more:focus-visible,
+.quick-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--shadow-sm);
 }
