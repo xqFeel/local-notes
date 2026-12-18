@@ -1,4 +1,4 @@
-import { BrandLogo, Skeleton } from '@custom-notes/ui'
+import { BrandLogo, Skeleton } from '@local-notes/ui'
 import clsx from 'clsx'
 import type { TreeNode } from '@/modules/tree'
 

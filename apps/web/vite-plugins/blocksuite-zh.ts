@@ -68,7 +68,7 @@ export function translateBlockSuite(code: string): string {
 /** Rollup/Vite transform for production build and non-prebundled modules. */
 export function blocksuiteZh(): Plugin {
   return {
-    name: 'custom-notes:blocksuite-zh',
+    name: 'local-notes:blocksuite-zh',
     enforce: 'pre',
     transform(code, id) {
       // Strip Vite's ?v=<hash> cache-busting query before matching the path.
@@ -82,7 +82,7 @@ export function blocksuiteZh(): Plugin {
 /** esbuild plugin so `optimizeDeps` prebundles the translated strings in dev. */
 export function blocksuiteZhEsbuild(): EsbuildPlugin {
   return {
-    name: 'custom-notes:blocksuite-zh',
+    name: 'local-notes:blocksuite-zh',
     setup(build) {
       if (!ENABLED) return
       build.onLoad({ filter: /node_modules[\\/]@blocksuite[\\/].*\.js$/ }, async (args) => {

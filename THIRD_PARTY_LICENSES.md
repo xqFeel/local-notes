@@ -1,6 +1,6 @@
 # Third-party licenses
 
-custom-notes is a local-first application that bundles third-party software.
+local-notes is a local-first application that bundles third-party software.
 This file lists the main runtime dependencies and their licenses. It is not a
 substitute for the license texts shipped inside each package.
 

@@ -1,4 +1,4 @@
-import { DND_MIME } from '@custom-notes/shared'
+import { DND_MIME } from '@local-notes/shared'
 import type { DragEvent } from 'react'
 import type { GlossaryFileTerm } from '../store/glossaryStore'
 

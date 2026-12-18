@@ -1,5 +1,5 @@
-import { docPathToUrl, readRecentDocs, rememberRecentDoc } from '@custom-notes/shared'
-import { CommandPaletteDialog, type PaletteCommand } from '@custom-notes/ui'
+import { docPathToUrl, readRecentDocs, rememberRecentDoc } from '@local-notes/shared'
+import { CommandPaletteDialog, type PaletteCommand } from '@local-notes/ui'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTreeStore, type TreeNode } from '@/modules/tree'

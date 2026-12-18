@@ -1,4 +1,4 @@
-import { DND_MIME } from '@custom-notes/shared'
+import { DND_MIME } from '@local-notes/shared'
 import clsx from 'clsx'
 import { useMemo, useRef, useState } from 'react'
 import type { DragEvent } from 'react'

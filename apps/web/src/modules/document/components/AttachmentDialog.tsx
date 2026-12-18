@@ -1,4 +1,4 @@
-import { Button, CloseIcon, Modal } from '@custom-notes/ui'
+import { Button, CloseIcon, Modal } from '@local-notes/ui'
 import { useId } from 'react'
 
 export interface AttachmentItem {

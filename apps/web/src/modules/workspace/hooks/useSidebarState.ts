@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 
 const MIN_WIDTH = 200
-const STORAGE_KEY = 'custom-notes:sidebar'
+const STORAGE_KEY = 'local-notes:sidebar'
 
 interface SidebarState {
   width: number

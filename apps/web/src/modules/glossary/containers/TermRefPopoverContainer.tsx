@@ -1,4 +1,4 @@
-import { api } from '@custom-notes/shared'
+import { api } from '@local-notes/shared'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { parseGlossaryMarkdown, type GlossaryTerm } from '../lib/parseGlossary'

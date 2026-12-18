@@ -4,7 +4,7 @@ import tseslint from 'typescript-eslint'
 
 const PUBLIC_API_BARRIER = [
   {
-    group: ['@custom-notes/*/src/*', '@custom-notes/*/src'],
+    group: ['@local-notes/*/src/*', '@local-notes/*/src'],
     message: 'Import workspace packages through their public package entry.',
   },
 ]
@@ -26,7 +26,6 @@ export default tseslint.config(
       '.notes/**',
       'docs/**',
       'scripts/**',
-      'server/**',
       'apps/web/vite-plugins/**',
     ],
   },

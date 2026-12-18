@@ -559,7 +559,7 @@ class HtmlCodePreview extends LitElement {
       | null
     if (
       !data ||
-      data.type !== 'custom-notes:html-preview-height' ||
+      data.type !== 'local-notes:html-preview-height' ||
       data.id !== this._previewId
     ) {
       return
@@ -609,7 +609,7 @@ class HtmlCodePreview extends LitElement {
         document.body ? document.body.offsetHeight : 0,
       );
       parent.postMessage(
-        { type: 'custom-notes:html-preview-height', id, height },
+        { type: 'local-notes:html-preview-height', id, height },
         '*',
       );
     };

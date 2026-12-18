@@ -1,4 +1,4 @@
-import { api } from '@custom-notes/shared'
+import { api } from '@local-notes/shared'
 import { useEffect, useState } from 'react'
 import { SettingsView, type BackendStatus, type IndexStatus } from '../components/SettingsView'
 import { useSettingsStore } from '../store/settingsStore'

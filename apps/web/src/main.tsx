@@ -18,7 +18,7 @@ createRoot(container).render(
 // BlockSuite chunk to download and evaluate from scratch.
 function warmDocumentEditor() {
   void import('@/modules/editor')
-  void import('@custom-notes/editor')
+  void import('@local-notes/editor')
 }
 
 if (window.location.pathname.startsWith('/doc')) {

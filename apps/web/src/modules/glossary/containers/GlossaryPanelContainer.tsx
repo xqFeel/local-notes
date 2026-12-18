@@ -1,4 +1,4 @@
-import { api } from '@custom-notes/shared'
+import { api } from '@local-notes/shared'
 import { notice } from '@/modules/feedback'
 import { GlossaryPanel } from '../components/GlossaryPanel'
 import { useGlossaryStore } from '../store/glossaryStore'

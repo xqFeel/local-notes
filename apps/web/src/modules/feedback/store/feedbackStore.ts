@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { NoticeItem, NoticeKind } from '@custom-notes/ui'
+import type { NoticeItem, NoticeKind } from '@local-notes/ui'
 
 export interface ConfirmOptions {
   title: string

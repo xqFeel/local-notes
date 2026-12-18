@@ -1,4 +1,4 @@
-import { ConfirmDialog, NoticeStack } from '@custom-notes/ui'
+import { ConfirmDialog, NoticeStack } from '@local-notes/ui'
 import { useFeedbackStore } from '../store/feedbackStore'
 
 /** Connects the global notice stack and confirm dialog to the feedback store. */

@@ -1,4 +1,4 @@
-import { api, APP_EVENT, docPathToUrl } from '@custom-notes/shared'
+import { api, APP_EVENT, docPathToUrl } from '@local-notes/shared'
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useEventsStore } from '@/modules/realtime'

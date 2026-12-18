@@ -1,5 +1,5 @@
 {
-  "name": "@custom-notes/editor",
+  "name": "@local-notes/editor",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -47,7 +47,7 @@
     "@blocksuite/std": "0.22.4",
     "@blocksuite/store": "0.22.4",
     "@blocksuite/sync": "0.22.4",
-    "@custom-notes/shared": "workspace:*",
+    "@local-notes/shared": "workspace:*",
     "@preact/signals-core": "^1.15.0",
     "lit": "^3.3.3",
     "mermaid": "^11.17.2"

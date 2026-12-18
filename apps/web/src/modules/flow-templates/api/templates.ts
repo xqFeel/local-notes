@@ -1,4 +1,4 @@
-import { api } from '@custom-notes/shared'
+import { api } from '@local-notes/shared'
 import type { FlowTemplate, FlowTemplateInput, FlowTemplateUpdate } from '../model/types'
 
 export async function listFlowTemplates(): Promise<FlowTemplate[]> {

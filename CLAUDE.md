@@ -5,25 +5,24 @@
 ## 项目概览
 
 - 产品名：知笺，本地优先的 Markdown 知识库，无鉴权、单用户、默认本机运行。
-- Markdown 文件是唯一事实来源；SQLite 只保存可删除、可重建的索引。
+- 代码/仓库名：`local-notes`；Markdown 文件是唯一事实来源；SQLite 只保存可删除、可重建的索引。
 - 前端：React 18 + Vite 6 + TypeScript + zustand + react-router-dom + BlockSuite 0.22 + `@xyflow/react`。
-- 后端：FastAPI + SQLite/FTS5 + watchdog + WebSocket。
+- 后端：NestJS 11 + Express + Node 内置 `node:sqlite`（FTS5 trigram，回退 unicode61）+ chokidar + `ws` + markdown-it + yaml，位于 `apps/server`。
 - 仓库是 pnpm monorepo：`apps/*` 和 `packages/*`。
 
 ## 常用命令
 
 ```bash
-# 前端（仓库根目录）
+# 仓库根目录
 pnpm install
+pnpm run dev:server   # NestJS 后端 127.0.0.1:9777
 pnpm run dev          # Vite 127.0.0.1:9888，代理 /api /ws 到 9777
-pnpm run typecheck
+pnpm run typecheck    # 包含 apps/server 与所有包
 pnpm run lint
-pnpm run build        # 输出 apps/web/dist
+pnpm run build        # 前端输出 apps/web/dist
+pnpm run build:server # 后端输出 apps/server/dist
+pnpm run start:server # 运行构建后的 NestJS，同时提供 SPA 静态文件
 pnpm run preview
-
-# 后端
-cd server
-.venv/Scripts/python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 9777
 ```
 
 - `postinstall` 运行 `scripts/patch-blocksuite-dist.mjs`，修补 BlockSuite dist 并做中文 UI 转译、ES2020 降级。
@@ -46,15 +45,25 @@ apps/web/src/
     activity/          独立 Flow 流程文件编辑
     flow-templates/    流程模板与模板维护页面
     glossary/          临时术语目录与术语引用
+    folder-import/     打开文件夹、拷贝任务、引用组 store/API、StartEllipsis
     dashboard/         工作台
     settings/          设置、主题、自动保存配置
     feedback/          通知与确认弹层
     realtime/          WebSocket 事件
+apps/server/src/       NestJS 后端
+  main.ts              Express 适配器、CORS、JSON、静态 SPA fallback、监听
+  app.module.ts        控制器注册
+  config.ts            NOTES_* 环境变量、vault/appDir 解析、settings.json
+  api/                 system/vault-files/flows/index-docs/linked-groups/imports 控制器
+  vault/               paths/resolver 风格安全路径、parser、tree、writer、flows、assets
+  index/               node:sqlite schema、repository、IndexService
+  services/            flow-templates、linked-groups、imports（pick/inspect/copy task）
+  watcher.ts           chokidar 监听、防抖、风暴检测、reconcile
+  realtime.ts          原生 WebSocket `/ws` 广播
 packages/
   shared/              API client、路径/名字/最近文档工具、DND 常量
   ui/                  Atomic Design 设计系统
-  editor/              BlockSuite 会话、Markdown 往返、编辑命令
-server/                FastAPI 后端
+  editor/              BlockSuite 会话、Markdown 往返、编辑命令、图片资源 URL 注入
 scripts/               dev.ps1 / dev.sh / patch-blocksuite-dist.mjs
 vault/                 Markdown Vault（不入库）
 docs/                  本地实现文档（gitignore，不提交）
@@ -67,14 +76,14 @@ docs/                  本地实现文档（gitignore，不提交）
 - **Monorepo**：跨包通过 workspace 依赖引用。
 - **Public API Barrier**：
   - 跨模块只允许从 `@/modules/<module>` 导入，禁止 `@/modules/<module>/...` 深层路径。
-  - 跨包只允许从 `@custom-notes/<package>` 导入，禁止进入包内 `src/`。
+  - 跨包只允许从 `@local-notes/<package>` 导入，禁止进入包内 `src/`。
   - ESLint `no-restricted-imports` 已配置约束。
 - 新增跨模块通用组件放 `packages/ui`，业务逻辑留在对应模块。
 
 ## 文档与编辑器约束
 
 - 文档页视图：源码 / 文档 / 图谱。Flow（结构化流程）已与 Markdown 文档完全解耦，文档顶栏不再提供“结构化”入口。
-- BlockSuite 编辑器按需懒加载，运行时通过动态 `import('@custom-notes/editor')` 加载。
+- BlockSuite 编辑器按需懒加载，运行时通过动态 `import('@local-notes/editor')` 加载。
 - Markdown 往返：
   - 保留原始 frontmatter 文本和前导空行，不重新序列化 YAML。
   - 移除 BlockSuite 合成 `# title`。
@@ -115,12 +124,12 @@ docs/                  本地实现文档（gitignore，不提交）
 - `apps/web/src/modules/activity/api/flows.ts`
 - `apps/web/src/modules/flow-templates/*`
 - `apps/web/src/modules/glossary/*`
-- 后端：`server/app/api/flows.py`、`server/app/api/flow_templates.py`
+- 后端：`apps/server/src/vault/flows.ts`、`apps/server/src/services/flow-templates.ts`、`apps/server/src/api/flows.controller.ts`
 
 实体与存储约定：
 
 - Flow 是 Vault 内独立文件，后缀 `.flow.json`，可以创建到任意目录，与 Markdown 文档没有任何归属关系。路由 `/flow/<路径>`，文件树按 `fileKind` 区分 Markdown / Flow / 其他，Flow 节点隐藏 `.flow.json` 后缀并使用独立图标。
-- Flow JSON 字段：`kind: "custom-notes.flow"`、`schemaVersion: 1`、`updatedAt`、`sequence`、`frames`、`nodes`、`edges`；不保存视口，打开时 `fitAll` 自适应全部节点。保存使用 1s debounce，切换/卸载前 flush，携带 `baseHash` 冲突检测。
+- Flow JSON 字段：`kind: "local-notes.flow"`、`schemaVersion: 1`、`updatedAt`、`sequence`、`frames`、`nodes`、`edges`；不保存视口，打开时 `fitAll` 自适应全部节点。保存使用 1s debounce，切换/卸载前按原文件所属作用域 flush，携带 `baseHash` 冲突检测。旧版创建的文件仍可读取，后端 `validateFlow` 会把旧 kind 规范化后返回。
 - Flow 导出为派生文件：`<Flow 所在目录>/导出/<流程名>.md`，标题为流程名称。
 - 模板是独立模块与独立页面（侧栏“流程模板”，路由 `/flow-templates`），存储在 `vault/.notes/flow-templates/*.flow-template.json`；首次初始化写入“公共流程”模板（4 Frame / 10 节点 / 11 边），只写一次。模板编辑复用 Activity 画布，保存模板内容不影响已有 Flow。
 - 新建 Flow 弹窗为卡片选择模板：永远存在“空模板”且默认选中，其余卡片来自模板接口；创建后深拷贝模板内容，不保留模板依赖。
@@ -147,6 +156,24 @@ docs/                  本地实现文档（gitignore，不提交）
 - **导出**：右上角导出按钮带加载/完成状态反馈；导出路径为 `<Flow 所在目录>/导出/<流程名>.md`，frame 生成 Mermaid subgraph。模板编辑画布不显示导出按钮。
 - **术语抽屉**：默认隐藏，需要时点击左侧边缘按钮展开。
 - 节点仍支持四向连接点、Loose 连接、起点/终点平滑连线、对齐参考线、双击内联编辑、菱形 SVG 描边。
+
+## 打开文件夹、引用组与拷贝任务（Folder Import）
+
+核心文件：
+- `apps/web/src/modules/folder-import/*`（对话框、进度弹窗、`StartEllipsis`、store、API）
+- `apps/web/src/modules/tree/containers/LinkedGroupSectionContainer.tsx`、`LinkedGroupView.tsx`、`PermissionDialog.tsx`
+- 后端：`apps/server/src/services/linked-groups.ts`、`apps/server/src/services/imports.ts`、`apps/server/src/api/linked-groups.controller.ts`、`apps/server/src/api/imports.controller.ts`
+
+约定：
+
+- 左侧“功能模块”中的“打开文件夹…”调用系统原生目录选择器；不可用时仅提示错误，不提供手输路径兜底。Windows 使用隐藏 PowerShell 进程 + `FolderBrowserDialog`（UTF-8 输出，取消返回 `__CANCELLED__`）。
+- 选择后弹窗打开时**不自动检查**；点击“检查文件夹”才调用 `/api/import/inspect`。拷贝模式必须先检查；`totalBytes > 50MB` 时 `copyBlocked.reason = "size_limit"`，前端禁用确认、后端硬拒绝。
+- 拷贝：目标固定 `vault/<原文件夹名>`（弹窗中可修改目标名），同名冲突返回 409 `TARGET_EXISTS`，绝不覆盖；忽略 `.git/node_modules/.notes`（及配置忽略目录）、跳过符号链接；写入 `vault/.notes/import-tmp/<taskId>` 后原子 rename；任务状态 `pending/copying/finalizing/indexing/done/failed/cancelled`；取消/失败清理临时目录；复制后检测与 Vault 及副本间重复的 `note_id`，用 YAML 往返写入新 `note_id`；索引完成后广播刷新。
+- 引用组记录保存在 `vault/.notes/linked-groups.json`（`{version:1, groups:[{id,path,permission,addedAt}]}`）；同一路径重复添加返回已有组。外部目录不进入 Vault 索引、搜索和图谱，也不自动监听；组标题刷新 icon 手动重新读取。
+- 权限三态：`readonly`（默认）/ `edit` / `full`，后端 `assertPermission` 强制校验。`edit` 只允许修改已有 Markdown/Flow 内容；`full` 才允许新建、重命名、移动、删除、上传附件。组标题显示权限标签，组菜单可修改权限（确认弹窗）与移除组（只删引用）。
+- 组标题使用 `StartEllipsis` 开头省略（Canvas 测量 + ResizeObserver + 二分），后接复制路径、刷新、组菜单；路径不存在/不可读时保留组并提示。Vault 根内容保持平铺无组标题。`full` 权限的组菜单额外提供新建目录/流程/文档（空组也可创建）。
+- 引用组文档路由：`/linked/:groupId/doc/*`、`/linked/:groupId/flow/*`。只读时 `BlockSuiteEditorContainer` 设置 `store.readonly = true` 并拦截 beforeinput/keydown/paste/drop/cut，不写盘；`SourceEditor` 只读；Flow 画布 `readOnly` 隐藏 dock、禁用拖拽/连线/删除/双击编辑/resize。`edit` 时源码/文档/Flow 通过组级 PUT 保存，切页时 flush 必须使用**已加载文档自身**的 group/readonly 上下文。
+- 组内图片通过 `GET /api/linked-groups/:id/asset?path=...` 读取，BlockSuite 的 `createDocumentSession` 接受 `options.assetUrl` 注入；`full` 上传附件走 `/api/linked-groups/:id/assets`。`edit` 模式禁止上传附件。
 
 ## UI 设计语言与交互关键词
 

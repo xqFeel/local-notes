@@ -1,4 +1,4 @@
-import { DocumentSkeleton } from '@custom-notes/ui'
+import { DocumentSkeleton } from '@local-notes/ui'
 import type { ReactNode } from 'react'
 import type { ViewMode } from './DocumentTopbar'
 

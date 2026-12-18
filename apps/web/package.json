@@ -1,5 +1,5 @@
 {
-  "name": "@custom-notes/web",
+  "name": "@local-notes/web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -11,9 +11,9 @@
     "lint": "eslint src"
   },
   "dependencies": {
-    "@custom-notes/editor": "workspace:*",
-    "@custom-notes/shared": "workspace:*",
-    "@custom-notes/ui": "workspace:*",
+    "@local-notes/editor": "workspace:*",
+    "@local-notes/shared": "workspace:*",
+    "@local-notes/ui": "workspace:*",
     "@xyflow/react": "^12.12.1",
     "force-graph": "^1.49.0",
     "react": "^18.3.1",

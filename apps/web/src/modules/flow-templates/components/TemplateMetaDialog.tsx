@@ -1,4 +1,4 @@
-import { Button, Input, Modal } from '@custom-notes/ui'
+import { Button, Input, Modal } from '@local-notes/ui'
 import { useEffect, useId, useState } from 'react'
 
 export interface TemplateMetaDialogProps {

@@ -1,20 +1,14 @@
 # Development
-__pycache__/
-*.py[cod]
-.venv/
-.ruff_cache/
-*.egg-info/
-build/
 dist/
+build/
 
 # Node
 node_modules/
-apps/web/dist/
-npm-debug.log*
 
 # Local config
 .env
 .env.local
+.notes/*.log
 
 # App data (index is disposable; settings are machine-local)
 .notes/settings.json

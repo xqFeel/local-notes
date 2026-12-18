@@ -97,7 +97,7 @@ function resolveBlocksuiteDist(source: string, importer?: string): string | null
 
 function blocksuiteDistEsbuild() {
   return {
-    name: 'custom-notes:blocksuite-dist-esbuild',
+    name: 'local-notes:blocksuite-dist-esbuild',
     setup(build: {
       onResolve: (
         options: { filter: RegExp },
@@ -118,7 +118,7 @@ function blocksuiteDistEsbuild() {
 
 function blocksuiteEsbuild(): Plugin {
   return {
-    name: 'custom-notes:blocksuite-esbuild',
+    name: 'local-notes:blocksuite-esbuild',
     enforce: 'pre',
     async transform(code, id) {
       // Vite appends ?v=<hash> to node_modules modules; the query is not part
@@ -137,7 +137,7 @@ function blocksuiteEsbuild(): Plugin {
 
 function blocksuiteDist(): Plugin {
   return {
-    name: 'custom-notes:blocksuite-dist',
+    name: 'local-notes:blocksuite-dist',
     enforce: 'pre',
     resolveId(source, importer) {
       if (source.endsWith('.css.js') && importer?.includes('/node_modules/@blocksuite/')) {

@@ -1,5 +1,5 @@
 import ForceGraph, { type LinkObject, type NodeObject } from 'force-graph'
-import { api, APP_EVENT } from '@custom-notes/shared'
+import { api, APP_EVENT } from '@local-notes/shared'
 import { useEffect, useRef, useState } from 'react'
 import { DocumentCardPopoverContainer } from '@/modules/doc-preview'
 import { useEventsStore } from '@/modules/realtime'

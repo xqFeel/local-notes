@@ -1,4 +1,4 @@
-import { StatusDot, type StatusTone } from '@custom-notes/ui'
+import { StatusDot, type StatusTone } from '@local-notes/ui'
 import { ThemeSwitcher } from './ThemeSwitcher'
 import type { ThemeOption } from '../store/settingsStore'
 

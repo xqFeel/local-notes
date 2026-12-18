@@ -1,4 +1,4 @@
-import { OpenDocIcon } from '@custom-notes/ui'
+import { OpenDocIcon } from '@local-notes/ui'
 import type { RefObject } from 'react'
 import { ModallessPortal } from './ModallessPortal'
 

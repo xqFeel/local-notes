@@ -2,7 +2,7 @@ import type { LinkedMenuGroup } from '@blocksuite/affine-widget-linked-doc'
 import type { AffineInlineEditor } from '@blocksuite/affine-shared/types'
 import type { EditorHost } from '@blocksuite/std'
 
-import { api } from '@custom-notes/shared'
+import { api } from '@local-notes/shared'
 
 import { documentLinkIcon } from './doc-icons'
 

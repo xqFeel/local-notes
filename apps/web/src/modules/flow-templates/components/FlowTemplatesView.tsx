@@ -1,4 +1,4 @@
-import { Button, Skeleton } from '@custom-notes/ui'
+import { Button, Skeleton } from '@local-notes/ui'
 import type { FlowTemplate } from '../model/types'
 
 export interface FlowTemplatesViewProps {

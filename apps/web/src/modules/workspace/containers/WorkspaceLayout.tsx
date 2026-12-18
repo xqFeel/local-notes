@@ -1,4 +1,4 @@
-import { AppShellTemplate } from '@custom-notes/ui'
+import { AppShellTemplate } from '@local-notes/ui'
 import { useEffect } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { ConfirmHostContainer, NoticeHostContainer } from '@/modules/feedback'

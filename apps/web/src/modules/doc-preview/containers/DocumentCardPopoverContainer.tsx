@@ -1,7 +1,7 @@
-import { api } from '@custom-notes/shared'
+import { api } from '@local-notes/shared'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { docPathToUrl } from '@custom-notes/shared'
+import { docPathToUrl } from '@local-notes/shared'
 import { DocumentCardPopoverView } from '../components/DocumentCardPopoverView'
 import '../doc-preview.css'
 

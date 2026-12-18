@@ -1,4 +1,4 @@
-import { ChevronLeftIcon, DocumentSkeleton, StatusDot, type StatusTone } from '@custom-notes/ui'
+import { ChevronLeftIcon, DocumentSkeleton, StatusDot, type StatusTone } from '@local-notes/ui'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {

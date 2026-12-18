@@ -1,4 +1,4 @@
-import { CloseIcon } from '@custom-notes/ui'
+import { CloseIcon } from '@local-notes/ui'
 import clsx from 'clsx'
 import { useState } from 'react'
 import { GlossaryTermCard } from './GlossaryTermCard'

@@ -1,4 +1,4 @@
-import { api, APP_EVENT } from '@custom-notes/shared'
+import { api, APP_EVENT } from '@local-notes/shared'
 import { create } from 'zustand'
 
 export interface ThemeOption {
@@ -39,14 +39,14 @@ const BUILTIN_THEME_IDS = new Set(FALLBACK_THEMES.map((theme) => theme.id))
 
 function cachedTheme(): string {
   try {
-    return localStorage.getItem('custom-notes:theme') || 'light-blue'
+    return localStorage.getItem('local-notes:theme') || 'light-blue'
   } catch {
     return 'light-blue'
   }
 }
 
 function applyThemeToDocument(theme: string) {
-  const linkId = 'custom-notes-theme'
+  const linkId = 'local-notes-theme'
   const existing = document.getElementById(linkId) as HTMLLinkElement | null
 
   if (BUILTIN_THEME_IDS.has(theme)) {
@@ -107,7 +107,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
     applyThemeToDocument(get().theme)
     try {
-      localStorage.setItem('custom-notes:theme', get().theme)
+      localStorage.setItem('local-notes:theme', get().theme)
     } catch {
       // Ignore storage failures.
     }
@@ -127,7 +127,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ theme })
     applyThemeToDocument(theme)
     try {
-      localStorage.setItem('custom-notes:theme', theme)
+      localStorage.setItem('local-notes:theme', theme)
     } catch {
       // Ignore storage failures.
     }
