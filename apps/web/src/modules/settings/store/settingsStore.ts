@@ -27,13 +27,21 @@ interface ThemesResponse {
 const FALLBACK_THEMES: ThemeOption[] = [
   { id: 'light', name: '浅色', builtin: true },
   { id: 'dark', name: '深色', builtin: true },
+  { id: 'light-yellow', name: '浅黄', builtin: true },
+  { id: 'light-green', name: '浅绿', builtin: true },
+  { id: 'light-pink', name: '浅粉', builtin: true },
+  { id: 'light-purple', name: '浅紫', builtin: true },
+  { id: 'light-blue', name: '浅蓝', builtin: true },
+  { id: 'light-red', name: '浅红', builtin: true },
 ]
+
+const BUILTIN_THEME_IDS = new Set(FALLBACK_THEMES.map((theme) => theme.id))
 
 function cachedTheme(): string {
   try {
-    return localStorage.getItem('custom-notes:theme') || 'light'
+    return localStorage.getItem('custom-notes:theme') || 'light-blue'
   } catch {
-    return 'light'
+    return 'light-blue'
   }
 }
 
@@ -41,7 +49,7 @@ function applyThemeToDocument(theme: string) {
   const linkId = 'custom-notes-theme'
   const existing = document.getElementById(linkId) as HTMLLinkElement | null
 
-  if (theme === 'light' || theme === 'dark') {
+  if (BUILTIN_THEME_IDS.has(theme)) {
     existing?.remove()
     document.documentElement.dataset.theme = theme
     window.dispatchEvent(new Event(APP_EVENT.themeApplied))
@@ -98,6 +106,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       console.error('Failed to load settings', error)
     }
     applyThemeToDocument(get().theme)
+    try {
+      localStorage.setItem('custom-notes:theme', get().theme)
+    } catch {
+      // Ignore storage failures.
+    }
 
     try {
       const themes = await api.get<ThemesResponse>('/themes')

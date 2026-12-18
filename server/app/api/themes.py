@@ -14,7 +14,14 @@ router = APIRouter(tags=["themes"])
 BUILTIN_THEMES = [
     {"id": "light", "name": "浅色", "builtin": True},
     {"id": "dark", "name": "深色", "builtin": True},
+    {"id": "light-yellow", "name": "浅黄", "builtin": True},
+    {"id": "light-green", "name": "浅绿", "builtin": True},
+    {"id": "light-pink", "name": "浅粉", "builtin": True},
+    {"id": "light-purple", "name": "浅紫", "builtin": True},
+    {"id": "light-blue", "name": "浅蓝", "builtin": True},
+    {"id": "light-red", "name": "浅红", "builtin": True},
 ]
+BUILTIN_IDS = {item["id"] for item in BUILTIN_THEMES}
 
 THEME_ID_RE = re.compile(r"^[a-z0-9_-]+$")
 THEME_NAME_RE = re.compile(r"/\*\s*@name:\s*(.+?)\s*\*/")
@@ -91,7 +98,7 @@ def list_themes() -> dict[str, Any]:
 def theme_css(theme_id: str) -> PlainTextResponse:
     if not THEME_ID_RE.match(theme_id):
         raise _error(400, "BAD_REQUEST", "invalid theme id")
-    if theme_id in {"light", "dark"}:
+    if theme_id in BUILTIN_IDS:
         raise _error(404, "NOT_FOUND", "built-in themes are bundled with the frontend")
 
     path = get_settings().themes_path / f"{theme_id}.css"

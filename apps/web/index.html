@@ -8,7 +8,7 @@
       // Apply the cached theme before first paint to avoid a flash.
       try {
         var cached = localStorage.getItem('custom-notes:theme')
-        if (cached) document.documentElement.dataset.theme = cached
+        document.documentElement.dataset.theme = cached || 'light-blue'
       } catch (error) {
         /* ignore */
       }

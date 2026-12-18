@@ -10,7 +10,7 @@ from app.config import Settings
 
 DEFAULTS: dict[str, Any] = {
     "vault_path": None,
-    "theme": "light",
+    "theme": "light-blue",
     "last_doc_path": None,
     "ui": {"sidebar_width": 280, "graph_mode": "local"},
     "editor": {"autosave": True, "autosave_debounce_ms": 1500},
