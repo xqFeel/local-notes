@@ -92,13 +92,7 @@ export function DocumentView({
       ) : (
         <div className="doc-body">
           <div
-            className={
-              view === 'graph'
-                ? 'doc-main doc-graph-main'
-                : view === 'activity'
-                  ? 'doc-main doc-activity-main'
-                  : 'doc-main'
-            }
+            className={view === 'graph' ? 'doc-main doc-graph-main' : 'doc-main'}
           >
             {body}
           </div>

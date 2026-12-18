@@ -1,4 +1,4 @@
-export type EntryKind = 'doc' | 'folder'
+export type EntryKind = 'doc' | 'folder' | 'flow'
 
 export interface NameResult {
   name: string
@@ -18,6 +18,9 @@ export function normalizeEntryName(raw: string, kind: EntryKind): NameResult {
   if (/[ .]$/.test(name)) return { name, error: '名称不能以空格或点结尾' }
   if (kind === 'doc' && !/\.(md|markdown)$/i.test(name)) {
     return { name: `${name}.md` }
+  }
+  if (kind === 'flow' && !name.toLowerCase().endsWith('.flow.json')) {
+    return { name: `${name}.flow.json` }
   }
   return { name }
 }

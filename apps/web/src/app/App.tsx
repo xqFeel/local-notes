@@ -12,6 +12,21 @@ const SettingsContainer = lazy(() =>
     default: module.SettingsContainer,
   })),
 )
+const FlowPageContainer = lazy(() =>
+  import('@/modules/activity').then((module) => ({
+    default: module.FlowPageContainer,
+  })),
+)
+const FlowTemplatesPageContainer = lazy(() =>
+  import('@/modules/flow-templates').then((module) => ({
+    default: module.FlowTemplatesPageContainer,
+  })),
+)
+const FlowTemplateEditorContainer = lazy(() =>
+  import('@/modules/flow-templates').then((module) => ({
+    default: module.FlowTemplateEditorContainer,
+  })),
+)
 
 /** Composition root: route table and shell layout. */
 const documentElement = (
@@ -33,6 +48,30 @@ export function App() {
         <Route index element={<Navigate to="/doc" replace />} />
         <Route path="/doc" element={documentElement} />
         <Route path="/doc/*" element={documentElement} />
+        <Route
+          path="/flow/*"
+          element={
+            <Suspense fallback={null}>
+              <FlowPageContainer />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/flow-templates"
+          element={
+            <Suspense fallback={null}>
+              <FlowTemplatesPageContainer />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/flow-templates/:id"
+          element={
+            <Suspense fallback={null}>
+              <FlowTemplateEditorContainer />
+            </Suspense>
+          }
+        />
         <Route path="/graph" element={<Navigate to="/doc" replace />} />
         <Route
           path="/settings"

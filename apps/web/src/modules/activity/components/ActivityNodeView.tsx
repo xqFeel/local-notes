@@ -1,7 +1,7 @@
 import { Handle, Position } from '@xyflow/react'
 import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import {
   activityNodeSize,
   defaultActivityShape,
@@ -14,6 +14,9 @@ export interface ActivityNodeViewProps {
   data: ActivityNode
   selected?: boolean
   onRename: (label: string) => void
+  termOpen?: boolean
+  onToggleTerm?: (anchor: HTMLElement) => void
+  termPopover?: ReactNode
 }
 
 const DETAIL_ROWS: Array<{
@@ -43,7 +46,14 @@ const DETAIL_ROWS: Array<{
 ]
 
 /** Presentational activity node with handles, inline label editing and details. */
-export function ActivityNodeView({ data, selected = false, onRename }: ActivityNodeViewProps) {
+export function ActivityNodeView({
+  data,
+  selected = false,
+  onRename,
+  termOpen = false,
+  onToggleTerm,
+  termPopover,
+}: ActivityNodeViewProps) {
   const [expanded, setExpanded] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
@@ -150,6 +160,26 @@ export function ActivityNodeView({ data, selected = false, onRename }: ActivityN
           </button>
         ) : null}
       </div>
+
+      {data.termRef && onToggleTerm ? (
+        <button
+          type="button"
+          className="term-ref-toggle nodrag"
+          data-term-node={data.id}
+          aria-expanded={termOpen}
+          aria-label="查看术语说明"
+          title="查看术语说明和示例"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation()
+            onToggleTerm(event.currentTarget)
+          }}
+        >
+          术
+        </button>
+      ) : null}
+
+      {termPopover}
 
       {shape === 'diamond' && selected ? (
         <svg

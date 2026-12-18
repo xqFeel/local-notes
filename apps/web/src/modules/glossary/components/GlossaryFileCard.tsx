@@ -1,3 +1,4 @@
+import { CloseIcon } from '@custom-notes/ui'
 import clsx from 'clsx'
 import { useState } from 'react'
 import { GlossaryTermCard } from './GlossaryTermCard'
@@ -52,7 +53,7 @@ export function GlossaryFileCard({ file, onRemove }: GlossaryFileCardProps) {
             onRemove()
           }}
         >
-          ×
+          <CloseIcon />
         </button>
       </header>
 

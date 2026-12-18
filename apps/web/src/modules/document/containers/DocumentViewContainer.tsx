@@ -41,9 +41,6 @@ const BlockSuiteEditorContainer = lazy(() =>
 const GraphCanvasContainer = lazy(() =>
   import('@/modules/graph').then((module) => ({ default: module.GraphCanvasContainer })),
 )
-const ActivityViewContainer = lazy(() =>
-  import('@/modules/activity').then((module) => ({ default: module.ActivityViewContainer })),
-)
 
 interface FileContent {
   path: string
@@ -137,6 +134,8 @@ export function DocumentViewContainer() {
   const noticeTimerRef = useRef<number | undefined>(undefined)
   const metaTimerRef = useRef<number | undefined>(undefined)
   const loadTokenRef = useRef(0)
+  const loadDelayRef = useRef<number | undefined>(undefined)
+  const lastPathChangeRef = useRef(0)
   const lineEffectMountedRef = useRef(false)
 
   const outline = useMemo<OutlineItem[]>(
@@ -177,22 +176,25 @@ export function DocumentViewContainer() {
       setAssetsPath('')
       return
     }
-    try {
-      const data = await api.get<{ warnings?: DocWarning[] }>(
+    const [metaResult, attachmentsResult] = await Promise.allSettled([
+      api.get<{ warnings?: DocWarning[] }>(
         `/docs/by-path?path=${encodeURIComponent(targetPath)}`,
-      )
-      setWarnings(data.warnings ?? [])
-    } catch {
-      setWarnings([])
-    }
-    try {
-      const data = await api.get<{
+      ),
+      api.get<{
         assets_path: string
         items: AttachmentItem[]
-      }>(`/docs/attachments?path=${encodeURIComponent(targetPath)}`)
-      setAttachments(data.items)
-      setAssetsPath(data.assets_path)
-    } catch {
+      }>(`/docs/attachments?path=${encodeURIComponent(targetPath)}`),
+    ])
+    if (pathRef.current !== targetPath) return
+    if (metaResult.status === 'fulfilled') {
+      setWarnings(metaResult.value.warnings ?? [])
+    } else {
+      setWarnings([])
+    }
+    if (attachmentsResult.status === 'fulfilled') {
+      setAttachments(attachmentsResult.value.items)
+      setAssetsPath(attachmentsResult.value.assets_path)
+    } else {
       setAttachments([])
       setAssetsPath('')
     }
@@ -664,9 +666,28 @@ export function DocumentViewContainer() {
     setupOutlineTracking()
   }
 
-  // Path changes always reload the document.
+  // Path changes reload the document. Rapid clicks in the tree are coalesced
+  // so only the final document builds a BlockSuite session.
   useEffect(() => {
-    void loadDoc(path)
+    const now = performance.now()
+    const elapsed = now - lastPathChangeRef.current
+    lastPathChangeRef.current = now
+    window.clearTimeout(loadDelayRef.current)
+    loadTokenRef.current += 1
+    if (!path) {
+      void loadDoc('')
+      return
+    }
+    if (loadedPathRef.current && elapsed < 250) {
+      outlineLockIdRef.current = null
+      setLoading(true)
+      loadDelayRef.current = window.setTimeout(() => {
+        void loadDoc(path)
+      }, 140)
+    } else {
+      void loadDoc(path)
+    }
+    return () => window.clearTimeout(loadDelayRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path])
 
@@ -765,6 +786,7 @@ export function DocumentViewContainer() {
       autosaveRef.current?.dispose()
       window.clearTimeout(noticeTimerRef.current)
       window.clearTimeout(metaTimerRef.current)
+      window.clearTimeout(loadDelayRef.current)
       stopOutlineTracking()
     },
     [stopOutlineTracking],
@@ -808,12 +830,6 @@ export function DocumentViewContainer() {
     body = (
       <Suspense fallback={null}>
         <GraphCanvasContainer scope="local" path={path} depth={0} />
-      </Suspense>
-    )
-  } else {
-    body = (
-      <Suspense fallback={null}>
-        <ActivityViewContainer docPath={path} />
       </Suspense>
     )
   }

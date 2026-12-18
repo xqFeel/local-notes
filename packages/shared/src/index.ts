@@ -1,7 +1,14 @@
 export { api } from './api/client'
 export type { ApiErrorBody } from './api/client'
 export { APP_EVENT, DND_MIME } from './constants/dnd'
-export { docPathToUrl, routePathFromParam } from './utils/docPath'
+export {
+  FLOW_SUFFIX,
+  docPathToUrl,
+  flowDisplayName,
+  flowPathToUrl,
+  isFlowFileName,
+  routePathFromParam,
+} from './utils/docPath'
 export { normalizeEntryName } from './utils/names'
 export type { EntryKind, NameResult } from './utils/names'
 export {

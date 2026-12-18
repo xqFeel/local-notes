@@ -3,6 +3,7 @@ export interface GlossaryTerm {
   term: string
   tags: string[]
   description: string
+  example: string
   type: string
   sourcePath: string
   line: number
@@ -19,18 +20,20 @@ export interface GlossaryFile {
   groups: GlossaryTypeGroup[]
 }
 
-const FIELD_RE = /^\s*\*\*\s*(术语|标签|说明)\s*\*\*\s*[:：]\s*(.*)$/
+const FIELD_RE = /^\s*\*\*\s*(术语|标签|说明|示例)\s*\*\*\s*[:：]\s*(.*)$/
+const EXAMPLE_LINE_RE = /^\s*示例\s*[:：]\s*(.*)$/
 const FENCE_RE = /^\s*(```|~~~)/
 const H1_RE = /^#\s+(.+?)\s*#*\s*$/
 const H2_RE = /^##\s+(.+?)\s*#*\s*$/
 
-type Field = 'term' | 'tags' | 'description'
+type Field = 'term' | 'tags' | 'description' | 'example'
 
 interface Draft {
   line: number
   term: string
   tags: string
   description: string[]
+  example: string[]
 }
 
 function frontmatterEnd(lines: string[]): number {
@@ -81,11 +84,13 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
     }
     const type = currentType || stem
     const description = draft.description.join('\n').trim()
+    const example = draft.example.join('\n').trim()
     const term: GlossaryTerm = {
       key: `${path}#L${draft.line}`,
       term: value,
       tags: parseTags(draft.tags),
       description,
+      example,
       type,
       sourcePath: path,
       line: draft.line,
@@ -101,6 +106,7 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
 
     if (inFence) {
       if (draft && field === 'description') draft.description.push(line)
+      if (draft && field === 'example') draft.example.push(line)
       if (FENCE_RE.test(line)) inFence = false
       continue
     }
@@ -108,6 +114,7 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
     if (FENCE_RE.test(line)) {
       inFence = true
       if (draft && field === 'description') draft.description.push(line)
+      if (draft && field === 'example') draft.example.push(line)
       continue
     }
 
@@ -122,7 +129,7 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
     const h2 = H2_RE.exec(line)
     if (h2) {
       flush()
-      draft = { line: index + 1, term: '', tags: '', description: [] }
+      draft = { line: index + 1, term: '', tags: '', description: [], example: [] }
       field = null
       continue
     }
@@ -138,6 +145,9 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
       } else if (name === '标签') {
         field = 'tags'
         draft.tags = value
+      } else if (name === '示例') {
+        field = 'example'
+        draft.example = value ? [value] : []
       } else {
         field = 'description'
         draft.description = value ? [value] : []
@@ -146,7 +156,15 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
     }
 
     if (draft && field === 'description') {
+      const exampleMatch = EXAMPLE_LINE_RE.exec(line)
+      if (exampleMatch) {
+        field = 'example'
+        draft.example = exampleMatch[1] ? [exampleMatch[1]] : []
+        continue
+      }
       draft.description.push(line)
+    } else if (draft && field === 'example') {
+      draft.example.push(line)
     }
   }
 

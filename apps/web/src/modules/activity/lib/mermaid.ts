@@ -64,9 +64,11 @@ export function activityToMarkdown(
   frames: ActivityFrame[],
   nodes: ActivityNode[],
   edges: ActivityEdge[],
+  title = '流程',
 ) {
+  const heading = title.trim() || '流程'
   return [
-    '# 页面公共流程',
+    `# ${heading}`,
     '',
     '```mermaid',
     activityToMermaid(frames, nodes, edges),

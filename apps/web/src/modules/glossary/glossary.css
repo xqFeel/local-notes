@@ -30,7 +30,7 @@
 
 .panel-head span {
   color: var(--text-faint);
-  font-size: 0.625rem;
+  font-size: 0.68rem;
 }
 
 .panel-empty {
@@ -94,7 +94,7 @@
 .dir-count {
   flex: none;
   color: var(--text-faint);
-  font-size: 0.6rem;
+  font-size: 0.66rem;
   font-weight: 400;
 }
 
@@ -219,6 +219,11 @@
   transform: scale(1.08);
 }
 
+.file-remove svg {
+  width: 0.8rem;
+  height: 0.8rem;
+}
+
 .type-group {
   display: flex;
   flex-direction: column;
@@ -227,7 +232,7 @@
 
 .type-name {
   color: var(--text-muted);
-  font-size: 0.65rem;
+  font-size: 0.7rem;
   font-weight: 600;
   letter-spacing: 0.04em;
 }
@@ -269,4 +274,119 @@
 
 .term-card:active {
   cursor: grabbing;
+}
+
+/* referenced term popover on flow nodes */
+.term-ref-toggle {
+  position: absolute;
+  top: -0.55rem;
+  left: -0.55rem;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--accent);
+  font-size: 0.58rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+}
+
+.term-ref-toggle:hover,
+.term-ref-toggle[aria-expanded='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.term-ref-popover {
+  position: absolute;
+  top: calc(100% + 0.45rem);
+  left: -0.5rem;
+  z-index: 30;
+  width: min(260px, 70vw);
+  max-height: 280px;
+  padding: 0.65rem 0.75rem;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 75%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(16px) saturate(1.15);
+  color: var(--text);
+  font-size: 0.74rem;
+  line-height: 1.55;
+  text-align: left;
+  cursor: default;
+}
+
+.term-ref-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.term-ref-head strong {
+  font-size: 0.75rem;
+}
+
+.term-ref-type {
+  flex: none;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.64rem;
+}
+
+.term-ref-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.4rem;
+}
+
+.term-ref-tags span {
+  padding: 0.02rem 0.3rem;
+  border-radius: 0.3rem;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 0.64rem;
+}
+
+.term-ref-muted {
+  margin: 0.15rem 0 0;
+  color: var(--text-muted);
+}
+
+.term-ref-section {
+  margin-top: 0.45rem;
+}
+
+.term-ref-section h4 {
+  margin: 0 0 0.18rem;
+  color: var(--text-faint);
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.term-ref-section p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.term-ref-popover.term-ref-portal {
+  position: fixed;
+  top: auto;
+  left: auto;
+  z-index: 1500;
 }

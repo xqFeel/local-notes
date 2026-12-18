@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.api import assets, docs, files, folders, graph, health, search, stats, tags, themes, tree
+from app.api import assets, docs, files, flow_templates, flows, folders, graph, health, search, stats, tags, themes, tree
 from app.api import index as index_api
 from app.api import settings as settings_api
 from app.api import ws as ws_api
@@ -30,6 +30,7 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logging.basicConfig(level=settings.log_level.upper())
         settings.prepare()
+        flow_templates.ensure_seeded(settings)
 
         loop = asyncio.get_running_loop()
         manager = ConnectionManager()
@@ -104,6 +105,8 @@ def create_app() -> FastAPI:
     application.include_router(tree.router, prefix="/api")
     application.include_router(folders.router, prefix="/api")
     application.include_router(files.router, prefix="/api")
+    application.include_router(flows.router, prefix="/api")
+    application.include_router(flow_templates.router, prefix="/api")
     application.include_router(assets.router, prefix="/api")
     application.include_router(index_api.router, prefix="/api")
     application.include_router(search.router, prefix="/api")

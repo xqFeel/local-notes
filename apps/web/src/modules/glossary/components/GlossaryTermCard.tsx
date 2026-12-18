@@ -11,7 +11,14 @@ export function GlossaryTermCard({ term }: GlossaryTermCardProps) {
   function onDragStart(event: DragEvent<HTMLLIElement>) {
     if (!event.dataTransfer) return
     event.dataTransfer.effectAllowed = 'copy'
-    event.dataTransfer.setData(DND_MIME.term, term.key)
+    event.dataTransfer.setData(
+      DND_MIME.term,
+      JSON.stringify({
+        sourcePath: term.sourcePath,
+        term: term.term,
+        type: term.type,
+      }),
+    )
     event.dataTransfer.setData('text/plain', term.term)
   }
 

@@ -78,7 +78,8 @@ export interface ActivityCanvasHandle {
 }
 
 export interface ActivityCanvasContainerProps {
-  onExport: (markdown: string) => Promise<boolean> | boolean | void
+  onExport?: (markdown: string) => Promise<boolean> | boolean | void
+  exportTitle?: string
 }
 
 function sourceHandleOf(handle?: string) {
@@ -105,8 +106,8 @@ function toFlowEdge(edge: ActivityEdge, selected = false): ActivityFlowEdge {
     label: edge.label,
     selected,
     data: { edgeType: edge.type },
-    labelStyle: { fill: '#475569', fontSize: 10 },
-    labelBgStyle: { fill: '#ffffff', fillOpacity: 0.9 },
+    labelStyle: { fill: 'var(--text-muted)', fontSize: 10 },
+    labelBgStyle: { fill: 'var(--bg-elevated)', fillOpacity: 0.92 },
     style: {
       stroke: style.color,
       strokeWidth: 1.6,
@@ -172,7 +173,7 @@ interface ActivityCanvasInnerProps extends ActivityCanvasContainerProps {
   handleRef: ForwardedRef<ActivityCanvasHandle>
 }
 
-function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) {
+function ActivityCanvasInner({ onExport, exportTitle, handleRef }: ActivityCanvasInnerProps) {
   const frames = useActivityStore((state) => state.frames)
   const storeNodes = useActivityStore((state) => state.nodes)
   const storeEdges = useActivityStore((state) => state.edges)
@@ -320,7 +321,12 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
       )
   }
 
-  function addShapeAt(shape: ActivityShape, label: string, point: { x: number; y: number }) {
+  function addShapeAt(
+    shape: ActivityShape,
+    label: string,
+    point: { x: number; y: number },
+    termRef?: ActivityNode['termRef'],
+  ) {
     const kind = 'action' as const
     const size = activityNodeSize({ kind, shape })
     const frame = frameAtPoint(point)
@@ -328,10 +334,18 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
     if (frame) {
       const x = clamp(point.x - frame.x - size.width / 2, 16, frame.width - size.width - 16)
       const y = clamp(point.y - frame.y - size.height / 2, 56, frame.height - size.height - 10)
-      store.addNode(kind, label, frame.id, x, y, shape)
+      store.addNode(kind, label, frame.id, x, y, shape, termRef)
       return
     }
-    store.addNode(kind, label, undefined, point.x - size.width / 2, point.y - size.height / 2, shape)
+    store.addNode(
+      kind,
+      label,
+      undefined,
+      point.x - size.width / 2,
+      point.y - size.height / 2,
+      shape,
+      termRef,
+    )
   }
 
   function onShapeDragStart(event: DragEvent<HTMLButtonElement>, shape: ActivityShape) {
@@ -369,9 +383,28 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
       return
     }
 
-    const label = event.dataTransfer?.getData('text/plain')?.trim()
-    if (!label) return
-    addShapeAt('rect', label, point)
+    const rawTerm = event.dataTransfer?.getData(TERM_MIME) ?? ''
+    let termRef: ActivityNode['termRef']
+    let termLabel = event.dataTransfer?.getData('text/plain')?.trim() ?? ''
+    try {
+      const parsed = JSON.parse(rawTerm) as {
+        sourcePath?: unknown
+        term?: unknown
+        type?: unknown
+      }
+      if (typeof parsed.sourcePath === 'string' && typeof parsed.term === 'string') {
+        termRef = {
+          sourcePath: parsed.sourcePath,
+          term: parsed.term,
+          type: typeof parsed.type === 'string' ? parsed.type : undefined,
+        }
+        termLabel = parsed.term
+      }
+    } catch {
+      // Older term payloads may not be JSON; fall back to plain label below.
+    }
+    if (!termLabel) return
+    addShapeAt('rect', termLabel, point, termRef)
   }
 
   function setSnapOffset(nodeId: string, dx: number, dy: number) {
@@ -628,12 +661,12 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
   }, [frameDrawMode, screenToFlowPosition])
 
   async function exportMermaid() {
-    if (exportStatus === 'busy') return
+    if (!onExport || exportStatus === 'busy') return
     const state = useActivityStore.getState()
     setExportStatus('busy')
     try {
       const result = await onExport(
-        activityToMarkdown(state.frames, state.nodes, state.edges),
+        activityToMarkdown(state.frames, state.nodes, state.edges, exportTitle),
       )
       if (result === false) {
         setExportStatus('idle')
@@ -724,44 +757,46 @@ function ActivityCanvasInner({ onExport, handleRef }: ActivityCanvasInnerProps) 
         />
       ) : null}
 
-      <div className="activity-export">
-        <button
-          type="button"
-          className={clsx('export-button', `is-${exportStatus}`)}
-          disabled={exportStatus === 'busy'}
-          title="导出当前流程为 Mermaid Markdown"
-          onClick={() => void exportMermaid()}
-        >
-          {exportStatus === 'done' ? (
-            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path
-                d="m3.2 8.3 3 3 6.6-6.6"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path
-                d="M8 2.2v7.4M5.2 6.8 8 9.6l2.8-2.8M2.8 11.5v1.1c0 .7.5 1.2 1.2 1.2h8c.7 0 1.2-.5 1.2-1.2v-1.1"
-                stroke="currentColor"
-                strokeWidth="1.45"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          )}
-          <span>
-            {exportStatus === 'busy'
-              ? '导出中…'
-              : exportStatus === 'done'
-                ? '已导出'
-                : '导出 Mermaid'}
-          </span>
-        </button>
-      </div>
+      {onExport ? (
+        <div className="activity-export">
+          <button
+            type="button"
+            className={clsx('export-button', `is-${exportStatus}`)}
+            disabled={exportStatus === 'busy'}
+            title="导出当前流程为 Mermaid Markdown"
+            onClick={() => void exportMermaid()}
+          >
+            {exportStatus === 'done' ? (
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="m3.2 8.3 3 3 6.6-6.6"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M8 2.2v7.4M5.2 6.8 8 9.6l2.8-2.8M2.8 11.5v1.1c0 .7.5 1.2 1.2 1.2h8c.7 0 1.2-.5 1.2-1.2v-1.1"
+                  stroke="currentColor"
+                  strokeWidth="1.45"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
+            <span>
+              {exportStatus === 'busy'
+                ? '导出中…'
+                : exportStatus === 'done'
+                  ? '已导出'
+                  : '导出 Mermaid'}
+            </span>
+          </button>
+        </div>
+      ) : null}
 
       <ActivityDock
         selectionMode={selectionMode}

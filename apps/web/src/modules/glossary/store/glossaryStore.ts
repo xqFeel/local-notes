@@ -5,6 +5,8 @@ export interface GlossaryFileTerm {
   key: string
   term: string
   tags: string[]
+  sourcePath: string
+  type: string
 }
 
 export interface GlossaryFileView {
@@ -37,6 +39,8 @@ export const useGlossaryStore = create<GlossaryState>((set) => ({
           key: term.key,
           term: term.term,
           tags: term.tags,
+          sourcePath: term.sourcePath,
+          type: term.type,
         })),
       })),
     }

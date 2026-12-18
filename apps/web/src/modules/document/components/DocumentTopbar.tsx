@@ -1,5 +1,4 @@
 import {
-  ActivityViewIcon,
   CodeViewIcon,
   DocumentViewIcon,
   DropdownMenu,
@@ -13,7 +12,7 @@ import {
 } from '@custom-notes/ui'
 import clsx from 'clsx'
 
-export type ViewMode = 'document' | 'source' | 'graph' | 'activity'
+export type ViewMode = 'document' | 'source' | 'graph'
 
 export interface DocumentTopbarProps {
   view: ViewMode
@@ -83,18 +82,6 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
           </IconButton>
         ) : null}
 
-        <div className="structure-switch">
-          <button
-            type="button"
-            title="结构化"
-            aria-label="结构化"
-            className={clsx(view === 'activity' && 'active')}
-            onClick={() => onChangeView('activity')}
-          >
-            <ActivityViewIcon />
-          </button>
-        </div>
-
         <div className="view-switch" role="tablist" aria-label="视图">
           {VIEW_BUTTONS.map(({ value, title: label, Icon }) => (
             <button
@@ -110,78 +97,72 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
           ))}
         </div>
 
-        {view !== 'activity' ? (
-          <>
-            <span className="topbar-divider" />
-            <span className="doc-title" title={title}>
-              {title}
-            </span>
-            <StatusDot tone={status.tone} className="doc-status-dot" title={status.label} />
+        <span className="topbar-divider" />
+        <span className="doc-title" title={title}>
+          {title}
+        </span>
+        <StatusDot tone={status.tone} className="doc-status-dot" title={status.label} />
 
-            <IconButton label="修改标题" onClick={onEditTitle}>
-              <EditIcon />
+        <IconButton label="修改标题" onClick={onEditTitle}>
+          <EditIcon />
+        </IconButton>
+
+        <DropdownMenu
+          trigger={({ toggle }) => (
+            <IconButton
+              label="更多"
+              onClick={(event) => {
+                event.stopPropagation()
+                toggle()
+              }}
+            >
+              <MoreIcon />
             </IconButton>
-
-            <DropdownMenu
-              trigger={({ toggle }) => (
-                <IconButton
-                  label="更多"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    toggle()
+          )}
+        >
+          {(close) => (
+            <div className="topbar-menu">
+              <button
+                type="button"
+                onClick={() => {
+                  close()
+                  onRename()
+                }}
+              >
+                重命名
+              </button>
+              {hasAttachments ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    close()
+                    onAttachments()
                   }}
                 >
-                  <MoreIcon />
-                </IconButton>
-              )}
-            >
-              {(close) => (
-                <div className="topbar-menu">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      close()
-                      onRename()
-                    }}
-                  >
-                    重命名
-                  </button>
-                  {hasAttachments ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        close()
-                        onAttachments()
-                      }}
-                    >
-                      显示相关附件
-                    </button>
-                  ) : null}
-                  <div className="topbar-menu-divider" />
-                  <button
-                    type="button"
-                    className="danger"
-                    onClick={() => {
-                      close()
-                      onDelete()
-                    }}
-                  >
-                    删除
-                  </button>
-                </div>
-              )}
-            </DropdownMenu>
-          </>
-        ) : null}
+                  显示相关附件
+                </button>
+              ) : null}
+              <div className="topbar-menu-divider" />
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  close()
+                  onDelete()
+                }}
+              >
+                删除
+              </button>
+            </div>
+          )}
+        </DropdownMenu>
       </div>
 
-      {view !== 'activity' ? (
-        <div className="topbar-right">
-          <button type="button" className="download-button" disabled={!canDownload} onClick={onDownload}>
-            下载
-          </button>
-        </div>
-      ) : null}
+      <div className="topbar-right">
+        <button type="button" className="download-button" disabled={!canDownload} onClick={onDownload}>
+          下载
+        </button>
+      </div>
     </header>
   )
 }

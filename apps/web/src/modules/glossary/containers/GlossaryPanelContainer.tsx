@@ -10,7 +10,7 @@ export interface GlossaryPanelContainerProps {
 
 /** Container for the glossary directory: store binding and dropped Markdown import. */
 export function GlossaryPanelContainer({
-  hint = '拖拽术语到右侧 frame',
+  hint = '拖到画布',
 }: GlossaryPanelContainerProps) {
   const files = useGlossaryStore((state) => state.files)
   const removeFile = useGlossaryStore((state) => state.removeFile)

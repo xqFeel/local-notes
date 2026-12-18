@@ -70,6 +70,12 @@ export interface ActivityDetails {
   terms?: string[]
 }
 
+export interface TermRef {
+  sourcePath: string
+  term: string
+  type?: string
+}
+
 export interface ActivityNode {
   id: string
   kind: ActivityNodeKind
@@ -79,6 +85,7 @@ export interface ActivityNode {
   parentId?: string
   shape?: ActivityShape
   details?: ActivityDetails
+  termRef?: TermRef
 }
 
 export interface ActivityEdge {
@@ -91,199 +98,6 @@ export interface ActivityEdge {
   targetHandle?: string
 }
 
-export const ACTIVITY_FRAMES: ActivityFrame[] = [
-  {
-    id: 'frame-entry',
-    title: '页面进入',
-    description: '公共流程 + 预留补充区域：路由进入、登录态、权限、重定向',
-    x: 0,
-    y: 0,
-    width: 520,
-    height: 340,
-  },
-  {
-    id: 'frame-interaction',
-    title: '用户操作',
-    description: '公共流程 + 预留补充区域：输入、点击、校验、提交、loading',
-    x: 0,
-    y: 380,
-    width: 520,
-    height: 320,
-  },
-  {
-    id: 'frame-result',
-    title: '请求结果',
-    description: '公共流程 + 预留补充区域：成功、业务错误、网络错误、重试',
-    x: 0,
-    y: 740,
-    width: 520,
-    height: 360,
-  },
-  {
-    id: 'frame-handle',
-    title: '结果处理',
-    description: '公共流程 + 预留补充区域：更新状态、反馈、会话、跳转',
-    x: 0,
-    y: 1140,
-    width: 520,
-    height: 260,
-  },
-]
-
-const FRAME_GAP = 24
-
-function defaultFrames(): ActivityFrame[] {
-  return ACTIVITY_FRAMES.map((frame) => ({ ...frame }))
-}
-
-function commonFlowNodes(): ActivityNode[] {
-  return [
-    {
-      id: 'common-start',
-      kind: 'ui',
-      label: '页面进入',
-      x: 30,
-      y: 70,
-      parentId: 'frame-entry',
-    },
-    {
-      id: 'common-access',
-      kind: 'decision',
-      label: '访问条件 / 登录态通过?',
-      x: 50,
-      y: 150,
-      parentId: 'frame-entry',
-    },
-    {
-      id: 'common-redirect',
-      kind: 'action',
-      label: '拦截 / 重定向',
-      x: 280,
-      y: 150,
-      parentId: 'frame-entry',
-    },
-    {
-      id: 'common-render',
-      kind: 'ui',
-      label: '渲染页面',
-      x: 30,
-      y: 240,
-      parentId: 'frame-entry',
-    },
-    {
-      id: 'common-interaction',
-      kind: 'action',
-      label: '用户操作 / 交互',
-      x: 30,
-      y: 70,
-      parentId: 'frame-interaction',
-    },
-    {
-      id: 'common-loading',
-      kind: 'action',
-      label: 'loading',
-      x: 30,
-      y: 170,
-      parentId: 'frame-interaction',
-    },
-    {
-      id: 'common-result',
-      kind: 'decision',
-      label: '请求结果',
-      x: 50,
-      y: 70,
-      parentId: 'frame-result',
-    },
-    {
-      id: 'common-business',
-      kind: 'action',
-      label: '业务错误 / 提示 / 重试',
-      x: 280,
-      y: 70,
-      parentId: 'frame-result',
-    },
-    {
-      id: 'common-network',
-      kind: 'action',
-      label: '网络错误 / 超时 / 降级',
-      x: 280,
-      y: 180,
-      parentId: 'frame-result',
-    },
-    {
-      id: 'common-handle',
-      kind: 'result',
-      label: '结果处理 / 状态更新 / 反馈 / 跳转',
-      x: 30,
-      y: 90,
-      parentId: 'frame-handle',
-    },
-  ]
-}
-
-function commonFlowEdges(): ActivityEdge[] {
-  return [
-    { id: 'common-e1', source: 'common-start', target: 'common-access', type: 'flow' },
-    {
-      id: 'common-e2',
-      source: 'common-access',
-      target: 'common-render',
-      type: 'yes',
-      label: 'Yes',
-      sourceHandle: 'yes',
-    },
-    {
-      id: 'common-e3',
-      source: 'common-access',
-      target: 'common-redirect',
-      type: 'no',
-      label: 'No',
-      sourceHandle: 'no',
-    },
-    { id: 'common-e4', source: 'common-render', target: 'common-interaction', type: 'flow' },
-    { id: 'common-e5', source: 'common-interaction', target: 'common-loading', type: 'flow' },
-    { id: 'common-e6', source: 'common-loading', target: 'common-result', type: 'flow' },
-    {
-      id: 'common-e7',
-      source: 'common-result',
-      target: 'common-handle',
-      type: 'yes',
-      label: '成功',
-      sourceHandle: 'yes',
-    },
-    {
-      id: 'common-e8',
-      source: 'common-result',
-      target: 'common-business',
-      type: 'no',
-      label: '业务错误',
-      sourceHandle: 'no',
-    },
-    {
-      id: 'common-e9',
-      source: 'common-result',
-      target: 'common-network',
-      type: 'error',
-      label: '网络错误',
-      sourceHandle: 'no',
-    },
-    {
-      id: 'common-e10',
-      source: 'common-business',
-      target: 'common-interaction',
-      type: 'error',
-      label: '重试',
-    },
-    {
-      id: 'common-e11',
-      source: 'common-network',
-      target: 'common-loading',
-      type: 'error',
-      label: '重试 / 降级',
-    },
-  ]
-}
-
 export interface FrameRect {
   x: number
   y: number
@@ -291,14 +105,22 @@ export interface FrameRect {
   height: number
 }
 
+export interface FlowSnapshot {
+  frames: ActivityFrame[]
+  nodes: ActivityNode[]
+  edges: ActivityEdge[]
+  sequence: number
+}
+
+const FRAME_GAP = 24
+
 interface ActivityState {
-  pageName: string
   frames: ActivityFrame[]
   nodes: ActivityNode[]
   edges: ActivityEdge[]
   sequence: number
   version: number
-  loadCommonFlow: (pageName: string) => void
+  hydrate: (snapshot: FlowSnapshot) => boolean
   addFrame: (rect: FrameRect) => string
   removeFrame: (id: string) => void
   addNode: (
@@ -308,6 +130,7 @@ interface ActivityState {
     x: number,
     y: number,
     shape?: ActivityShape,
+    termRef?: TermRef,
   ) => string
   renameNode: (id: string, label: string) => void
   setNodePosition: (id: string, x: number, y: number) => void
@@ -337,9 +160,12 @@ function framesTooClose(a: FrameRect, b: FrameRect): boolean {
 }
 
 /**
- * Keep the dragged frame at least FRAME_GAP away from every other frame in all
+ * Keep a frame at least FRAME_GAP away from every other frame in all
  * directions. Other frames stay put so frames can be arranged either
- * vertically or horizontally; the dragged frame resolves to the nearest side.
+ * vertically or horizontally; the moved frame resolves to the nearest legal
+ * position. Enumerating obstacle boundaries (instead of greedily jumping off
+ * one conflict at a time) avoids oscillating between two neighbors when the
+ * frame is too tall to fit between them.
  */
 function resolveFramePosition(
   frames: ActivityFrame[],
@@ -350,29 +176,77 @@ function resolveFramePosition(
   if (!frame) return next
   const others = frames.filter((item) => item.id !== id)
   const origin = { x: next.x, y: next.y }
-  let x = next.x
-  let y = next.y
-
-  for (let iteration = 0; iteration < 12; iteration += 1) {
-    const rect: FrameRect = { x, y, width: frame.width, height: frame.height }
-    const conflict = others.find((other) => framesTooClose(rect, other))
-    if (!conflict) break
-
-    const candidates = [
-      { x: conflict.x + conflict.width + FRAME_GAP, y },
-      { x: conflict.x - FRAME_GAP - frame.width, y },
-      { x, y: conflict.y + conflict.height + FRAME_GAP },
-      { x, y: conflict.y - FRAME_GAP - frame.height },
-    ]
-    const distance = (candidate: { x: number; y: number }) =>
-      (candidate.x - origin.x) ** 2 + (candidate.y - origin.y) ** 2
-    const best = candidates.reduce((left, right) =>
-      distance(left) <= distance(right) ? left : right,
-    )
-    x = best.x
-    y = best.y
+  const originRect: FrameRect = {
+    x: origin.x,
+    y: origin.y,
+    width: frame.width,
+    height: frame.height,
   }
-  return { x, y }
+  if (!others.some((other) => framesTooClose(originRect, other))) return origin
+
+  const xs = new Set<number>([origin.x])
+  const ys = new Set<number>([origin.y])
+  for (const other of others) {
+    xs.add(other.x + other.width + FRAME_GAP)
+    xs.add(other.x - FRAME_GAP - frame.width)
+    ys.add(other.y + other.height + FRAME_GAP)
+    ys.add(other.y - FRAME_GAP - frame.height)
+  }
+
+  let best: { x: number; y: number } | null = null
+  let bestDistance = Number.POSITIVE_INFINITY
+  let bestAxisChanges = 3
+  for (const x of xs) {
+    for (const y of ys) {
+      const rect: FrameRect = { x, y, width: frame.width, height: frame.height }
+      if (others.some((other) => framesTooClose(rect, other))) continue
+      const dx = x - origin.x
+      const dy = y - origin.y
+      const distance = dx * dx + dy * dy
+      const axisChanges = (dx !== 0 ? 1 : 0) + (dy !== 0 ? 1 : 0)
+      if (
+        distance < bestDistance - 1e-9 ||
+        (Math.abs(distance - bestDistance) <= 1e-9 && axisChanges < bestAxisChanges)
+      ) {
+        best = { x, y }
+        bestDistance = distance
+        bestAxisChanges = axisChanges
+      }
+    }
+  }
+  return best ?? origin
+}
+
+/** Repair overlapping frames saved before the collision solver was fixed. */
+function normalizeFrameLayout(frames: ActivityFrame[]): {
+  frames: ActivityFrame[]
+  changed: boolean
+} {
+  const result = frames.map((frame) => ({ ...frame }))
+  let changed = false
+  for (let index = 1; index < result.length; index += 1) {
+    const frame = result[index]
+    if (!frame) continue
+    const rect: FrameRect = {
+      x: frame.x,
+      y: frame.y,
+      width: frame.width,
+      height: frame.height,
+    }
+    const conflictsEarlier = result
+      .slice(0, index)
+      .some((other) => framesTooClose(rect, other))
+    if (!conflictsEarlier) continue
+    const resolved = resolveFramePosition(result, frame.id, {
+      x: frame.x,
+      y: frame.y,
+    })
+    if (resolved.x !== frame.x || resolved.y !== frame.y) {
+      result[index] = { ...frame, ...resolved }
+      changed = true
+    }
+  }
+  return { frames: changed ? result : frames, changed }
 }
 
 function shiftFramesOnResize(
@@ -391,7 +265,7 @@ function shiftFramesOnResize(
   const dw = next.width - old.width
   const dh = next.height - old.height
 
-  return frames.map((other) => {
+  const shifted = frames.map((other) => {
     if (other.id === frame.id) {
       return { ...other, ...next }
     }
@@ -418,25 +292,60 @@ function shiftFramesOnResize(
     }
     return x === other.x && y === other.y ? other : { ...other, x, y }
   })
+
+  // Growing in both directions can reach frames that were diagonal to the old
+  // rect and therefore not shifted above. Resolve any remaining conflicts
+  // while keeping the resized frame fixed.
+  for (let pass = 0; pass < frames.length; pass += 1) {
+    let moved = false
+    for (let index = 0; index < shifted.length; index += 1) {
+      const other = shifted[index]
+      if (!other || other.id === frame.id) continue
+      const rect: FrameRect = {
+        x: other.x,
+        y: other.y,
+        width: other.width,
+        height: other.height,
+      }
+      const conflicts = shifted.some(
+        (item) => item.id !== other.id && framesTooClose(rect, item),
+      )
+      if (!conflicts) continue
+      const resolved = resolveFramePosition(shifted, other.id, {
+        x: other.x,
+        y: other.y,
+      })
+      if (resolved.x !== other.x || resolved.y !== other.y) {
+        shifted[index] = { ...other, ...resolved }
+        moved = true
+      }
+    }
+    if (!moved) break
+  }
+
+  return shifted
 }
 
 export const useActivityStore = create<ActivityState>((set, get) => ({
-  pageName: '登录',
-  frames: defaultFrames(),
-  nodes: commonFlowNodes(),
-  edges: commonFlowEdges(),
+  frames: [],
+  nodes: [],
+  edges: [],
   sequence: 0,
   version: 0,
 
-  loadCommonFlow: (pageName) => {
+  hydrate: (snapshot) => {
+    const layout = normalizeFrameLayout(snapshot.frames)
     set((state) => ({
-      pageName,
-      frames: defaultFrames(),
-      nodes: commonFlowNodes(),
-      edges: commonFlowEdges(),
-      sequence: 0,
+      frames: layout.frames.map((frame) => ({ ...frame })),
+      nodes: snapshot.nodes.map((node) => ({
+        ...node,
+        termRef: node.termRef ? { ...node.termRef } : undefined,
+      })),
+      edges: snapshot.edges.map((edge) => ({ ...edge })),
+      sequence: snapshot.sequence,
       version: state.version + 1,
     }))
+    return layout.changed
   },
 
   addFrame: (rect) => {
@@ -491,12 +400,15 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     })
   },
 
-  addNode: (kind, label, parentId, x, y, shape) => {
+  addNode: (kind, label, parentId, x, y, shape, termRef) => {
     const state = get()
     const sequence = state.sequence + 1
     const id = `activity-${sequence}`
     set({
-      nodes: [...state.nodes, { id, kind, label, x, y, parentId, shape }],
+      nodes: [
+        ...state.nodes,
+        { id, kind, label, x, y, parentId, shape, termRef },
+      ],
       sequence,
       version: state.version + 1,
     })
@@ -513,11 +425,15 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   setNodePosition: (id, x, y) => {
-    set((state) => ({
-      nodes: state.nodes.map((node) =>
-        node.id === id && (node.x !== x || node.y !== y) ? { ...node, x, y } : node,
-      ),
-    }))
+    set((state) => {
+      let changed = false
+      const nodes = state.nodes.map((node) => {
+        if (node.id !== id || (node.x === x && node.y === y)) return node
+        changed = true
+        return { ...node, x, y }
+      })
+      return changed ? { nodes, version: state.version + 1 } : state
+    })
   },
 
   removeNode: (id) => {
