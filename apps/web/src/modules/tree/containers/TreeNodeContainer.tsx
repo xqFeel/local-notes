@@ -1,8 +1,19 @@
-import { api, docPathToUrl, DND_MIME, normalizeEntryName, routePathFromParam } from '@custom-notes/shared'
-import { useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import {
+  api,
+  docPathToUrl,
+  DND_MIME,
+  flowDisplayName,
+  flowPathToUrl,
+  isFlowFileName,
+  normalizeEntryName,
+  routePathFromParam,
+} from '@custom-notes/shared'
+import { useEffect, useRef, useState } from 'react'
+import type { DragEvent, KeyboardEvent } from 'react'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { confirmAction, notice } from '@/modules/feedback'
 import { useTreeStore } from '../store/treeStore'
+import { useTreeDragStore, type TreeDragItem } from '../store/treeDragStore'
 import type { TreeNode } from '../model/types'
 import { TreeNodeView } from '../components/TreeNodeView'
 
@@ -12,6 +23,9 @@ export interface TreeNodeContainerProps {
   onSelect: (node: TreeNode) => void
   onCreateFolder: (node: TreeNode) => void
   onAddDoc: (node: TreeNode) => void
+  onAddFlow: (node: TreeNode) => void
+  onMoveDrop: (item: TreeDragItem, targetDir: string) => void
+  onMoveRequest: (node: TreeNode) => void
 }
 
 function parentPath(path: string): string {
@@ -23,23 +37,56 @@ function joinPath(base: string, name: string): string {
   return base ? `${base}/${name}` : name
 }
 
-/** Container for a tree node: expansion, drag source, rename and delete actions. */
+function isFlowNode(node: TreeNode): boolean {
+  return node.type === 'file' && (node.fileKind === 'flow' || isFlowFileName(node.name))
+}
+
+function isValidMoveTarget(targetDir: string, item: TreeDragItem): boolean {
+  if (parentPath(item.path) === targetDir) return false
+  if (item.type === 'dir' && (targetDir === item.path || targetDir.startsWith(`${item.path}/`))) {
+    return false
+  }
+  return true
+}
+
+/** Container for a tree node: expansion, drag move, rename and delete actions. */
 export function TreeNodeContainer({
   node,
   selectedPath,
   onSelect,
   onCreateFolder,
   onAddDoc,
+  onAddFlow,
+  onMoveDrop,
+  onMoveRequest,
 }: TreeNodeContainerProps) {
   const navigate = useNavigate()
+  const location = useLocation()
   const params = useParams()
   const currentPath = routePathFromParam(params['*'])
   const refresh = useTreeStore((state) => state.refresh)
+  const flowNode = isFlowNode(node)
+  const dragging = useTreeDragStore((state) => state.dragging?.path === node.path)
+  const dropTarget = useTreeDragStore((state) =>
+    node.type === 'dir' ? state.target === node.path : false,
+  )
 
   const [open, setOpen] = useState(node.type === 'dir' && node.path.split('/').length <= 1)
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
   const [busy, setBusy] = useState(false)
+  const expandTimerRef = useRef<number | undefined>(undefined)
+
+  function clearExpandTimer() {
+    window.clearTimeout(expandTimerRef.current)
+    expandTimerRef.current = undefined
+  }
+
+  useEffect(() => () => clearExpandTimer(), [])
+
+  useEffect(() => {
+    if (!dropTarget) clearExpandTimer()
+  }, [dropTarget])
 
   function activate() {
     if (renaming) return
@@ -50,18 +97,104 @@ export function TreeNodeContainer({
     onSelect(node)
   }
 
-  function onDragStart(event: React.DragEvent<HTMLDivElement>) {
-    if (node.type !== 'file' || node.is_markdown === false || renaming || !event.dataTransfer) {
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (renaming || event.target !== event.currentTarget) return
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      activate()
+      return
+    }
+    if (node.type !== 'dir') return
+    if (event.key === 'ArrowRight' && !open) {
+      event.preventDefault()
+      setOpen(true)
+    } else if (event.key === 'ArrowLeft' && open) {
+      event.preventDefault()
+      setOpen(false)
+    }
+  }
+
+  function onDragStart(event: DragEvent<HTMLDivElement>) {
+    if (renaming || !event.dataTransfer) {
       event.preventDefault()
       return
     }
-    event.dataTransfer.effectAllowed = 'copy'
-    event.dataTransfer.setData(DND_MIME.doc, JSON.stringify({ path: node.path }))
+    const canDrag =
+      node.type === 'dir' ||
+      (node.type === 'file' && (flowNode || node.is_markdown !== false))
+    if (!canDrag) {
+      event.preventDefault()
+      return
+    }
+    const item: TreeDragItem = {
+      path: node.path,
+      name: node.name,
+      type: node.type,
+      fileKind: node.fileKind,
+    }
+    event.dataTransfer.effectAllowed = 'copyMove'
+    event.dataTransfer.setData(DND_MIME.tree, JSON.stringify(item))
     event.dataTransfer.setData('text/plain', node.path)
+    if (node.type === 'file' && !flowNode && node.is_markdown !== false) {
+      // Markdown files remain draggable into the glossary drawer as well.
+      event.dataTransfer.setData(DND_MIME.doc, JSON.stringify({ path: node.path }))
+    }
+    useTreeDragStore.getState().setDragging(item)
+  }
+
+  function onDragEnd() {
+    clearExpandTimer()
+    useTreeDragStore.getState().reset()
+  }
+
+  function onDragOver(event: DragEvent<HTMLDivElement>) {
+    const state = useTreeDragStore.getState()
+    const item = state.dragging
+    if (!item) return
+    // Keep the event away from the root drop zone for every row.
+    event.stopPropagation()
+    if (node.type !== 'dir') return
+    if (!isValidMoveTarget(node.path, item)) {
+      clearExpandTimer()
+      if (state.target === node.path) state.setTarget(null)
+      return
+    }
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+    if (state.target !== node.path) state.setTarget(node.path)
+    if (!open && expandTimerRef.current === undefined) {
+      expandTimerRef.current = window.setTimeout(() => {
+        expandTimerRef.current = undefined
+        setOpen(true)
+      }, 500)
+    }
+  }
+
+  function onDragLeave(event: DragEvent<HTMLDivElement>) {
+    const next = event.relatedTarget
+    if (next instanceof Node && event.currentTarget.contains(next)) return
+    clearExpandTimer()
+    const state = useTreeDragStore.getState()
+    if (state.target === node.path) state.setTarget(null)
+  }
+
+  function onDrop(event: DragEvent<HTMLDivElement>) {
+    const state = useTreeDragStore.getState()
+    const item = state.dragging
+    if (!item) return
+    event.preventDefault()
+    event.stopPropagation()
+    clearExpandTimer()
+    const targetDir = node.type === 'dir' ? node.path : ''
+    const valid = node.type === 'dir' && isValidMoveTarget(targetDir, item)
+    state.reset()
+    if (!valid) return
+    setOpen(true)
+    onMoveDrop(item, targetDir)
   }
 
   function startRename() {
-    setRenameValue(node.name)
+    setRenameValue(flowNode ? flowDisplayName(node.name) : node.name)
     setRenaming(true)
   }
 
@@ -73,14 +206,25 @@ export function TreeNodeContainer({
   function targetPath(name: string): string {
     const trimmed = name.trim()
     if (!trimmed) return ''
-    const fileName =
-      node.type === 'file' && !/\.(md|markdown)$/i.test(trimmed) ? `${trimmed}.md` : trimmed
+    let fileName = trimmed
+    if (node.type === 'file') {
+      if (flowNode) {
+        fileName = isFlowFileName(trimmed) ? trimmed : `${trimmed}.flow.json`
+      } else if (!/\.(md|markdown)$/i.test(trimmed)) {
+        fileName = `${trimmed}.md`
+      }
+    }
     return joinPath(parentPath(node.path), fileName)
+  }
+
+  function viewUrl(path: string): string {
+    return location.pathname.startsWith('/flow') ? flowPathToUrl(path) : docPathToUrl(path)
   }
 
   async function commitRename() {
     if (busy || !renaming) return
-    const normalized = normalizeEntryName(renameValue, node.type === 'dir' ? 'folder' : 'doc')
+    const kind = node.type === 'dir' ? 'folder' : flowNode ? 'flow' : 'doc'
+    const normalized = normalizeEntryName(renameValue, kind)
     if (normalized.error) {
       notice.error(normalized.error)
       return
@@ -98,17 +242,20 @@ export function TreeNodeContainer({
 
     setBusy(true)
     try {
-      await api.post(node.type === 'dir' ? '/folders/rename' : '/files/rename', {
-        from: node.path,
-        to: target,
-      })
+      await api.post(
+        node.type === 'dir' ? '/folders/rename' : flowNode ? '/flows/rename' : '/files/rename',
+        {
+          from: node.path,
+          to: target,
+        },
+      )
       cancelRename()
       await refresh()
       if (currentPath === node.path) {
-        navigate(docPathToUrl(target))
+        navigate(viewUrl(target))
       } else if (node.type === 'dir' && currentPath.startsWith(`${node.path}/`)) {
         const next = target + currentPath.slice(node.path.length)
-        navigate(docPathToUrl(next))
+        navigate(viewUrl(next))
       }
     } catch (error) {
       notice.error(error instanceof Error ? error.message : '重命名失败')
@@ -120,7 +267,12 @@ export function TreeNodeContainer({
   async function deleteItem() {
     const confirmed = await confirmAction({
       title: '删除',
-      message: `删除 ${node.name}？此操作不可撤销。`,
+      message:
+        node.type === 'dir'
+          ? `删除 ${node.name}？此操作不可撤销。`
+          : flowNode
+            ? `删除流程 ${flowDisplayName(node.name)}？只删除流程文件，不影响 Markdown 文档。`
+            : `删除 ${node.name}？此操作不可撤销。`,
       confirmText: '删除',
       danger: true,
     })
@@ -130,7 +282,9 @@ export function TreeNodeContainer({
       await api.del(
         node.type === 'dir'
           ? `/folders?path=${encodeURIComponent(node.path)}`
-          : `/files?path=${encodeURIComponent(node.path)}`,
+          : flowNode
+            ? `/flows?path=${encodeURIComponent(node.path)}`
+            : `/files?path=${encodeURIComponent(node.path)}`,
       )
       await refresh()
       if (
@@ -154,14 +308,23 @@ export function TreeNodeContainer({
       renaming={renaming}
       renameValue={renameValue}
       busy={busy}
+      dragging={dragging}
+      dropTarget={dropTarget}
       onActivate={activate}
+      onKeyDown={onKeyDown}
       onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
       onRenameChange={setRenameValue}
       onRenameCommit={() => void commitRename()}
       onRenameCancel={cancelRename}
       onStartRename={startRename}
+      onMoveRequest={() => onMoveRequest(node)}
       onCreateFolder={() => onCreateFolder(node)}
       onAddDoc={() => onAddDoc(node)}
+      onAddFlow={() => onAddFlow(node)}
       onDelete={() => void deleteItem()}
     >
       {node.type === 'dir' && open && node.children?.length
@@ -173,6 +336,9 @@ export function TreeNodeContainer({
               onSelect={onSelect}
               onCreateFolder={onCreateFolder}
               onAddDoc={onAddDoc}
+              onAddFlow={onAddFlow}
+              onMoveDrop={onMoveDrop}
+              onMoveRequest={onMoveRequest}
             />
           ))
         : null}

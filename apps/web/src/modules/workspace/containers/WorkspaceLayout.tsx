@@ -45,7 +45,10 @@ export function WorkspaceLayout() {
       }
       collapsed={sidebar.collapsed}
       sidebarWidth={sidebar.collapsed ? sidebar.expandedWidth : sidebar.width}
+      minSidebarWidth={sidebar.minWidth}
+      maxSidebarWidth={sidebar.maxWidth}
       onResizeStart={sidebar.startResize}
+      onResizeBy={sidebar.resizeBy}
       onResetWidth={sidebar.resetWidth}
       onExpand={sidebar.expand}
       showExpandButton={!isDocumentDetail}

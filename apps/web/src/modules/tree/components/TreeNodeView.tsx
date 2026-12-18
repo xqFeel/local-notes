@@ -1,6 +1,12 @@
-import { DropdownMenu, type DropdownMenuProps } from '@custom-notes/ui'
+import {
+  ChevronDownIcon,
+  DropdownMenu,
+  FolderIcon,
+  type DropdownMenuProps,
+} from '@custom-notes/ui'
+import { flowDisplayName } from '@custom-notes/shared'
 import clsx from 'clsx'
-import type { DragEvent, ReactNode } from 'react'
+import type { DragEvent, KeyboardEvent, ReactNode } from 'react'
 import type { TreeNode } from '../model/types'
 
 export interface TreeNodeViewProps {
@@ -10,15 +16,24 @@ export interface TreeNodeViewProps {
   renaming: boolean
   renameValue: string
   busy: boolean
+  dragging?: boolean
+  dropTarget?: boolean
   children?: ReactNode
   onActivate: () => void
+  onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void
   onDragStart: (event: DragEvent<HTMLDivElement>) => void
+  onDragEnd: (event: DragEvent<HTMLDivElement>) => void
+  onDragOver: (event: DragEvent<HTMLDivElement>) => void
+  onDragLeave: (event: DragEvent<HTMLDivElement>) => void
+  onDrop: (event: DragEvent<HTMLDivElement>) => void
   onRenameChange: (value: string) => void
   onRenameCommit: () => void
   onRenameCancel: () => void
   onStartRename: () => void
+  onMoveRequest: () => void
   onCreateFolder: () => void
   onAddDoc: () => void
+  onAddFlow: () => void
   onDelete: () => void
 }
 
@@ -30,32 +45,61 @@ export function TreeNodeView({
   renaming,
   renameValue,
   busy,
+  dragging = false,
+  dropTarget = false,
   children,
   onActivate,
+  onKeyDown,
   onDragStart,
+  onDragEnd,
+  onDragOver,
+  onDragLeave,
+  onDrop,
   onRenameChange,
   onRenameCommit,
   onRenameCancel,
   onStartRename,
+  onMoveRequest,
   onCreateFolder,
   onAddDoc,
+  onAddFlow,
   onDelete,
 }: TreeNodeViewProps) {
-  const dragEnabled = node.type === 'file' && node.is_markdown !== false && !renaming
+  const isFlow = node.type === 'file' && node.fileKind === 'flow'
+  const isMarkdown =
+    node.type === 'file' && !isFlow && (node.fileKind === 'markdown' || node.is_markdown !== false)
+  const canMove =
+    node.type === 'dir' || (node.type === 'file' && (isFlow || node.is_markdown !== false))
+  const dragEnabled = canMove && !renaming
+  const label = isFlow ? flowDisplayName(node.name) : node.name
 
   return (
-    <li className="tree-item">
+    <li className="tree-item" role="none">
       <div
         className={clsx(
           'tree-row',
           selected && 'selected',
-          node.type === 'file' && node.is_markdown === false && 'muted',
+          dragging && 'dragging',
+          dropTarget && 'drop-target',
+          node.type === 'file' && node.is_markdown === false && !isFlow && 'muted',
         )}
+        role="treeitem"
+        tabIndex={renaming ? -1 : 0}
+        aria-selected={node.type === 'file' ? selected : undefined}
+        aria-expanded={node.type === 'dir' ? open : undefined}
+        aria-current={selected ? 'page' : undefined}
         draggable={dragEnabled}
         onClick={onActivate}
+        onKeyDown={onKeyDown}
         onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
       >
-        <span className="tree-caret">{node.type === 'dir' ? (open ? '▾' : '▸') : ''}</span>
+        <span className={clsx('tree-caret', node.type === 'dir' && open && 'open')}>
+          {node.type === 'dir' ? <ChevronDownIcon /> : null}
+        </span>
 
         {renaming ? (
           <input
@@ -77,30 +121,71 @@ export function TreeNodeView({
             onBlur={onRenameCancel}
           />
         ) : (
-          <span className="tree-label">{node.name}</span>
+          <>
+            {node.type === 'dir' ? (
+              <span className="tree-dir-icon" aria-hidden="true">
+                <FolderIcon />
+              </span>
+            ) : null}
+            {isFlow ? (
+              <span className="tree-flow-icon" aria-hidden="true">
+                <svg viewBox="0 0 16 16" fill="none">
+                  <rect x="2" y="2.5" width="5" height="4" rx="1" stroke="currentColor" strokeWidth="1.2" />
+                  <rect x="9" y="9.5" width="5" height="4" rx="1" stroke="currentColor" strokeWidth="1.2" />
+                  <path d="M4.5 6.5v3.2c0 1 .8 1.8 1.8 1.8h2.7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+                </svg>
+              </span>
+            ) : isMarkdown ? (
+              <span className="tree-doc-icon" aria-hidden="true">
+                <svg viewBox="0 0 16 16" fill="none">
+                  <path
+                    d="M4 2.5h5l3 3v8H4z"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M9 2.5v3h3M6.2 8.4h3.6M6.2 10.8h3.6"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </span>
+            ) : null}
+            <span className="tree-label">{label}</span>
+          </>
         )}
 
         {!renaming ? (
           <TreeNodeMenu
+            canMove={canMove}
             onStartRename={onStartRename}
+            onMoveRequest={onMoveRequest}
             onCreateFolder={onCreateFolder}
             onAddDoc={onAddDoc}
+            onAddFlow={onAddFlow}
             onDelete={onDelete}
           />
         ) : null}
       </div>
 
       {node.type === 'dir' && open && node.children?.length ? (
-        <ul className="tree-children">{children}</ul>
+        <ul className="tree-children" role="group">
+          {children}
+        </ul>
       ) : null}
     </li>
   )
 }
 
 interface TreeNodeMenuProps {
+  canMove: boolean
   onStartRename: () => void
+  onMoveRequest: () => void
   onCreateFolder: () => void
   onAddDoc: () => void
+  onAddFlow: () => void
   onDelete: () => void
 }
 
@@ -120,9 +205,12 @@ const trigger: DropdownMenuProps['trigger'] = ({ toggle }) => (
 )
 
 function TreeNodeMenu({
+  canMove,
   onStartRename,
+  onMoveRequest,
   onCreateFolder,
   onAddDoc,
+  onAddFlow,
   onDelete,
 }: TreeNodeMenuProps) {
   return (
@@ -138,6 +226,17 @@ function TreeNodeMenu({
           >
             重命名
           </button>
+          {canMove ? (
+            <button
+              type="button"
+              onClick={() => {
+                close()
+                onMoveRequest()
+              }}
+            >
+              移动到…
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => {
@@ -155,6 +254,15 @@ function TreeNodeMenu({
             }}
           >
             添加文档
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              close()
+              onAddFlow()
+            }}
+          >
+            新建流程
           </button>
           <div className="tree-menu-divider" />
           <button

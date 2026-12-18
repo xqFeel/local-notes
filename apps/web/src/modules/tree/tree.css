@@ -1,4 +1,5 @@
 .file-tree {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -6,6 +7,7 @@
 }
 
 .tree-root {
+  flex: 1;
   margin: 0;
   padding: 0;
   overflow-x: hidden;
@@ -90,6 +92,11 @@
   user-select: none;
   white-space: nowrap;
   overflow: hidden;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
 }
 
 .tree-row:hover {
@@ -99,18 +106,51 @@
 .tree-row.selected {
   background: var(--accent-soft);
   color: var(--accent);
-  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.tree-row.selected .tree-label {
+  font-weight: 650;
+}
+
+.tree-row.dragging {
+  opacity: 0.42;
+}
+
+.tree-row.drop-target {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
 }
 
 .tree-row.muted {
   color: var(--text-faint);
 }
 
+.tree-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--accent-soft);
+}
+
 .tree-caret {
-  display: inline-block;
+  display: inline-flex;
   width: 1em;
+  height: 1em;
   flex: none;
+  align-items: center;
+  justify-content: center;
   color: var(--text-faint);
+}
+
+.tree-caret svg {
+  width: 0.8rem;
+  height: 0.8rem;
+  transform: rotate(-90deg);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.tree-caret.open svg {
+  transform: rotate(0deg);
 }
 
 .tree-label {
@@ -174,4 +214,113 @@
   height: 1.5rem;
   align-items: center;
   gap: 0.45rem;
+}
+
+.tree-flow-icon,
+.tree-doc-icon,
+.tree-dir-icon {
+  display: inline-flex;
+  flex: none;
+  width: 0.95rem;
+  height: 0.95rem;
+  align-items: center;
+  justify-content: center;
+}
+
+.tree-flow-icon {
+  color: var(--accent);
+}
+
+.tree-doc-icon,
+.tree-dir-icon {
+  color: var(--text-muted);
+}
+
+.tree-row.selected .tree-doc-icon,
+.tree-row.selected .tree-dir-icon {
+  color: var(--accent);
+}
+
+.tree-flow-icon svg,
+.tree-doc-icon svg,
+.tree-dir-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.tree-root-drop {
+  position: absolute;
+  right: 0.35rem;
+  bottom: 0.5rem;
+  left: 0.35rem;
+  z-index: 12;
+  padding: 0.45rem 0.65rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(14px) saturate(1.15);
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  text-align: center;
+  pointer-events: auto;
+  animation: tree-root-drop-in 160ms var(--ease-out);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.tree-root-drop.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+
+@keyframes tree-root-drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* keyboard-accessible move dialog */
+.move-dialog-panel {
+  width: min(430px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 1rem;
+}
+
+.move-dialog-panel h2 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.move-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+.move-dialog-field select {
+  width: 100%;
+  height: 2.2rem;
+  padding: 0 0.55rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 0.8rem;
+}
+
+.move-dialog-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.74rem;
 }

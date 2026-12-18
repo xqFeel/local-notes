@@ -92,6 +92,25 @@ export function useSidebarState() {
     }
   }, [])
 
+  const resizeBy = useCallback(
+    (delta: number) => {
+      setWidthState(() => {
+        const next = Math.min(maxWidth, Math.max(MIN_WIDTH, (width || lastExpandedWidth.current) + delta))
+        lastExpandedWidth.current = next
+        try {
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({ width: next, maxWidth, collapsed: false }),
+          )
+        } catch {
+          // Ignore storage failures.
+        }
+        return next
+      })
+    },
+    [width, maxWidth],
+  )
+
   const startResize = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (event.button !== 0) return
@@ -141,10 +160,13 @@ export function useSidebarState() {
   return {
     width,
     expandedWidth: lastExpandedWidth.current,
+    maxWidth,
+    minWidth: MIN_WIDTH,
     collapsed,
     collapse,
     expand,
     resetWidth,
+    resizeBy,
     startResize,
   }
 }

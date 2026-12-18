@@ -1,5 +1,6 @@
 import { Skeleton } from '@custom-notes/ui'
-import type { ReactNode } from 'react'
+import clsx from 'clsx'
+import type { DragEvent, ReactNode } from 'react'
 
 export interface FileTreeViewProps {
   error: string
@@ -7,16 +8,39 @@ export interface FileTreeViewProps {
   hasNodes: boolean
   tree: ReactNode
   onCreateDoc: () => void
+  dragging?: boolean
+  rootDropActive?: boolean
+  onRootDragOver?: (event: DragEvent<HTMLDivElement>) => void
+  onRootDragLeave?: (event: DragEvent<HTMLDivElement>) => void
+  onRootDrop?: (event: DragEvent<HTMLDivElement>) => void
 }
 
 /** Presentational tree panel: error, empty guidance and the node list slot. */
-export function FileTreeView({ error, loading, hasNodes, tree, onCreateDoc }: FileTreeViewProps) {
+export function FileTreeView({
+  error,
+  loading,
+  hasNodes,
+  tree,
+  onCreateDoc,
+  dragging = false,
+  rootDropActive = false,
+  onRootDragOver,
+  onRootDragLeave,
+  onRootDrop,
+}: FileTreeViewProps) {
   return (
-    <div className="file-tree">
+    <div
+      className={clsx('file-tree', dragging && 'is-dragging', rootDropActive && 'drop-root')}
+      onDragOver={onRootDragOver}
+      onDragLeave={onRootDragLeave}
+      onDrop={onRootDrop}
+    >
       {error ? <p className="tree-error">{error}</p> : null}
 
       {hasNodes ? (
-        <ul className="tree-root">{tree}</ul>
+        <ul className="tree-root" role="tree" aria-label="文档目录">
+          {tree}
+        </ul>
       ) : loading ? (
         <div className="tree-skeleton" role="status" aria-label="正在加载文件树…">
           {[0, 1, 2, 3, 4, 5].map((index) => (
@@ -62,6 +86,12 @@ export function FileTreeView({ error, loading, hasNodes, tree, onCreateDoc }: Fi
           </button>
         </div>
       )}
+
+      {dragging ? (
+        <div className={clsx('tree-root-drop', rootDropActive && 'active')}>
+          拖到这里移动到根目录
+        </div>
+      ) : null}
     </div>
   )
 }
