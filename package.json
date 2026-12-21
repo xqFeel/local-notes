@@ -2,6 +2,7 @@
   "name": "local-notes-workspace",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "pnpm --filter @local-notes/web dev",

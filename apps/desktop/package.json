@@ -2,6 +2,7 @@
   "name": "@local-notes/desktop",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "知笺桌面端（Electron Windows 打包）",
   "author": "local-notes",
   "main": "dist/main.cjs",
