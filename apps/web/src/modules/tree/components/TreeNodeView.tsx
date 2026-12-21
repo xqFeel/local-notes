@@ -205,6 +205,7 @@ export function TreeNodeView({
         {!renaming && canManage ? (
           <TreeNodeMenu
             canMove={canMove}
+            canAddChildren={node.type === 'dir'}
             onStartRename={onStartRename}
             onMoveRequest={onMoveRequest}
             onCreateFolder={onCreateFolder}
@@ -226,6 +227,7 @@ export function TreeNodeView({
 
 interface TreeNodeMenuProps {
   canMove: boolean
+  canAddChildren: boolean
   onStartRename: () => void
   onMoveRequest: () => void
   onCreateFolder: () => void
@@ -252,6 +254,7 @@ const trigger: DropdownMenuProps['trigger'] = ({ toggle }) => (
 
 function TreeNodeMenu({
   canMove,
+  canAddChildren,
   onStartRename,
   onMoveRequest,
   onCreateFolder,
@@ -283,33 +286,37 @@ function TreeNodeMenu({
               移动到…
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              close()
-              onCreateFolder()
-            }}
-          >
-            创建文件夹
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              close()
-              onAddDoc()
-            }}
-          >
-            添加文档
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              close()
-              onAddFlow()
-            }}
-          >
-            新建流程
-          </button>
+          {canAddChildren ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  close()
+                  onCreateFolder()
+                }}
+              >
+                创建文件夹
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  close()
+                  onAddDoc()
+                }}
+              >
+                添加文档
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  close()
+                  onAddFlow()
+                }}
+              >
+                新建流程
+              </button>
+            </>
+          ) : null}
           <div className="tree-menu-divider" />
           <button
             type="button"
