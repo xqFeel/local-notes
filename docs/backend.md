@@ -58,6 +58,7 @@
 - 表：`meta`、`documents`、`links`、`tags`、`doc_tags`、`docs_fts`（FTS5 trigram；不可用时回退 unicode61）。
 - `IndexService`：
   - 启动增量扫描（`NOTES_INDEX_ON_STARTUP`）；变更文件按 mtime/size/hash 判断，避免重复解析。
+  - 移动文档时先处理旧路径删除/失效行，再索引新路径；索引遇到 `note_id` 冲突时若旧路径文件已不存在会清理失效行，避免拖拽移动后误报 `重复 note_id`。`PARSE_VERSION` 当前为 4。
   - `indexPaths` 即时索引指定文件并返回 `created/modified/deleted` 变化。
   - `rebuildAsync` 写入临时库后替换正式库，返回 409 `INDEX_BUSY` 表示已有任务运行。
   - 状态字段：`state/total/processed/errors/error_samples/started_at/finished_at/last_full_rebuild_at`。
@@ -97,9 +98,10 @@
 |---|---|---|
 | GET | `/api/health` | 健康检查 `{status,version,index_state}` |
 | GET/PUT | `/api/settings` | 读取/更新用户设置（theme、last_doc_path、ui、editor） |
-| GET/PUT | `/api/vault` | 当前 Vault 路径/文档数；切换 Vault（写入 settings，重启生效） |
+| GET/PUT | `/api/vault` | 当前 Vault 路径/默认路径/文档数；切换 Vault 会写入 settings、切换 Watcher/Vault 并重建索引，立即生效；切换时会把旧工作区根目录的共享 `assets/css`、`assets/js` 复制到新工作区缺失的位置 |
 | GET | `/api/themes` | 内置主题 + `.notes/themes/*.css` 自定义主题 |
 | GET | `/api/themes/:id.css` | 清洗后的自定义主题 CSS；内置主题返回 404 |
+| POST | `/api/workspace/inspect` | 检查候选工作区目录：统计 Markdown、Flow、其他文件与子目录，用于绑定/切换前提示 |
 | POST | `/api/system/pick-folder` | 原生文件夹选择（桌面走 Electron，CLI Windows 走 PowerShell） |
 
 ### 文件树、文件与附件
@@ -107,7 +109,7 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/tree?path=` | 文件树（不带 path 返回整棵树） |
-| POST | `/api/folders` | 新建目录 `{path}` |
+| POST | `/api/folders` | 新建目录 `{path}`；同名目录已存在时自动创建 `名称 (2)`、`名称 (3)` 等并返回实际路径 |
 | POST | `/api/folders/rename` | 移动/重命名目录 `{from,to}` |
 | DELETE | `/api/folders?path=` | 删除目录；默认仅允许空目录（仅含 `assets` 时一并清理），传 `recursive=1` 递归删除整个目录 |
 | GET | `/api/files/content?path=` | 读取 Markdown（含 hash、mtime、size） |
@@ -162,7 +164,7 @@ Flow 详细字段与校验见 [flow.md](flow.md)。
 | POST | `/api/linked-groups/:id/files` | 新建 Markdown/Flow（full） |
 | POST | `/api/linked-groups/:id/files/rename` | 重命名文件（full） |
 | DELETE | `/api/linked-groups/:id/files?path=` | 删除文件（full） |
-| POST | `/api/linked-groups/:id/folders` | 新建目录（full） |
+| POST | `/api/linked-groups/:id/folders` | 新建目录（full）；同名目录自动递增 `名称 (2)` 等 |
 | POST | `/api/linked-groups/:id/folders/rename` | 重命名目录（full） |
 | DELETE | `/api/linked-groups/:id/folders?path=` | 删除目录（full）；默认仅允许空目录，传 `recursive=1` 递归删除整个目录 |
 | POST | `/api/linked-groups/:id/assets` | 上传图片（full） |
