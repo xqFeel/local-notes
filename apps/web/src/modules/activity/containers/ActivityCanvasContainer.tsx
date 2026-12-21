@@ -34,7 +34,6 @@ import { ActivityEdgePopover } from '../components/ActivityEdgePopover'
 import { ActivityFrameNodeContainer } from './ActivityFrameNodeContainer'
 import { ActivityNodeContainer } from './ActivityNodeContainer'
 import { EDGE_STYLES } from '../lib/edgeTheme'
-import { activityToMarkdown } from '../lib/mermaid'
 import {
   ACTIVITY_SHAPES,
   activityNodeSize,
@@ -79,8 +78,6 @@ export interface ActivityCanvasHandle {
 }
 
 export interface ActivityCanvasContainerProps {
-  onExport?: (markdown: string) => Promise<boolean> | boolean | void
-  exportTitle?: string
   readOnly?: boolean
 }
 
@@ -177,7 +174,7 @@ interface ActivityCanvasInnerProps extends ActivityCanvasContainerProps {
   handleRef: ForwardedRef<ActivityCanvasHandle>
 }
 
-function ActivityCanvasInner({ onExport, exportTitle, readOnly = false, handleRef }: ActivityCanvasInnerProps) {
+function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInnerProps) {
   const frames = useActivityStore((state) => state.frames)
   const storeNodes = useActivityStore((state) => state.nodes)
   const storeEdges = useActivityStore((state) => state.edges)
@@ -199,7 +196,6 @@ function ActivityCanvasInner({ onExport, exportTitle, readOnly = false, handleRe
 
   const draggingNodeIdRef = useRef<string | null>(null)
   const snapDiffRef = useRef({ x: 0, y: 0 })
-  const exportResetRef = useRef<number | undefined>(undefined)
   const [guideLinesX, setGuideLinesX] = useState<number[]>([])
   const [guideLinesY, setGuideLinesY] = useState<number[]>([])
 
@@ -215,7 +211,6 @@ function ActivityCanvasInner({ onExport, exportTitle, readOnly = false, handleRe
     width: number
     height: number
   } | null>(null)
-  const [exportStatus, setExportStatus] = useState<'idle' | 'busy' | 'done'>('idle')
 
   // Store is the canonical model; mirror it into React Flow's controlled state
   // while preserving selection and measured dimensions owned by the canvas.
@@ -592,8 +587,6 @@ function ActivityCanvasInner({ onExport, exportTitle, readOnly = false, handleRe
 
   useImperativeHandle(handleRef, () => ({ fitAll }), [fitAll])
 
-  useEffect(() => () => window.clearTimeout(exportResetRef.current), [])
-
   useEffect(() => {
     if (!frameDrawMode || readOnly) return
     let start: { clientX: number; clientY: number } | null = null
@@ -684,26 +677,6 @@ function ActivityCanvasInner({ onExport, exportTitle, readOnly = false, handleRe
     }
   }, [frameDrawMode, screenToFlowPosition, readOnly])
 
-  async function exportMermaid() {
-    if (!onExport || exportStatus === 'busy') return
-    const state = useActivityStore.getState()
-    setExportStatus('busy')
-    try {
-      const result = await onExport(
-        activityToMarkdown(state.frames, state.nodes, state.edges, exportTitle),
-      )
-      if (result === false) {
-        setExportStatus('idle')
-        return
-      }
-      setExportStatus('done')
-      window.clearTimeout(exportResetRef.current)
-      exportResetRef.current = window.setTimeout(() => setExportStatus('idle'), 1800)
-    } catch {
-      setExportStatus('idle')
-    }
-  }
-
   return (
     <div
       ref={canvasRef}
@@ -785,47 +758,6 @@ function ActivityCanvasInner({ onExport, exportTitle, readOnly = false, handleRe
           onSaveLabel={saveEdgeLabel}
           onSetType={applyEdgeType}
         />
-      ) : null}
-
-      {onExport ? (
-        <div className="activity-export">
-          <button
-            type="button"
-            className={clsx('export-button', `is-${exportStatus}`)}
-            disabled={exportStatus === 'busy'}
-            title="导出当前流程为 Mermaid Markdown"
-            onClick={() => void exportMermaid()}
-          >
-            {exportStatus === 'done' ? (
-              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="m3.2 8.3 3 3 6.6-6.6"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path
-                  d="M8 2.2v7.4M5.2 6.8 8 9.6l2.8-2.8M2.8 11.5v1.1c0 .7.5 1.2 1.2 1.2h8c.7 0 1.2-.5 1.2-1.2v-1.1"
-                  stroke="currentColor"
-                  strokeWidth="1.45"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            )}
-            <span>
-              {exportStatus === 'busy'
-                ? '导出中…'
-                : exportStatus === 'done'
-                  ? '已导出'
-                  : '导出 Mermaid'}
-            </span>
-          </button>
-        </div>
       ) : null}
 
       {!readOnly ? (

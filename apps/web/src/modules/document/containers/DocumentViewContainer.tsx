@@ -1,12 +1,13 @@
 import {
   api,
+  docDisplayName,
   docPathToUrl,
   normalizeEntryName,
   routePathFromParam,
 } from '@local-notes/shared'
 import type { EditorHandle, OutlinePosition } from '@/modules/editor'
 import type { OutlineItem } from '@local-notes/editor'
-import { extractOutline, setFrontmatterTitle, splitFrontmatter } from '@local-notes/editor'
+import { extractOutline } from '@local-notes/editor'
 import { DocumentSkeleton, PromptDialog } from '@local-notes/ui'
 import {
   lazy,
@@ -29,7 +30,6 @@ import {
 import { useEventsStore } from '@/modules/realtime'
 import { useSettingsStore } from '@/modules/settings'
 import { useTreeStore } from '@/modules/tree'
-import { useWorkspaceShell } from '@/modules/workspace'
 import { AutosaveController, type AutosaveOutcome } from '../model/autosave'
 import { AttachmentDialog, type AttachmentItem } from '../components/AttachmentDialog'
 import { DocumentOutline } from '../components/DocumentOutline'
@@ -66,7 +66,6 @@ interface DocWarning {
 export function DocumentViewContainer() {
   const navigate = useNavigate()
   const params = useParams()
-  const workspace = useWorkspaceShell()
   const [searchParams] = useSearchParams()
   const path = routePathFromParam(params['*'])
   const groupId = params.groupId
@@ -97,7 +96,6 @@ export function DocumentViewContainer() {
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [warnings, setWarnings] = useState<DocWarning[]>([])
   const [attachments, setAttachments] = useState<AttachmentItem[]>([])
   const [assetsPath, setAssetsPath] = useState('')
@@ -107,7 +105,7 @@ export function DocumentViewContainer() {
   const [hasSaved, setHasSaved] = useState(false)
   const [editing, setEditing] = useState(false)
   const [view, setView] = useState<ViewMode>('document')
-  const [prompt, setPrompt] = useState<'title' | 'rename' | null>(null)
+  const [renameOpen, setRenameOpen] = useState(false)
   const [activeOutlineId, setActiveOutlineId] = useState('')
   const autosaveEnabled = useSettingsStore((state) => state.autosave)
   const autosaveDebounceMs = useSettingsStore((state) => state.autosaveDebounceMs)
@@ -159,7 +157,6 @@ export function DocumentViewContainer() {
   const dirty = editing || content !== savedContent
   dirtyRef.current = dirty
 
-  const noticeTimerRef = useRef<number | undefined>(undefined)
   const metaTimerRef = useRef<number | undefined>(undefined)
   const loadTokenRef = useRef(0)
   const loadDelayRef = useRef<number | undefined>(undefined)
@@ -188,14 +185,8 @@ export function DocumentViewContainer() {
     pendingLineRef.current = next
   }
 
-  const displayTitle = useMemo(
-    () =>
-      splitFrontmatter(content).title ||
-      title.replace(/\.(md|markdown)$/i, ''),
-    [content, title],
-  )
-  const displayTitleRef = useRef(displayTitle)
-  displayTitleRef.current = displayTitle
+  // The file name is the document title; there is no separate title field.
+  const displayTitle = docDisplayName(title)
 
   async function loadDocumentMeta(targetPath = path) {
     if (!targetPath) {
@@ -591,12 +582,6 @@ export function DocumentViewContainer() {
     void loadDoc(path)
   }
 
-  function showNotice(message: string) {
-    setNotice(message)
-    window.clearTimeout(noticeTimerRef.current)
-    noticeTimerRef.current = window.setTimeout(() => setNotice(''), 3000)
-  }
-
   function onBlockSuiteUpdate(markdown: string) {
     if (readOnlyRef.current) return
     updateContent(markdown)
@@ -650,22 +635,7 @@ export function DocumentViewContainer() {
   }
 
   async function confirmPrompt(value: string) {
-    const mode = prompt
-    if (!mode || !path) return
-
-    if (mode === 'title') {
-      if (readOnlyRef.current) {
-        setPrompt(null)
-        return
-      }
-      setPrompt(null)
-      const next = value.trim()
-      if (!next || next === displayTitle) return
-      updateContent(setFrontmatterTitle(contentRef.current, next))
-      if (!conflictRef.current) await save(false, false, true)
-      return
-    }
-
+    if (!renameOpen || !path) return
     if (!canManageFiles) return
     const normalized = normalizeEntryName(value, 'doc')
     if (normalized.error) {
@@ -676,10 +646,10 @@ export function DocumentViewContainer() {
       ? `${parentPath(path)}/${normalized.name}`
       : normalized.name
     if (target === path) {
-      setPrompt(null)
+      setRenameOpen(false)
       return
     }
-    setPrompt(null)
+    setRenameOpen(false)
 
     try {
       if (isLinked && groupId) {
@@ -700,7 +670,7 @@ export function DocumentViewContainer() {
     if (!path || !canManageFiles) return
     const confirmed = await confirmAction({
       title: '删除文档',
-      message: `删除 ${path.split('/').pop() ?? path}？此操作不可撤销。`,
+      message: `删除 ${docDisplayName(path.split('/').pop() ?? path)}？此操作不可撤销。`,
       confirmText: '删除',
       danger: true,
     })
@@ -737,25 +707,6 @@ export function DocumentViewContainer() {
     } else {
       stopOutlineTracking()
     }
-  }
-
-  async function downloadCurrent() {
-    let markdown = contentRef.current
-    if (viewRef.current === 'document' && editorRef.current) {
-      markdown = await editorRef.current.exportMarkdown()
-      updateContent(markdown)
-    }
-    const name = (displayTitleRef.current || 'note').replace(/[\\/:*?"<>|]/g, '-').trim()
-    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = `${name || 'note'}.md`
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    URL.revokeObjectURL(url)
-    showNotice('已下载 Markdown')
   }
 
   async function selectOutline(item: OutlineItem) {
@@ -895,7 +846,6 @@ export function DocumentViewContainer() {
   useEffect(
     () => () => {
       autosaveRef.current?.dispose()
-      window.clearTimeout(noticeTimerRef.current)
       window.clearTimeout(metaTimerRef.current)
       window.clearTimeout(loadDelayRef.current)
       stopOutlineTracking()
@@ -907,9 +857,7 @@ export function DocumentViewContainer() {
     return <DashboardContainer />
   }
 
-  const promptTitle = prompt === 'title' ? '修改标题' : '修改文件名'
-  const promptLabel = prompt === 'title' ? '标题' : '文件名'
-  const promptInitial = prompt === 'title' ? displayTitle : (path.split('/').pop() ?? '')
+  const renameInitial = docDisplayName(path.split('/').pop() ?? '')
 
   let body: ReactNode = null
   if (view === 'document') {
@@ -955,28 +903,23 @@ export function DocumentViewContainer() {
           <DocumentTopbar
             view={view}
             title={displayTitle}
-            sidebarCollapsed={workspace.sidebarCollapsed}
-            onToggleSidebar={workspace.toggleSidebar}
             dirty={dirty}
             saving={saving}
             conflict={conflict}
             hasSaved={hasSaved}
-            canDownload={Boolean(path)}
             hasAttachments={!isLinked && attachments.some((item) => item.referenced)}
-            canEditTitle={canEditContent}
+            canEditName={canManageFiles}
             canRename={canManageFiles}
             canDelete={canManageFiles}
             showGraph={!isLinked}
             onChangeView={changeView}
-            onEditTitle={() => setPrompt('title')}
-            onDownload={() => void downloadCurrent()}
-            onRename={() => setPrompt('rename')}
+            onEditName={() => setRenameOpen(true)}
+            onRename={() => setRenameOpen(true)}
             onAttachments={() => setAttachmentsOpen(true)}
             onDelete={() => void deleteCurrent()}
           />
         }
         error={error}
-        notice={notice}
         warnings={warnings}
         externalChange={externalChange}
         conflict={conflict}
@@ -1009,13 +952,13 @@ export function DocumentViewContainer() {
       />
 
       <PromptDialog
-        open={Boolean(prompt)}
-        title={promptTitle}
-        label={promptLabel}
-        initial={promptInitial}
-        confirmText={prompt === 'title' ? '保存' : '重命名'}
+        open={renameOpen}
+        title="修改文件名"
+        label="文件名"
+        initial={renameInitial}
+        confirmText="重命名"
         onConfirm={(value) => void confirmPrompt(value)}
-        onCancel={() => setPrompt(null)}
+        onCancel={() => setRenameOpen(false)}
       />
     </>
   )

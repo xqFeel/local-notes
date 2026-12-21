@@ -1,12 +1,20 @@
 import {
   APP_EVENT,
-  api,
   flowDisplayName,
   flowPathToUrl,
   normalizeEntryName,
   routePathFromParam,
 } from '@local-notes/shared'
-import { DocumentSkeleton, PromptDialog, StatusDot, type StatusTone } from '@local-notes/ui'
+import {
+  DocumentSkeleton,
+  DropdownMenu,
+  EditIcon,
+  IconButton,
+  MoreIcon,
+  PromptDialog,
+  StatusDot,
+  type StatusTone,
+} from '@local-notes/ui'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { confirmAction, notice } from '@/modules/feedback'
@@ -39,12 +47,6 @@ function parentPath(path: string): string {
 
 function notifyTreeRefresh() {
   window.dispatchEvent(new CustomEvent(APP_EVENT.treeRefresh))
-}
-
-function exportTarget(flowPath: string): string {
-  const dir = parentPath(flowPath)
-  const base = flowDisplayName(flowPath.split('/').pop() ?? '') || '流程'
-  return dir ? `${dir}/导出/${base}.md` : `导出/${base}.md`
 }
 
 function currentDocument(): FlowDocument {
@@ -86,7 +88,6 @@ export function FlowPageContainer() {
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [hasSaved, setHasSaved] = useState(false)
-  const [diagnostics, setDiagnostics] = useState('')
   const [renameOpen, setRenameOpen] = useState(false)
 
   const pathRef = useRef(path)
@@ -119,7 +120,6 @@ export function FlowPageContainer() {
     setLoading(true)
     setLoaded(false)
     setError('')
-    setDiagnostics('')
     setHasSaved(false)
     setDirty(false)
     dirtyRef.current = false
@@ -263,7 +263,9 @@ export function FlowPageContainer() {
         loadedReadOnlyRef.current = false
         setLoading(false)
         setLoaded(false)
-        setError(err instanceof Error ? err.message : '加载 Flow 失败')
+        const message = err instanceof Error ? err.message : '加载 Flow 失败'
+        setError(message)
+        notice.error(message)
       }
     }
 
@@ -282,56 +284,6 @@ export function FlowPageContainer() {
       activeToken = Symbol()
     }
   }, [path, groupId, isLinked])
-
-  function showDiagnostic(message: string) {
-    setDiagnostics(message)
-  }
-
-  async function saveExport(markdown: string): Promise<boolean> {
-    const target = exportTarget(path)
-    try {
-      if (isLinked && groupId) {
-        try {
-          const existing = await linkedGroupsApi.readFile(groupId, target)
-          if (existing.kind !== 'markdown') throw new Error('导出目标不是 Markdown 文档')
-          await linkedGroupsApi.writeContent(groupId, {
-            path: target,
-            content: markdown,
-            base_hash: existing.hash,
-          })
-        } catch {
-          try {
-            await linkedGroupsApi.createFile(groupId, target, markdown)
-          } catch {
-            await linkedGroupsApi.writeContent(groupId, { path: target, content: markdown })
-          }
-        }
-        await useLinkedGroupsStore.getState().refreshGroup(groupId)
-      } else {
-        let exists = false
-        try {
-          await api.get<{ hash: string }>(`/files/content?path=${encodeURIComponent(target)}`)
-          exists = true
-        } catch {
-          // Missing export file: create below.
-        }
-        if (!exists) {
-          try {
-            await api.post('/files', { path: target, content: markdown })
-          } catch {
-            // Concurrent export may have created it; PUT still applies.
-          }
-        }
-        await api.put('/files/content', { path: target, content: markdown })
-        notifyTreeRefresh()
-      }
-      notice.success(`已导出到 ${target}`)
-      return true
-    } catch (err) {
-      notice.error(err instanceof Error ? err.message : '导出失败')
-      return false
-    }
-  }
 
   async function confirmRename(value: string) {
     if (!canManageFilesRef.current) return
@@ -426,23 +378,55 @@ export function FlowPageContainer() {
             </span>
           ) : null}
           <StatusDot tone={tone} className="doc-status-dot" title={statusLabel} />
-        </div>
-        <div className="flow-topbar-actions">
           {canManageFiles ? (
             <>
-              <button type="button" className="flow-topbar-button" onClick={() => setRenameOpen(true)}>
-                重命名
-              </button>
-              <button type="button" className="flow-topbar-button danger" onClick={() => void deleteCurrent()}>
-                删除
-              </button>
+              <IconButton label="修改文件名" onClick={() => setRenameOpen(true)}>
+                <EditIcon />
+              </IconButton>
+              <DropdownMenu
+                trigger={({ toggle }) => (
+                  <IconButton
+                    label="更多"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      toggle()
+                    }}
+                  >
+                    <MoreIcon />
+                  </IconButton>
+                )}
+              >
+                {(close) => (
+                  <div className="topbar-menu">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        close()
+                        setRenameOpen(true)
+                      }}
+                    >
+                      重命名
+                    </button>
+                    <div className="topbar-menu-divider" />
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={() => {
+                        close()
+                        void deleteCurrent()
+                      }}
+                    >
+                      删除
+                    </button>
+                  </div>
+                )}
+              </DropdownMenu>
             </>
           ) : null}
         </div>
       </header>
 
       {error ? <p className="doc-error">{error}</p> : null}
-      {diagnostics ? <p className="doc-notice">{diagnostics}</p> : null}
 
       {loading ? (
         <div className="doc-empty">
@@ -459,20 +443,7 @@ export function FlowPageContainer() {
               sourceOpen={sourceOpen}
               onToggleSource={() => setSourceOpen((value) => !value)}
               canvas={
-                <ActivityCanvasContainer
-                  ref={canvasRef}
-                  readOnly={readOnly}
-                  exportTitle={title}
-                  onExport={
-                    !isLinked || linkedPermission === 'full'
-                      ? async (markdown) => {
-                          const ok = await saveExport(markdown)
-                          showDiagnostic(ok ? '' : '导出失败，请检查 Vault 权限或导出路径')
-                          return ok
-                        }
-                      : undefined
-                  }
-                />
+                <ActivityCanvasContainer ref={canvasRef} readOnly={readOnly} />
               }
               glossary={<GlossaryPanelContainer />}
             />
@@ -482,8 +453,8 @@ export function FlowPageContainer() {
 
       <PromptDialog
         open={renameOpen}
-        title="重命名流程"
-        label="流程名称"
+        title="修改文件名"
+        label="文件名"
         initial={title}
         confirmText="保存"
         onConfirm={(value) => void confirmRename(value)}

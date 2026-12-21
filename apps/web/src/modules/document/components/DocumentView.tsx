@@ -11,7 +11,6 @@ export interface DocumentNoticeWarning {
 export interface DocumentViewProps {
   topbar: ReactNode
   error: string
-  notice: string
   warnings: DocumentNoticeWarning[]
   externalChange: boolean
   conflict: boolean
@@ -30,7 +29,6 @@ export interface DocumentViewProps {
 export function DocumentView({
   topbar,
   error,
-  notice,
   warnings,
   externalChange,
   conflict,
@@ -49,7 +47,6 @@ export function DocumentView({
       {topbar}
 
       {error ? <p className="doc-error">{error}</p> : null}
-      {notice ? <p className="doc-notice success">{notice}</p> : null}
       {warnings.length ? (
         <p className="doc-notice">
           {warnings.map((warning) => (

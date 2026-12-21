@@ -160,24 +160,6 @@
   box-shadow: var(--shadow-xs), var(--inner-highlight);
 }
 
-.topbar-sidebar-toggle {
-  width: 2rem;
-  height: 1.75rem;
-  animation: topbar-toggle-in 180ms ease;
-}
-
-@keyframes topbar-toggle-in {
-  from {
-    opacity: 0;
-    transform: translateX(-4px);
-  }
-}
-
-.topbar-sidebar-toggle svg {
-  width: 1.2rem;
-  height: 1.2rem;
-}
-
 .topbar-divider {
   width: 1px;
   height: 1.25rem;
@@ -201,28 +183,6 @@
   transition:
     background 160ms ease,
     box-shadow 160ms ease;
-}
-
-.download-button {
-  padding: 0.3rem 0.65rem;
-  border-color: color-mix(in srgb, var(--border) 75%, transparent);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-elevated) 70%, transparent);
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  box-shadow: var(--shadow-xs);
-}
-
-.download-button:hover:not(:disabled) {
-  border-color: var(--accent-border);
-  background: var(--hover-tint);
-  color: var(--accent);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
-}
-
-.topbar-right {
-  flex: none;
 }
 
 /* outline */
@@ -594,4 +554,10 @@
 .doc-source-view.is-readonly {
   cursor: default;
   caret-color: transparent;
+}
+
+/* Reserve space for the shared shell sidebar expand button. */
+.app-shell.is-sidebar-collapsed .doc-topbar,
+.app-shell.is-sidebar-collapsed .settings-header {
+  padding-left: 3.5rem;
 }

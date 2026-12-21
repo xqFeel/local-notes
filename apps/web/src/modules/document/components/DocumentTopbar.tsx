@@ -6,8 +6,8 @@ import {
   GraphViewIcon,
   IconButton,
   MoreIcon,
-  SidebarToggleIcon,
   StatusDot,
+  Tooltip,
   type StatusTone,
 } from '@local-notes/ui'
 import clsx from 'clsx'
@@ -17,21 +17,17 @@ export type ViewMode = 'document' | 'source' | 'graph'
 export interface DocumentTopbarProps {
   view: ViewMode
   title: string
-  sidebarCollapsed?: boolean
-  onToggleSidebar?: () => void
   dirty?: boolean
   saving?: boolean
   conflict?: boolean
   hasSaved?: boolean
-  canDownload?: boolean
   hasAttachments?: boolean
-  canEditTitle?: boolean
+  canEditName?: boolean
   canRename?: boolean
   canDelete?: boolean
   showGraph?: boolean
   onChangeView: (view: ViewMode) => void
-  onEditTitle: () => void
-  onDownload: () => void
+  onEditName: () => void
   onRename: () => void
   onAttachments: () => void
   onDelete: () => void
@@ -60,17 +56,13 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
   const {
     view,
     title,
-    sidebarCollapsed = false,
-    onToggleSidebar,
-    canDownload = true,
     hasAttachments = false,
-    canEditTitle = true,
+    canEditName = true,
     canRename = true,
     canDelete = true,
     showGraph = true,
     onChangeView,
-    onEditTitle,
-    onDownload,
+    onEditName,
     onRename,
     onAttachments,
     onDelete,
@@ -84,28 +76,18 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
   return (
     <header className="doc-topbar">
       <div className="topbar-left">
-        {sidebarCollapsed && onToggleSidebar ? (
-          <IconButton
-            label="展开目录"
-            className="topbar-sidebar-toggle"
-            onClick={onToggleSidebar}
-          >
-            <SidebarToggleIcon collapsed />
-          </IconButton>
-        ) : null}
-
         <div className="view-switch" role="tablist" aria-label="视图">
           {viewButtons.map(({ value, title: label, Icon }) => (
-            <button
-              key={value}
-              type="button"
-              title={label}
-              aria-label={label}
-              className={clsx(view === value && 'active')}
-              onClick={() => onChangeView(value)}
-            >
-              <Icon />
-            </button>
+            <Tooltip key={value} content={label}>
+              <button
+                type="button"
+                aria-label={label}
+                className={clsx(view === value && 'active')}
+                onClick={() => onChangeView(value)}
+              >
+                <Icon />
+              </button>
+            </Tooltip>
           ))}
         </div>
 
@@ -115,8 +97,8 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
         </span>
         <StatusDot tone={status.tone} className="doc-status-dot" title={status.label} />
 
-        {canEditTitle ? (
-          <IconButton label="修改标题" onClick={onEditTitle}>
+        {canEditName ? (
+          <IconButton label="修改文件名" onClick={onEditName}>
             <EditIcon />
           </IconButton>
         ) : null}
@@ -178,12 +160,6 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
             )}
           </DropdownMenu>
         ) : null}
-      </div>
-
-      <div className="topbar-right">
-        <button type="button" className="download-button" disabled={!canDownload} onClick={onDownload}>
-          下载
-        </button>
       </div>
     </header>
   )
