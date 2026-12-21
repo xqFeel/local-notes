@@ -9,7 +9,7 @@
 | [architecture.md](architecture.md) | 项目结构、monorepo、前端模块、NestJS 后端结构、数据流与架构约束 |
 | [backend.md](backend.md) | NestJS 后端：Vault、解析、索引/FTS5、搜索、图谱、附件、WebSocket、Watcher、API 与错误格式 |
 | [frontend.md](frontend.md) | React 前端：路由、模块、文档编辑与自动保存、右侧大纲、主题、UI 规范与组件坑位 |
-| [flow.md](flow.md) | 独立 Flow 流程文件、流程模板、术语引用、画布交互与导出 |
+| [flow.md](flow.md) | 独立 Flow 流程文件、流程模板、术语引用与画布交互 |
 | [folder-import.md](folder-import.md) | 打开文件夹、引用组、权限三档模型、拷贝任务、树组标题与只读/编辑链路 |
 | [desktop.md](desktop.md) | Electron Windows 桌面版：打包、运行时、数据路径、环境变量、安全与验证 |
 | [development.md](development.md) | 本地开发、常用命令、环境变量、检查构建、Git 与文档协作约定 |

@@ -48,7 +48,7 @@
 
 ### 文件树（`vault/tree.ts`）
 
-- 返回 `{ root, nodes }` 或指定子目录 `{ path, nodes }`；节点包含 `name/path/type/mtime_ns`，文件包含 `size/is_markdown/fileKind`（`markdown | flow | other`）。
+- 返回 `{ root, nodes }` 或指定子目录 `{ path, nodes }`；节点包含 `name/path/type/mtime_ns`，文件包含 `size/is_markdown/fileKind`（`markdown | flow | other`）。Vault 与引用组文件树仅返回 Markdown（`.md`/`.markdown`）与 `.flow.json` 文件，其他文件（含普通 `.json`）不展示。
 - 忽略 `.git`、`node_modules`（可由 `NOTES_IGNORE_DIRS` 配置）、`.notes`、`assets`；跳过符号链接；目录优先、名称不区分大小写排序。
 
 ## 4. SQLite 索引与搜索
@@ -109,7 +109,7 @@
 | GET | `/api/tree?path=` | 文件树（不带 path 返回整棵树） |
 | POST | `/api/folders` | 新建目录 `{path}` |
 | POST | `/api/folders/rename` | 移动/重命名目录 `{from,to}` |
-| DELETE | `/api/folders?path=` | 删除空目录（仅含 `assets` 时一并清理） |
+| DELETE | `/api/folders?path=` | 删除目录；默认仅允许空目录（仅含 `assets` 时一并清理），传 `recursive=1` 递归删除整个目录 |
 | GET | `/api/files/content?path=` | 读取 Markdown（含 hash、mtime、size） |
 | PUT | `/api/files/content` | 保存 Markdown（支持 `base_hash` 冲突检测） |
 | POST | `/api/files` | 新建 Markdown（自动补 `note_id`） |
@@ -164,7 +164,7 @@ Flow 详细字段与校验见 [flow.md](flow.md)。
 | DELETE | `/api/linked-groups/:id/files?path=` | 删除文件（full） |
 | POST | `/api/linked-groups/:id/folders` | 新建目录（full） |
 | POST | `/api/linked-groups/:id/folders/rename` | 重命名目录（full） |
-| DELETE | `/api/linked-groups/:id/folders?path=` | 删除目录（full） |
+| DELETE | `/api/linked-groups/:id/folders?path=` | 删除目录（full）；默认仅允许空目录，传 `recursive=1` 递归删除整个目录 |
 | POST | `/api/linked-groups/:id/assets` | 上传图片（full） |
 | GET | `/api/linked-groups/:id/asset?path=` | 读取组内图片资源 |
 | POST | `/api/import/inspect` | 检查文件夹并返回摘要/引用分析 |

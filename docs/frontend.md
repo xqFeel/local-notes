@@ -17,18 +17,19 @@
 | `/linked/:groupId/doc/*` | 引用组内 Markdown |
 | `/linked/:groupId/flow/*` | 引用组内 Flow |
 | `/flow-templates`、`/flow-templates/:id` | 流程模板管理/编辑 |
+| `/graph` | 全部图谱（全屏，无文档顶栏） |
 | `/settings` | 设置 |
 
 ## 3. 模块与 UI 结构
 
-- `workspace`：应用壳、侧栏宽度拖拽/折叠、侧栏快捷菜单（流程模板管理、打开文件夹、新建目录/流程/文档）。
-- `tree`：Vault 文件树 + 引用组树、拖拽移动、内联重命名、删除、键盘 ARIA 树、组权限菜单。
+- `workspace`：应用壳、侧栏宽度拖拽/折叠、侧栏快捷菜单（流程模板管理、打开文件夹、新建目录/流程/文档）、首次空 Vault 新手引导（遮罩高亮 + 分步操作，完成状态存于 `local-notes:onboarding:v1`）。
+- `tree`：Vault 文件树 + 引用组树、拖拽移动、内联重命名、删除、键盘 ARIA 树、组权限菜单；仅展示 Markdown（`.md`/`.markdown`）与 `.flow.json` 文件并隐藏后缀；侧栏顶部“更多”popover 菜单包含批量删除（多选 + 侧栏快捷区垃圾桶图标，父子级勾选联动/半选状态，选中目录时递归删除整个目录）与全部图谱。
 - `search`：`Ctrl/Cmd+K` 命令面板与最近文档。
-- `document`：文档加载/自动保存/冲突处理、源码/文档/图谱视图、标题编辑、重命名/删除、附件弹窗、右侧大纲。
+- `document`：文档加载/自动保存/冲突处理、源码/文档/图谱视图；标题即文件名（无独立标题字段），顶栏“修改文件名”与“重命名”都修改文件名；重命名/删除、附件弹窗、右侧大纲；顶栏不提供下载。
 - `editor`：BlockSuite 容器（懒加载 `@local-notes/editor`）、只读模式、图片上传、引用卡片。
 - `doc-preview`：文档卡片 Hover/点击预览。
-- `graph`：force-graph 局部/全局图谱。
-- `activity`：Flow 画布与 Flow 页面（详见 [flow.md](flow.md)）。
+- `graph`：force-graph 局部/全局图谱；`GlobalGraphPageContainer` 对应 `/graph` 全屏全局图谱。
+- `activity`：Flow 画布与 Flow 页面（详见 [flow.md](flow.md)）；Flow 顶栏与文档顶栏一致，提供“修改文件名”和“更多”菜单，不提供导出。
 - `flow-templates`：模板列表与编辑器、新建 Flow 模板选择弹窗。
 - `glossary`：术语抽屉与术语引用 popover。
 - `folder-import`：打开文件夹弹窗、拷贝进度、引用组 store/API、`StartEllipsis`（详见 [folder-import.md](folder-import.md)）。
@@ -102,16 +103,19 @@
 - Frosted Glass / `backdrop-filter`（弹层、顶栏、弹窗、菜单、通知、预览卡、画布工具栏等）。
 - Soft layered shadow、内高光、Depth layering。
 - Continuous corner（统一 radius token，大面板 + 小控件）。
-- subtle accent color、hover subtle tint、hover scale & lift。
+- subtle accent color、hover subtle tint；按钮 hover 使用统一颜色/阴影/位移过渡，避免突然变色与缩放闪烁；菜单选中态使用加粗而非左侧竖条。
 - Spring animation（`--ease-spring`）与统一 motion token。
 - Subtle focus ring；Overlay scrollbar（透明轨道、圆角滑块、padding thumb）。
 - Skeleton 加载态（工作台、文档、编辑器、文件树）；文档加载骨架屏统一使用 `packages/ui/src/organisms/DocumentSkeleton.tsx`，不要换回动态 Logo 作为加载页。
 - 无障碍：skip link、侧栏 resizer 键盘调整、Modal 焦点陷阱与焦点恢复、树 `role="tree"/"treeitem"` 与方向键导航、图标按钮 aria-label。
+- 提示统一使用 `Tooltip`（`packages/ui/src/atoms/Tooltip.tsx`，portal + 自动避让视口），不再在按钮上直接写原生 `title`；侧栏收起/展开共用 `SidebarToggleButton`。
 
 ## 8. 关键组件坑位
 
 - **DropdownMenu**（`packages/ui/src/molecules/DropdownMenu.tsx`）：必须通过 `createPortal` 挂到 `document.body` 并使用 `position: fixed` 计算位置；否则在文件树 `.tree-row { overflow: hidden }` 中会被裁切，导致“更多菜单消失”。
 - **命令面板样式**（`packages/ui/src/styles/organisms.css`）：不要覆盖或遗漏 palette 样式，否则快速搜索会失去居中布局。
+- **Tooltip**：通过 `cloneElement` 复用子元素 ref 并挂到 `document.body`，不要改为局部 `absolute` 定位，否则会被滚动容器裁切。
+- **Flow 格式错误**：`.flow.json` 解析或结构校验失败时后端返回中文错误，Flow 页面同时显示页面错误与 toast 提示，不进入画布、不覆盖原文件。
 - 全局禁用浏览器右键菜单：`apps/web/src/app/App.tsx` 的 `contextmenu` 监听。
 - Vite 配置包含自定义 BlockSuite 解析插件，不要随意移除 `apps/web/vite.config.ts` 中的相关逻辑。
 - `postinstall` 运行 `scripts/patch-blocksuite-dist.mjs`，修补 BlockSuite dist 并做中文 UI 转译、ES2020 降级。

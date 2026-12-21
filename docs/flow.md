@@ -13,7 +13,7 @@
 ## 2. 实体与存储
 
 - Flow 是 Vault 内独立文件，后缀 `.flow.json`，可以创建到任意目录，与 Markdown 文档没有归属关系。
-- 路由 `/flow/<路径>`；文件树按 `fileKind` 区分 Markdown / Flow / 其他，Flow 节点隐藏 `.flow.json` 后缀并使用独立图标。
+- 路由 `/flow/<路径>`；文件树仅展示 Markdown 与 `.flow.json`，Flow 节点隐藏 `.flow.json` 后缀并使用独立图标；Flow 顶栏与文档顶栏一致，提供“修改文件名”和“更多”操作。
 - Flow JSON 字段：
 
 ```json
@@ -31,7 +31,6 @@
 - 不保存视口；打开时 `fitAll` 自适应全部节点（`padding: 0.14`、`maxZoom: 1.6`）。
 - 保存使用 1 秒 debounce，切换/卸载前按原文件所属作用域 flush，携带 `base_hash` 冲突检测。
 - 兼容旧版 kind：后端 `validateFlow` 仍接受旧格式 `kind` 并在读取时规范化为 `local-notes.flow`；重新保存后写入新格式。
-- 导出为派生文件：`<Flow 所在目录>/导出/<流程名>.md`，标题为流程名称；frame 生成 Mermaid subgraph。模板编辑画布不显示导出按钮。
 
 ## 3. 流程模板
 
@@ -68,7 +67,6 @@ termRef: { sourcePath: string; term: string; type?: string }
 - **Frame 创建工具**：底部 Frame 按钮不是拖拽源；点击后按钮高亮、画布十字、可框选任意区域创建 frame；创建后自动恢复小手并取消高亮；新 frame 最小 380×220，并受最小间距约束。
 - **框选工具**：点击“框选”高亮并进入十字框选模式；完成框选后自动退出恢复小手；再次点击高亮按钮可取消。工具模式激活时 nodes/edges 禁用指针事件，确保任意区域可作为框选起点。
 - **工具栏**：形状（矩形/圆形/菱形/圆角矩形）+ 一条 divider + Frame + 框选；形状拖入画布创建 action 节点。
-- **导出**：右上角导出按钮带加载/完成状态反馈。
 - **术语抽屉**：默认隐藏，需要时点击左侧边缘按钮展开。
 - 节点支持四向连接点、Loose 连接、起点/终点平滑连线、对齐参考线、双击内联编辑、菱形 SVG 描边。
 
@@ -76,5 +74,5 @@ termRef: { sourcePath: string; term: string; type?: string }
 
 - 引用组内 Flow 路由为 `/linked/:groupId/flow/*`。
 - `readonly` 时画布进入只读模式：隐藏底部工具 dock，禁止拖拽、连线、删除、双击编辑、resize，隐藏连接点，不自动保存；Frame 标题/节点标签不可编辑。
-- `edit` 允许修改已有 Flow 内容并保存到组级接口；`full` 额外允许新建/重命名/删除/导出派生 Markdown。
+- `edit` 允许修改已有 Flow 内容并保存到组级接口；`full` 额外允许新建/重命名/删除。
 - Flow 切换/退出时保存必须使用已加载 Flow 自身的 group/readonly 上下文，避免写入错误组或因目标只读跳过保存。

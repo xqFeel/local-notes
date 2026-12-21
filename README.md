@@ -7,7 +7,7 @@
 ## 功能概览
 
 - 文件树与 Markdown 文档：源码 / BlockSuite 文档 / 局部图谱视图、自动保存与冲突处理
-- 独立 Flow 流程文件（`.flow.json`）、流程模板管理与 Mermaid 导出
+- 独立 Flow 流程文件（`.flow.json`）与流程模板管理
 - 打开文件夹：直接引用为左侧组，或拷贝到库中（检查、附件警告、50MB 上限、进度/取消）
 - 引用组三档权限：只读 / 可编辑 / 全部权限；组标题开头省略、复制路径、手动刷新
 - 全文搜索（FTS5）、标签、全局/局部图谱、命令面板与最近文档
@@ -81,6 +81,4 @@ vault/          Markdown Vault（不入库）
 
 ## 许可证
 
-本项目基于 [MIT License](LICENSE) 开源。
-
-第三方依赖及其许可证见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+本项目基于 [MIT License](LICENSE) 开源。不在 MIT 许可范围内， 仅供个人学习使用，谨慎商用。
