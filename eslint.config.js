@@ -26,6 +26,8 @@ export default tseslint.config(
       '.notes/**',
       'docs/**',
       'scripts/**',
+      'apps/desktop/scripts/**',
+      'apps/desktop/release/**',
       'apps/web/vite-plugins/**',
     ],
   },

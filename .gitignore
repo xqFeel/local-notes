@@ -1,6 +1,7 @@
 # Development
 dist/
 build/
+apps/desktop/release/
 
 # Node
 node_modules/

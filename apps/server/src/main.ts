@@ -8,7 +8,21 @@ import { join, resolve } from 'node:path'
 import { AppModule } from './app.module'
 import { initContext } from './context'
 import { ApiExceptionFilter, errorBody } from './errors'
+import { setNativeBridge, type NativeBridge } from './native-bridge'
 import { isInside } from './vault/paths'
+
+export interface StartNotesServerOptions {
+  port?: number
+  host?: string
+  nativeBridge?: NativeBridge
+}
+
+export interface RunningNotesServer {
+  port: number
+  host: string
+  server: Server
+  stop: () => Promise<void>
+}
 
 function installSpaFallback(
   expressApp: express.Express,
@@ -62,9 +76,14 @@ function installSpaFallback(
   })
 }
 
-async function bootstrap(): Promise<void> {
+export async function startNotesServer(
+  options: StartNotesServerOptions = {},
+): Promise<RunningNotesServer> {
+  setNativeBridge(options.nativeBridge ?? null)
   const context = initContext()
   const { config } = context
+  if (options.port !== undefined) config.port = options.port
+  if (options.host !== undefined) config.host = options.host
 
   const adapter = new ExpressAdapter()
   const app = await NestFactory.create<NestExpressApplication>(AppModule, adapter, {
@@ -99,22 +118,43 @@ async function bootstrap(): Promise<void> {
   const server = app.getHttpServer() as Server
   context.start(server)
   await app.listen(config.port, config.host)
-  console.log(`[server] listening on http://${config.host}:${config.port}`)
+  const address = server.address()
+  const port =
+    address && typeof address === 'object' && typeof address.port === 'number'
+      ? address.port
+      : config.port
+  console.log(`[server] listening on http://${config.host}:${port}`)
   console.log(`[server] vault: ${config.vault}`)
 
+  let stopped = false
+  const stop = async (): Promise<void> => {
+    if (stopped) return
+    stopped = true
+    try {
+      await context.stop()
+    } finally {
+      await app.close()
+    }
+  }
+
+  return { port, host: config.host, server, stop }
+}
+
+async function runCli(): Promise<void> {
+  const running = await startNotesServer()
   const shutdown = () => {
-    void context
+    void running
       .stop()
       .catch(() => undefined)
-      .finally(() => {
-        void app.close().finally(() => process.exit(0))
-      })
+      .finally(() => process.exit(0))
   }
   process.once('SIGINT', shutdown)
   process.once('SIGTERM', shutdown)
 }
 
-void bootstrap().catch((error) => {
-  console.error('[server] failed to start:', error)
-  process.exit(1)
-})
+if (require.main === module) {
+  void runCli().catch((error) => {
+    console.error('[server] failed to start:', error)
+    process.exit(1)
+  })
+}

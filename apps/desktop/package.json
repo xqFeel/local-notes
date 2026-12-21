@@ -1,0 +1,22 @@
+{
+  "name": "@local-notes/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "知笺桌面端（Electron Windows 打包）",
+  "author": "local-notes",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "electron .",
+    "pack:dir": "node scripts/build.mjs && electron-builder --dir --win --x64",
+    "dist:win": "node scripts/build.mjs && electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "~5.7.0"
+  }
+}

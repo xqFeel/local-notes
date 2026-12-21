@@ -65,6 +65,52 @@ pnpm run lint
 
 脚本同时启动 NestJS 后端与 Vite dev 服务。
 
+### Windows 桌面版（Electron）
+
+桌面版把 `apps/web/dist` 与打包后的 NestJS 服务一起装入 Electron，安装后无需单独启动 Node 服务。
+
+```bash
+pnpm install
+pnpm run dist:desktop:win
+```
+
+产物位于 `apps/desktop/release/`：
+
+- `local-notes-0.1.0-x64.exe`：NSIS 安装包（可选安装目录、桌面/开始菜单快捷方式）
+- `win-unpacked/local-notes.exe`：免安装目录版
+
+其他命令：
+
+```bash
+pnpm run build:desktop   # 打包 Electron 主进程、preload 与 NestJS server.cjs
+pnpm run start:desktop   # 用本机 Electron 直接运行（需先 build 前端与 desktop）
+pnpm run pack:desktop:win # 只生成 win-unpacked 目录
+```
+
+首次打包需要下载 Electron 与 electron-builder 工具；若当前网络无法访问 GitHub，可先设置镜像再执行：
+
+```powershell
+$env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
+$env:ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/"
+pnpm run dist:desktop:win
+```
+
+桌面版数据位置：
+
+- 应用数据（settings、索引、主题）：`%APPDATA%/local-notes/data`
+- 默认 Vault：`文档/local-notes-vault`（可在设置中切换 Vault 后重启，或通过 `NOTES_VAULT` 环境变量指定）
+- 打开文件夹与打开附件位置使用 Electron 原生对话框/资源管理器，不依赖 PowerShell
+
+实现说明：
+
+- **运行时结构**：`apps/desktop` 使用 Electron 45 + electron-builder 26。`pnpm run dist:desktop:win` 先构建 `apps/web/dist`，再用 esbuild 将 NestJS 后端打包为单个 `dist/server.cjs`（以及 `dist/main.cjs`、`dist/preload.cjs`），由 Electron 主进程在同一 Node 运行时内加载，无需随包携带 `node_modules`。Electron 45 内置 Node 24，`node:sqlite` 可用。
+- **后端启动**：`apps/server/src/main.ts` 导出 `startNotesServer({ port, host, nativeBridge })`，返回实际监听端口与幂等 `stop()`；只有 `require.main === module` 时才作为 CLI 启动并注册信号处理。桌面主进程通过 `require(join(__dirname, 'server.cjs'))` 加载，并以随机回环端口启动。
+- **环境变量**：桌面主进程启动前设置 `NOTES_APP_DIR=<userData>/data`、`NOTES_WEB_DIST=<resources>/web`（打包后）或 `apps/web/dist`（开发）、`NOTES_PORT=0`；没有已保存 Vault 时设置 `NOTES_VAULT` 为 `文档/local-notes-vault`，已有 `settings.json.vault_path` 时沿用。后端新增 `NOTES_WEB_DIST` 用于覆盖静态资源目录。
+- **原生能力桥**：`nativeBridge` 将文件夹选择接到 Electron `dialog.showOpenDialog`，打开附件位置接到 `shell.showItemInFolder` / `shell.openPath`；`ImportsService.pickFolder` 与 `revealAsset` 优先使用桥，命令行后端仍保留 PowerShell/explorer 兜底。
+- **窗口与安全**：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`、`webSecurity: true`；拒绝新窗口并将外链交给系统浏览器，`will-navigate` 仅允许本地服务地址。preload 仅暴露 `window.localNotesDesktop = { isDesktop, platform }`。
+- **生命周期与验证**：单实例锁；退出时等待后端 `stop()` 清理 watcher、WebSocket 与 Nest 后再退出。打包后可运行 `local-notes.exe --smoke-test`，仅启动服务并检查 `/api/health` 与 `/` 后退出，不创建窗口。
+- **打包产物**：`release/` 与 `dist/` 不入库；NSIS 安装包支持选择安装目录并创建桌面/开始菜单快捷方式。当前产物未签名、使用默认 Electron 图标，正式分发前可补充图标、代码签名与自动更新。
+
 ## 配置
 
 复制 `.env.example` 为 `.env` 或直接设置环境变量：
@@ -97,6 +143,7 @@ pnpm run lint
 
 ```text
 apps/server/    NestJS 后端（API、SQLite 索引、Watcher、WebSocket、引用组与导入）
+apps/desktop/   Electron Windows 桌面壳与打包配置（产物 release/ 不入库）
 apps/web/       React 18 + Vite 前端应用
 packages/ui/    Atomic Design 公共 UI（atoms/molecules/organisms/templates）
 packages/shared/ 共享 API client、路径/名称工具与常量

@@ -9,6 +9,7 @@
 - 前端：React 18 + Vite 6 + TypeScript + zustand + react-router-dom + BlockSuite 0.22 + `@xyflow/react`。
 - 后端：NestJS 11 + Express + Node 内置 `node:sqlite`（FTS5 trigram，回退 unicode61）+ chokidar + `ws` + markdown-it + yaml，位于 `apps/server`。
 - 仓库是 pnpm monorepo：`apps/*` 和 `packages/*`。
+- 桌面端：`apps/desktop`（Electron Windows 壳），打包与运行说明见 `README.md`。
 
 ## 常用命令
 
@@ -22,6 +23,7 @@ pnpm run lint
 pnpm run build        # 前端输出 apps/web/dist
 pnpm run build:server # 后端输出 apps/server/dist
 pnpm run start:server # 运行构建后的 NestJS，同时提供 SPA 静态文件
+pnpm run dist:desktop:win # Windows 桌面安装包（详见 README）
 pnpm run preview
 ```
 
@@ -50,16 +52,8 @@ apps/web/src/
     settings/          设置、主题、自动保存配置
     feedback/          通知与确认弹层
     realtime/          WebSocket 事件
-apps/server/src/       NestJS 后端
-  main.ts              Express 适配器、CORS、JSON、静态 SPA fallback、监听
-  app.module.ts        控制器注册
-  config.ts            NOTES_* 环境变量、vault/appDir 解析、settings.json
-  api/                 system/vault-files/flows/index-docs/linked-groups/imports 控制器
-  vault/               paths/resolver 风格安全路径、parser、tree、writer、flows、assets
-  index/               node:sqlite schema、repository、IndexService
-  services/            flow-templates、linked-groups、imports（pick/inspect/copy task）
-  watcher.ts           chokidar 监听、防抖、风暴检测、reconcile
-  realtime.ts          原生 WebSocket `/ws` 广播
+apps/server/src/       NestJS 后端（main/config/api/vault/index/services/watcher/realtime）
+apps/desktop/          Electron Windows 桌面壳（打包说明见 README.md）
 packages/
   shared/              API client、路径/名字/最近文档工具、DND 常量
   ui/                  Atomic Design 设计系统

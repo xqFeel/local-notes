@@ -29,6 +29,7 @@ import { dirname, extname, relative, resolve, sep } from 'node:path'
 import { ctx } from '../context'
 import { ApiError } from '../errors'
 import type { PathChange } from '../index/index.service'
+import { getNativeBridge } from '../native-bridge'
 import { cleanupNoteAssets } from '../vault/assets'
 import {
   isInside,
@@ -302,7 +303,7 @@ export class VaultFilesController {
 
   @Post('assets/reveal')
   @HttpCode(200)
-  revealAsset(@Body() rawBody: unknown) {
+  async revealAsset(@Body() rawBody: unknown) {
     const body = bodyRecord(rawBody)
     const config = ctx().config
     let rel: string
@@ -317,6 +318,15 @@ export class VaultFilesController {
       throw error
     }
     if (!existsSync(target)) throw new ApiError(404, 'NOT_FOUND', `asset not found: ${rel}`)
+    const bridge = getNativeBridge()
+    if (bridge?.revealPath) {
+      try {
+        await bridge.revealPath(target)
+      } catch (error) {
+        throw new ApiError(500, 'REVEAL_FAILED', errorMessage(error))
+      }
+      return { opened: true }
+    }
     try {
       let command: string
       let args: string[]

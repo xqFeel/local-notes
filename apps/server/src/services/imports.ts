@@ -21,6 +21,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import type { AppConfig } from '../config'
 import { ApiError } from '../errors'
 import type { IndexService, PathChange } from '../index/index.service'
+import { getNativeBridge } from '../native-bridge'
 import { isFlowName } from '../vault/flows'
 import {
   canonicalAbsolutePath,
@@ -443,6 +444,10 @@ export class ImportsService {
   }
 
   async pickFolder(): Promise<{ cancelled: boolean; path?: string }> {
+    const bridge = getNativeBridge()
+    if (bridge?.pickFolder) {
+      return bridge.pickFolder()
+    }
     if (process.platform === 'win32') {
       return this.pickFolderWindows()
     }

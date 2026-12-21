@@ -125,6 +125,11 @@ export function loadConfig(): AppConfig {
     ? resolve(isAbsolute(themesRaw) ? themesRaw : join(baseDir, themesRaw))
     : join(appDir, 'themes')
 
+  const webDistRaw = envStr('NOTES_WEB_DIST')
+  const webDist = webDistRaw
+    ? resolve(isAbsolute(webDistRaw) ? webDistRaw : join(baseDir, webDistRaw))
+    : join(baseDir, 'apps', 'web', 'dist')
+
   const pluginsPath = join(appDir, 'plugins')
   mkdirSync(dirname(indexDbPath), { recursive: true })
   mkdirSync(themesPath, { recursive: true })
@@ -144,7 +149,7 @@ export function loadConfig(): AppConfig {
     indexDbPath,
     themesPath,
     pluginsPath,
-    webDist: join(baseDir, 'apps', 'web', 'dist'),
+    webDist,
     host: envStr('NOTES_HOST') ?? '127.0.0.1',
     port: envInt('NOTES_PORT', 9777),
     logLevel: (envStr('NOTES_LOG_LEVEL') ?? 'info').toLowerCase(),
