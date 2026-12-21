@@ -22,8 +22,10 @@ node_modules/
 vault/
 
 # Local docs
-/docs/
+/word/
 
 # OS
 Thumbs.db
 .DS_Store
+/.claude/
+/.idea/

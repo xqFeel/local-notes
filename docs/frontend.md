@@ -1,0 +1,118 @@
+# 前端说明
+
+## 1. 技术栈与入口
+
+- React 18 + Vite 6 + TypeScript + zustand + react-router-dom 6 + BlockSuite 0.22 + `@xyflow/react` 12。
+- 入口：`apps/web/src/main.tsx`，路由组合根：`apps/web/src/app/App.tsx`。
+- 样式变量：`apps/web/src/styles/tokens.css`（主题 token）与 `base.css`。
+- 跨包依赖：`@local-notes/shared`、`@local-notes/ui`、`@local-notes/editor`。
+
+## 2. 路由
+
+| 路径 | 页面 |
+|---|---|
+| `/`、`/doc` | 工作台 / 无文档 |
+| `/doc/*` | Vault 内 Markdown 文档 |
+| `/flow/*` | Vault 内独立 Flow 文件 |
+| `/linked/:groupId/doc/*` | 引用组内 Markdown |
+| `/linked/:groupId/flow/*` | 引用组内 Flow |
+| `/flow-templates`、`/flow-templates/:id` | 流程模板管理/编辑 |
+| `/settings` | 设置 |
+
+## 3. 模块与 UI 结构
+
+- `workspace`：应用壳、侧栏宽度拖拽/折叠、侧栏快捷菜单（流程模板管理、打开文件夹、新建目录/流程/文档）。
+- `tree`：Vault 文件树 + 引用组树、拖拽移动、内联重命名、删除、键盘 ARIA 树、组权限菜单。
+- `search`：`Ctrl/Cmd+K` 命令面板与最近文档。
+- `document`：文档加载/自动保存/冲突处理、源码/文档/图谱视图、标题编辑、重命名/删除、附件弹窗、右侧大纲。
+- `editor`：BlockSuite 容器（懒加载 `@local-notes/editor`）、只读模式、图片上传、引用卡片。
+- `doc-preview`：文档卡片 Hover/点击预览。
+- `graph`：force-graph 局部/全局图谱。
+- `activity`：Flow 画布与 Flow 页面（详见 [flow.md](flow.md)）。
+- `flow-templates`：模板列表与编辑器、新建 Flow 模板选择弹窗。
+- `glossary`：术语抽屉与术语引用 popover。
+- `folder-import`：打开文件夹弹窗、拷贝进度、引用组 store/API、`StartEllipsis`（详见 [folder-import.md](folder-import.md)）。
+- `dashboard`：统计、最近文档、标签。
+- `settings`：主题切换（8 套内置主题 + 自定义 CSS 主题）、自动保存设置。
+- `feedback`：全局通知与确认弹层。
+- `realtime`：原生 WebSocket 连接、25 秒 ping、断线指数退避重连。
+
+## 4. 文档与 BlockSuite 编辑器
+
+### 视图与加载
+
+- 文档视图：`source`（源码 textarea）、`document`（BlockSuite）、`graph`（局部图谱）。Flow 已完全独立，不再作为文档视图。
+- 文档路径切换会合并快速连续点击（250ms 内延迟 140ms 加载，`loadToken` 防止过期响应覆盖）。
+- `DocumentViewContainer` 同时处理 Vault 文档与 `/linked/:groupId/doc/*`；引用组权限来自 `useLinkedGroupsStore`，默认按 `readonly` 处理，组加载后更新。
+
+### Markdown 往返
+
+- 保留原始 frontmatter 文本与前导空行，不重新序列化 YAML。
+- 移除 BlockSuite 合成的 `# title`。
+- 本地引用节点导出为相对路径 `.md` 链接。
+- 保留 frontmatter `note_id`；`withNoteId` 仅在后端创建文件时补充。
+- 图片路径通过 `options.assetUrl` 注入：Vault 使用 `/api/assets?path=...`，引用组使用 `/api/linked-groups/:id/asset?path=...`。
+- `exportCurrent()` 后同步更新 `lastExportedRef`，避免父级 `content` 回流触发编辑器重建打断输入。
+
+### 自动保存与冲突
+
+- `AutosaveController`：debounce 默认 1500ms、maxWait 8000ms、指数退避重试；可在设置中配置。
+- 保存请求携带 `base_hash`；后端返回 409 `CONFLICT`（消息包含 `changed on disk`）时前端暂停自动保存并显示冲突提示，用户可选择重新加载或用当前内容覆盖。
+- 静默保存后 WebSocket 会收到自己的 `file.changed`，必须用 `ignoreSelfSaveUntilRef`（2 秒窗口）忽略，避免误触发 `loadDoc` 重载。
+- 切换文档/引用组前 flush 旧文档时，必须使用**已加载文档自身**的 group/readonly 上下文（`loadedIsLinkedRef`、`loadedGroupIdRef`、`loadedReadOnlyRef`），避免写入错误目标或因目标只读跳过保存。
+- 只读模式下不保存；源码与 BlockSuite 均阻止写入。
+
+### 快捷键
+
+- `Ctrl/Cmd+S`：保存当前文档。
+- `Ctrl/Cmd+Z`：直接调用 `store.undo()`；不要依赖 BlockSuite `store.canUndo` 信号（存在更新不及时问题）。
+- `Ctrl/Cmd+C`、`Ctrl/Cmd+V`：聚焦编辑器时交给原生/BlockSuite 剪贴板事件处理。
+- `Delete`：有块选区时删除选中块；文本光标/文本选区保留原生删除行为。
+- 外部输入框、弹窗、搜索面板、输入法组合期间不拦截快捷键。
+- 只读 BlockSuite：`store.readonly = true`，同时拦截 `beforeinput`、`keydown`、`paste`、`drop`、`cut`、块选区删除与撤销，并隐藏拖拽手柄/工具栏。
+
+## 5. 右侧文档目录（Outline）
+
+组件：`apps/web/src/modules/document/components/DocumentOutline.tsx`
+
+- 固定最多显示 18 个刻度，节距 26px，可视高度 `18 * 26 = 468px`。
+- 目录容器宽度 66px，`right: clamp(12px, 1.5vw, 18px)`。
+- H1/H2/H3 刻度宽度比例为 `1 / 2/3 / 1/3`；普通 `3.5rem`、hover `3.7rem`、高亮 `3.9rem`（按比例缩放）。
+- 高亮刻度居中：滚动位置限制在有效范围，首尾区域保持 18 个刻度可见，高亮尽可能居中。
+- 上下遮罩为三层渐变（外→内约 `0.30 → 0.52 → 0.76 → 1`），中间互不重叠；高亮处于顶部/底部遮挡区域时取消对应一侧遮罩。
+- 滚轮交互：
+  - 轻微滚动走一格，力度大时一次跨越更多刻度（依据能量与 delta 计算 steps）。
+  - 滚轮提示音使用 Web Audio 合成轻量刻度声。
+  - 不要恢复“定时器逐章节触发 `onSelect`”的旧逻辑，会和正文滚动争抢位置。
+- 正文滚动同步：
+  - 滚动监听约 40ms 节流 + 尾部更新，保证高亮跟随。
+  - 程序化章节定位使用浏览器原生 `scrollIntoView({ behavior: 'smooth' })`，并在 `window` 捕获阶段监听用户输入立即取消；不要恢复自研 rAF 逐帧写 `scrollTop` 的动画循环，否则会和用户滚轮滚动互相拉扯造成页面上下跳动。
+  - 正文滚动时若存在大纲锁定则解除锁定；点击大纲项期间保持锁定避免被回显覆盖。
+
+## 6. 主题与设置
+
+- 主题通过 `<html data-theme="...">` 切换；语义变量定义在 `tokens.css`，BlockSuite 通过 `packages/editor/src/blocksuite/theme.css` 继承 `--bg` 等 app token。
+- 内置 8 套主题：`light`、`dark`、`light-yellow`、`light-green`、`light-pink`、`light-purple`、`light-blue`（默认）、`light-red`。
+- 自定义主题：`.notes/themes/*.css`，由后端清洗后通过 `/api/themes/:id.css` 提供；`ThemeSwitcher` 使用色块卡片网格，`aria-pressed` 表示选中。
+- 设置由 `settingsStore` 从 `/settings` 加载并同步 localStorage（`local-notes:theme` 等）；`preferences` 默认主题为 `light-blue`。
+- 自动保存配置项：`autosave`、`autosave_debounce_ms`（最小 100ms）。
+
+## 7. UI 设计语言
+
+- Frosted Glass / `backdrop-filter`（弹层、顶栏、弹窗、菜单、通知、预览卡、画布工具栏等）。
+- Soft layered shadow、内高光、Depth layering。
+- Continuous corner（统一 radius token，大面板 + 小控件）。
+- subtle accent color、hover subtle tint、hover scale & lift。
+- Spring animation（`--ease-spring`）与统一 motion token。
+- Subtle focus ring；Overlay scrollbar（透明轨道、圆角滑块、padding thumb）。
+- Skeleton 加载态（工作台、文档、编辑器、文件树）；文档加载骨架屏统一使用 `packages/ui/src/organisms/DocumentSkeleton.tsx`，不要换回动态 Logo 作为加载页。
+- 无障碍：skip link、侧栏 resizer 键盘调整、Modal 焦点陷阱与焦点恢复、树 `role="tree"/"treeitem"` 与方向键导航、图标按钮 aria-label。
+
+## 8. 关键组件坑位
+
+- **DropdownMenu**（`packages/ui/src/molecules/DropdownMenu.tsx`）：必须通过 `createPortal` 挂到 `document.body` 并使用 `position: fixed` 计算位置；否则在文件树 `.tree-row { overflow: hidden }` 中会被裁切，导致“更多菜单消失”。
+- **命令面板样式**（`packages/ui/src/styles/organisms.css`）：不要覆盖或遗漏 palette 样式，否则快速搜索会失去居中布局。
+- 全局禁用浏览器右键菜单：`apps/web/src/app/App.tsx` 的 `contextmenu` 监听。
+- Vite 配置包含自定义 BlockSuite 解析插件，不要随意移除 `apps/web/vite.config.ts` 中的相关逻辑。
+- `postinstall` 运行 `scripts/patch-blocksuite-dist.mjs`，修补 BlockSuite dist 并做中文 UI 转译、ES2020 降级。
+- 浏览器测试期间不要随意保存测试文档到 `vault/`；如必须测试编辑/快捷键，使用临时文件并在结束后清理，避免污染用户 Vault。
