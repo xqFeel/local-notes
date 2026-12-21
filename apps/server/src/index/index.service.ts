@@ -7,7 +7,7 @@ import {
 } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { AppConfig } from '../config'
-import { parseMarkdown } from '../vault/parser'
+import { PARSE_VERSION, parseMarkdown } from '../vault/parser'
 import { isInside, isMarkdownName } from '../vault/paths'
 import { sha256Bytes } from '../vault/writer'
 import { all, connect, get, removeDbFiles, run, type Db } from './db'
@@ -224,7 +224,7 @@ export class IndexService {
       existing &&
       Number(existing.mtime_ns) === Number(mtimeNs) &&
       Number(existing.size) === size &&
-      Number(existing.parse_version) === 3
+      Number(existing.parse_version) === PARSE_VERSION
     ) {
       return false
     }
@@ -235,7 +235,7 @@ export class IndexService {
       existing &&
       existing.content_hash === digest &&
       Number(existing.size) === size &&
-      Number(existing.parse_version) === 3
+      Number(existing.parse_version) === PARSE_VERSION
     ) {
       run(db, 'UPDATE documents SET mtime_ns = ? WHERE id = ?', [mtimeNs, Number(existing.id)])
       return true
@@ -247,6 +247,7 @@ export class IndexService {
       mtimeNs: mtimeNs as unknown as number,
       size,
       contentHash: digest,
+      vaultRoot: this.config.vault,
     })
     return true
   }
@@ -256,23 +257,31 @@ export class IndexService {
     try {
       ensureSchema(db)
       setMeta(db, 'vault_path', this.config.vault)
+      const vaultRoot = resolve(this.config.vault)
       const files = this.iterMarkdownFiles()
-      this.progress(files.length, 0)
+      const fileEntries = files.map((file) => ({
+        file,
+        rel: relative(vaultRoot, resolve(file)).split(sep).join('/'),
+      }))
+      this.progress(fileEntries.length, 0)
 
       const existingRows = all<ExistingRow>(
         db,
         'SELECT id, path, mtime_ns, size, content_hash, parse_version FROM documents',
       )
       const existing = new Map(existingRows.map((row) => [row.path, row]))
-      const seen = new Set<string>()
+      const seen = new Set(fileEntries.map((entry) => entry.rel))
       let pendingChanges = 0
       let processed = 0
 
       db.exec('BEGIN')
       try {
-        for (const file of files) {
-          const rel = relative(resolve(this.config.vault), resolve(file)).split(sep).join('/')
-          seen.add(rel)
+        // Delete missing rows first so moved files do not collide on note_id.
+        for (const path of existing.keys()) {
+          if (!seen.has(path)) deleteDocument(db, path)
+        }
+
+        for (const { file, rel } of fileEntries) {
           try {
             if (this.indexFileIfChanged(db, file, rel, existing.get(rel))) {
               pendingChanges += 1
@@ -292,9 +301,6 @@ export class IndexService {
           }
         }
 
-        for (const path of existing.keys()) {
-          if (!seen.has(path)) deleteDocument(db, path)
-        }
         resolveAllUnresolved(db)
         setMeta(db, 'last_full_scan_at', nowIso())
         db.exec('COMMIT')
@@ -319,6 +325,7 @@ export class IndexService {
     try {
       ensureSchema(db)
       withTransaction(db, () => {
+        const items = new Map<string, { path: string; rel: string }>()
         for (const raw of paths) {
           const path = resolve(raw)
           if (!isInside(vault, path)) continue
@@ -326,23 +333,44 @@ export class IndexService {
           if (!relRaw || isAbsolute(relRaw)) continue
           const rel = relRaw.split(sep).join('/')
           if (!isMarkdownName(path)) continue
+          items.set(rel, { path, rel })
+        }
 
-          const row = get<ExistingRow>(
-            db,
-            'SELECT id, path, mtime_ns, size, content_hash, parse_version FROM documents WHERE path = ?',
-            [rel],
-          )
+        // Process deletions first: a moved file may arrive as add + unlink in
+        // the same batch, and indexing the new path first would see the old
+        // row's note_id as a duplicate.
+        const present: Array<{ path: string; rel: string }> = []
+        for (const item of items.values()) {
+          let isFile = false
           try {
-            if (existsSync(path) && statSync(path).isFile()) {
-              const changed = this.indexFileIfChanged(db, path, rel, row)
-              if (changed) {
-                results.push({ path: rel, change: row ? 'modified' : 'created' })
-              }
-            } else if (deleteDocument(db, rel)) {
-              results.push({ path: rel, change: 'deleted' })
+            isFile = existsSync(item.path) && statSync(item.path).isFile()
+          } catch {
+            isFile = false
+          }
+          if (!isFile) {
+            if (deleteDocument(db, item.rel)) {
+              results.push({ path: item.rel, change: 'deleted' })
+            }
+            continue
+          }
+          present.push(item)
+        }
+
+        for (const item of present) {
+          try {
+            const row = get<ExistingRow>(
+              db,
+              'SELECT id, path, mtime_ns, size, content_hash, parse_version FROM documents WHERE path = ?',
+              [item.rel],
+            )
+            const changed = this.indexFileIfChanged(db, item.path, item.rel, row)
+            if (changed) {
+              results.push({ path: item.rel, change: row ? 'modified' : 'created' })
             }
           } catch (error) {
-            this.recordError(`${rel}: ${error instanceof Error ? error.message : String(error)}`)
+            this.recordError(
+              `${item.rel}: ${error instanceof Error ? error.message : String(error)}`,
+            )
           }
         }
         resolveAllUnresolved(db)
@@ -375,6 +403,7 @@ export class IndexService {
               mtimeNs: stat.mtimeNs as unknown as number,
               size: Number(stat.size),
               contentHash: sha256Bytes(data),
+              vaultRoot: this.config.vault,
             })
             if (processed % 50 === 0) {
               db.exec('COMMIT')

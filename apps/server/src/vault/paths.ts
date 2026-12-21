@@ -118,3 +118,19 @@ export function isDirectoryPath(path: string): boolean {
     return false
   }
 }
+
+/** Pick the requested path, or the first free `name (2)`, `name (3)` sibling. */
+export function nextAvailableSiblingName(
+  rel: string,
+  exists: (candidate: string) => boolean,
+): string {
+  if (!exists(rel)) return rel
+  const slash = rel.lastIndexOf('/')
+  const prefix = slash >= 0 ? rel.slice(0, slash + 1) : ''
+  const base = slash >= 0 ? rel.slice(slash + 1) : rel
+  for (let index = 2; index <= 9999; index += 1) {
+    const candidate = `${prefix}${base} (${index})`
+    if (!exists(candidate)) return candidate
+  }
+  throw new PathError(`no available name for: ${rel}`)
+}

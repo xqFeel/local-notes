@@ -5,7 +5,7 @@ import { parse as parseYaml } from 'yaml'
 
 const md = new MarkdownIt('commonmark', { html: false })
 
-export const PARSE_VERSION = 3
+export const PARSE_VERSION = 4
 export const NOTE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
 const TAG_RE = /(?<![\p{L}\p{N}_/#])#([\p{L}\p{N}_/-]+)/gu
 const REMOTE_PREFIXES = ['#', 'http://', 'https://', 'mailto:', '//', 'data:']

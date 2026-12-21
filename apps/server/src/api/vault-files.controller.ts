@@ -33,6 +33,7 @@ import { getNativeBridge } from '../native-bridge'
 import { cleanupNoteAssets } from '../vault/assets'
 import {
   isInside,
+  nextAvailableSiblingName,
   normalizeRelPath,
   PathError,
   resolveInRoot,
@@ -89,10 +90,11 @@ export class VaultFilesController {
   @Post('folders')
   createFolder(@Body() rawBody: unknown) {
     const body = bodyRecord(rawBody)
-    const { rel, target } = vaultFolderTarget(stringParam(body.path, 'path'))
-    if (existsSync(target)) {
-      throw new ApiError(409, 'CONFLICT', `folder already exists: ${rel}`)
-    }
+    const requested = vaultFolderTarget(stringParam(body.path, 'path'))
+    const rel = nextAvailableSiblingName(requested.rel, (candidate) =>
+      existsSync(vaultFolderTarget(candidate).target),
+    )
+    const { target } = vaultFolderTarget(rel)
     try {
       mkdirSync(target, { recursive: true })
     } catch (error) {
@@ -230,7 +232,7 @@ export class VaultFilesController {
 
   @Post('files/rename')
   @HttpCode(200)
-  renameFile(@Body() rawBody: unknown) {
+  async renameFile(@Body() rawBody: unknown) {
     const body = bodyRecord(rawBody)
     const source = vaultMarkdownTarget(stringParam(body.from, 'from'))
     const target = vaultMarkdownTarget(stringParam(body.to, 'to'))
@@ -246,6 +248,13 @@ export class VaultFilesController {
     } catch (error) {
       throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
     }
+    let changes: PathChange[] = []
+    try {
+      changes = await ctx().indexService.indexPaths([source.target, target.target])
+    } catch {
+      // Watcher reconciles afterwards.
+    }
+    if (changes.length > 0) ctx().broadcastChanges(changes, false)
     return { from: source.rel, to: target.rel }
   }
 

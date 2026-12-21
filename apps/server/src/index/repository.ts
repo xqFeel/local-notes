@@ -1,4 +1,5 @@
-import { posix } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join, posix } from 'node:path'
 import { all, get, run, type Db, type SqlParam } from './db'
 import { PARSE_VERSION, casefold, normalizeSpace, normalizeTarget, type ParsedMarkdown } from '../vault/parser'
 
@@ -42,7 +43,7 @@ function deleteChildren(db: Db, docId: number): void {
 export function replaceDocument(
   db: Db,
   parsed: ParsedMarkdown,
-  options: { mtimeNs: number; size: number; contentHash: string },
+  options: { mtimeNs: number; size: number; contentHash: string; vaultRoot?: string },
 ): number {
   const path = parsed.path
   const stemNorm = casefold(parsed.stem)
@@ -51,18 +52,28 @@ export function replaceDocument(
   let noteId = parsed.note_id
 
   if (noteId) {
-    const duplicate = get<{ id: number }>(
+    const duplicate = get<{ id: number; path: string }>(
       db,
-      'SELECT id FROM documents WHERE note_id = ? AND path <> ?',
+      'SELECT id, path FROM documents WHERE note_id = ? AND path <> ?',
       [noteId, path],
     )
     if (duplicate) {
-      warnings.push({
-        code: 'duplicate_note_id',
-        message: `重复 note_id：${noteId}`,
-        line: 1,
-      })
-      noteId = null
+      // A moved file can be indexed before the watcher reports the old path as
+      // deleted. If the old file no longer exists, drop its stale row instead
+      // of treating the moved document as a duplicate.
+      const stale =
+        options.vaultRoot &&
+        !existsSync(join(options.vaultRoot, ...duplicate.path.split('/')))
+      if (stale) {
+        deleteDocument(db, duplicate.path)
+      } else {
+        warnings.push({
+          code: 'duplicate_note_id',
+          message: `重复 note_id：${noteId}`,
+          line: 1,
+        })
+        noteId = null
+      }
     }
   }
   const warningsJson = JSON.stringify(warnings)

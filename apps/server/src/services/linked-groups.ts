@@ -19,6 +19,7 @@ import {
   canonicalAbsolutePath,
   isInside,
   isMarkdownName,
+  nextAvailableSiblingName,
   normalizeRelPath,
   PathError,
   resolveInRoot,
@@ -592,10 +593,11 @@ export class LinkedGroupsService {
     const group = this.get(id)
     this.assertPermission(group, 'full')
     if (typeof body.path !== 'string') throw new ApiError(400, 'BAD_REQUEST', 'path is required')
-    const { rel, target } = this.folderTarget(group, body.path)
-    if (existsSync(target)) {
-      throw new ApiError(409, 'CONFLICT', `folder already exists: ${rel}`)
-    }
+    const requested = this.folderTarget(group, body.path)
+    const rel = nextAvailableSiblingName(requested.rel, (candidate) =>
+      existsSync(this.folderTarget(group, candidate).target),
+    )
+    const { target } = this.folderTarget(group, rel)
     try {
       mkdirSync(target, { recursive: true })
     } catch (error) {
