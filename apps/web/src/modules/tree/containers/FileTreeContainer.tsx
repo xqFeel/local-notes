@@ -65,6 +65,25 @@ function defaultName(kind: CreateKind): string {
   return kind === 'folder' ? '新文件夹' : '未命名'
 }
 
+function childNodesAt(nodes: TreeNode[], base: string): TreeNode[] {
+  if (!base) return nodes
+  for (const node of nodes) {
+    if (node.type !== 'dir') continue
+    if (node.path === base) return node.children ?? []
+    if (base.startsWith(`${node.path}/`)) return childNodesAt(node.children ?? [], base)
+  }
+  return []
+}
+
+function nextAvailableName(name: string, existing: Set<string>): string {
+  if (!existing.has(name.toLowerCase())) return name
+  const match = /^(.*) \((\d+)\)$/.exec(name)
+  const base = match ? match[1] : name
+  let index = match ? Number(match[2]) + 1 : 2
+  while (existing.has(`${base} (${index})`.toLowerCase())) index += 1
+  return `${base} (${index})`
+}
+
 function isValidMoveTarget(targetDir: string, item: TreeDragItem): boolean {
   if (parentPath(item.path) === targetDir) return false
   if (item.type === 'dir' && (targetDir === item.path || targetDir.startsWith(`${item.path}/`))) {
@@ -155,8 +174,18 @@ export function FileTreeContainer() {
 
   const openCreate = useCallback((kind: CreateKind, node?: TreeNode, groupId?: string) => {
     const base = node ? (node.type === 'dir' ? node.path : parentPath(node.path)) : ''
+    const sourceNodes = groupId
+      ? ((useLinkedGroupsStore.getState().trees[groupId]?.nodes ?? []) as TreeNode[])
+      : useTreeStore.getState().nodes
+    const existingNames = new Set(
+      childNodesAt(sourceNodes, base).map((item) => item.name.toLowerCase()),
+    )
     setDialog({ kind, base, groupId })
-    setInitialName(defaultName(kind))
+    setInitialName(
+      kind === 'folder'
+        ? nextAvailableName(defaultName(kind), existingNames)
+        : defaultName(kind),
+    )
   }, [])
 
   const openCreateFlow = useCallback((node?: TreeNode, groupId?: string) => {
@@ -361,7 +390,10 @@ export function FileTreeContainer() {
       if (current.groupId) {
         const groupId = current.groupId
         if (current.kind === 'folder') {
-          await linkedGroupsApi.createFolder(groupId, path)
+          const result = await linkedGroupsApi.createFolder(groupId, path)
+          if (result.path && result.path !== path) {
+            notice.info(`已存在同名目录，已创建为 ${result.path}`)
+          }
           await useLinkedGroupsStore.getState().refreshGroup(groupId)
           return
         }
@@ -371,7 +403,10 @@ export function FileTreeContainer() {
         return
       }
       if (current.kind === 'folder') {
-        await api.post('/folders', { path })
+        const result = await api.post<{ path?: string }>('/folders', { path })
+        if (result.path && result.path !== path) {
+          notice.info(`已存在同名目录，已创建为 ${result.path}`)
+        }
         await refresh()
         return
       }
@@ -434,7 +469,6 @@ export function FileTreeContainer() {
         error={error || groupsError}
         loading={loading && !groupsLoaded}
         hasNodes={hasNodes}
-        onCreateDoc={() => openCreate('doc')}
         dragging={canDropRoot}
         rootDropActive={rootDropActive}
         onRootDragOver={onRootDragOver}

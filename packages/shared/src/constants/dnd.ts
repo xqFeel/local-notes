@@ -11,4 +11,5 @@ export const APP_EVENT = {
   createFlow: 'local-notes:create-flow',
   themeApplied: 'local-notes:theme-applied',
   treeRefresh: 'local-notes:tree-refresh',
+  openOnboarding: 'local-notes:open-onboarding',
 } as const

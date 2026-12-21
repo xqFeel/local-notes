@@ -23,6 +23,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/node_modules/**',
       'vault/**',
+      'testVault/**',
       '.notes/**',
       'docs/**',
       'scripts/**',

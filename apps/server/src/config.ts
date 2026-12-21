@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 export interface AppConfig {
   baseDir: string
   vault: string
+  defaultVault: string
   appDir: string
   indexDbPath: string
   themesPath: string
@@ -104,8 +105,20 @@ export function loadConfig(): AppConfig {
   mkdirSync(appDir, { recursive: true })
 
   const explicitVault = envStr('NOTES_VAULT')
+  const explicitDefaultVault = envStr('NOTES_DEFAULT_VAULT')
   const storedVault = explicitVault ? null : readStoredVaultPath(appDir)
-  const vaultRaw = explicitVault ?? storedVault ?? join(baseDir, 'vault')
+  const defaultVaultRaw = explicitDefaultVault ?? join(baseDir, 'vault')
+  const defaultVaultCandidate = resolve(
+    isAbsolute(defaultVaultRaw) ? defaultVaultRaw : join(baseDir, defaultVaultRaw),
+  )
+  mkdirSync(defaultVaultCandidate, { recursive: true })
+  let defaultVault = defaultVaultCandidate
+  try {
+    defaultVault = realpathSync(defaultVaultCandidate)
+  } catch {
+    defaultVault = defaultVaultCandidate
+  }
+  const vaultRaw = explicitVault ?? storedVault ?? defaultVaultCandidate
   const vaultCandidate = resolve(isAbsolute(vaultRaw) ? vaultRaw : join(baseDir, vaultRaw))
   mkdirSync(vaultCandidate, { recursive: true })
   let vault = vaultCandidate
@@ -145,6 +158,7 @@ export function loadConfig(): AppConfig {
   return {
     baseDir,
     vault,
+    defaultVault,
     appDir,
     indexDbPath,
     themesPath,

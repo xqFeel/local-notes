@@ -20,6 +20,7 @@ node_modules/
 
 # Vault (created on first run)
 /vault/
+/testVault/
 
 # Local docs
 /word/

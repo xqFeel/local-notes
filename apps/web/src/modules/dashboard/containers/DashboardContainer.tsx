@@ -1,6 +1,17 @@
-import { api, APP_EVENT, docPathToUrl } from '@local-notes/shared'
-import { useCallback, useEffect, useState } from 'react'
+import {
+  api,
+  APP_EVENT,
+  docPathToUrl,
+  markWorkspaceReady,
+  readWorkspaceReady,
+} from '@local-notes/shared'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { confirmAction, notice } from '@/modules/feedback'
+import {
+  folderImportApi,
+  type WorkspaceInspection,
+} from '@/modules/folder-import'
 import { useEventsStore } from '@/modules/realtime'
 import { useTreeStore, type TreeNode } from '@/modules/tree'
 import { DashboardView, type DashboardStats, type DashboardTag } from '../components/DashboardView'
@@ -12,7 +23,7 @@ function flatten(nodes: TreeNode[]): TreeNode[] {
   )
 }
 
-/** Container for the landing dashboard: stats, tags and recent documents. */
+/** Container for the landing dashboard: workspace setup, stats, tags and recent docs. */
 export function DashboardContainer() {
   const navigate = useNavigate()
   const version = useEventsStore((state) => state.version)
@@ -23,19 +34,30 @@ export function DashboardContainer() {
   const [tags, setTags] = useState<DashboardTag[]>([])
   const [recent, setRecent] = useState<TreeNode[]>([])
   const [loading, setLoading] = useState(true)
+  const [defaultVaultPath, setDefaultVaultPath] = useState('')
+  const [currentVaultPath, setCurrentVaultPath] = useState('')
+  const [selectedPath, setSelectedPath] = useState('')
+  const [workspaceBusy, setWorkspaceBusy] = useState(false)
+  const [workspaceReady, setWorkspaceReady] = useState(() => readWorkspaceReady())
+  const [inspection, setInspection] = useState<WorkspaceInspection | null>(null)
+  const [inspectionLoading, setInspectionLoading] = useState(false)
+  const [inspectionError, setInspectionError] = useState('')
+  const inspectTokenRef = useRef(0)
 
   const load = useCallback(async () => {
     setLoading(true)
-    try {
-      const [statsData, tagsData] = await Promise.all([
-        api.get<DashboardStats>('/stats'),
-        api.get<{ items: DashboardTag[] }>('/tags'),
-      ])
-      setStats(statsData)
-      setTags(tagsData.items.slice(0, 10))
-    } catch {
-      setStats(null)
-      setTags([])
+    const [statsResult, tagsResult, vaultResult] = await Promise.allSettled([
+      api.get<DashboardStats>('/stats'),
+      api.get<{ items: DashboardTag[] }>('/tags'),
+      api.get<{ path?: string; default_path?: string }>('/vault'),
+    ])
+    if (statsResult.status === 'fulfilled') setStats(statsResult.value)
+    else setStats(null)
+    if (tagsResult.status === 'fulfilled') setTags(tagsResult.value.items.slice(0, 10))
+    else setTags([])
+    if (vaultResult.status === 'fulfilled') {
+      setDefaultVaultPath(vaultResult.value.default_path ?? '')
+      setCurrentVaultPath(vaultResult.value.path ?? '')
     }
 
     if (!treeLoaded) await loadTree()
@@ -62,14 +84,117 @@ export function DashboardContainer() {
     window.dispatchEvent(new CustomEvent(APP_EVENT.createDoc))
   }
 
+  function createFolder() {
+    window.dispatchEvent(new CustomEvent(APP_EVENT.createFolder))
+  }
+
+  function createFlow() {
+    window.dispatchEvent(new CustomEvent(APP_EVENT.createFlow))
+  }
+
+  function selectWorkspacePath(nextPath: string) {
+    setSelectedPath(nextPath)
+    setInspection(null)
+    setInspectionError('')
+    const token = ++inspectTokenRef.current
+    setInspectionLoading(true)
+    void folderImportApi.inspectWorkspace(nextPath).then(
+      (result) => {
+        if (inspectTokenRef.current !== token) return
+        setInspection(result)
+        setInspectionLoading(false)
+      },
+      (error) => {
+        if (inspectTokenRef.current !== token) return
+        setInspectionError(
+          error instanceof Error ? error.message : '无法检查目录内容',
+        )
+        setInspectionLoading(false)
+      },
+    )
+  }
+
+  async function pickWorkspace() {
+    if (workspaceBusy) return
+    setWorkspaceBusy(true)
+    try {
+      const result = await folderImportApi.pickFolder()
+      if (result.cancelled || !result.path) return
+      selectWorkspacePath(result.path)
+    } catch (error) {
+      notice.error(error instanceof Error ? error.message : '当前环境无法打开系统文件夹选择器')
+    } finally {
+      setWorkspaceBusy(false)
+    }
+  }
+
+  function useDefaultWorkspace() {
+    if (defaultVaultPath) selectWorkspacePath(defaultVaultPath)
+  }
+
+  async function switchWorkspace() {
+    if (!selectedPath || workspaceBusy || inspectionLoading) return
+    const notes: string[] = []
+    if (inspection) {
+      if (inspection.markdown + inspection.flows === 0) {
+        notes.push('该目录中没有检测到 Markdown 文档或 .flow.json 流程文件。')
+      }
+      if (inspection.otherFiles > 0) {
+        notes.push(
+          `该目录包含 ${inspection.otherFiles} 个其他文件，这些文件会保留在原目录，但不会显示在目录树中，也不会被索引或编辑。`,
+        )
+      }
+      if (inspection.truncated) {
+        notes.push('目录文件较多，仅检查了前 5000 个文件。')
+      }
+    }
+    const extra = notes.length ? `\n\n${notes.join('\n')}` : ''
+    const action = workspaceReady ? '切换' : '绑定'
+    const confirmed = await confirmAction({
+      title: workspaceReady ? '切换工作区' : '绑定工作区',
+      message: `确认${action}工作区：\n${selectedPath}${extra}\n\n${action}后请不要随意更改工作区，否则可能导致部分文件损坏。`,
+      confirmText: workspaceReady ? '确认切换' : '确认绑定',
+      danger: true,
+    })
+    if (!confirmed) return
+    setWorkspaceBusy(true)
+    try {
+      const response = await api.put<{ path?: string }>('/vault', { path: selectedPath })
+      markWorkspaceReady()
+      setWorkspaceReady(true)
+      notice.success(
+        workspaceReady
+          ? `已切换工作区：${response.path ?? selectedPath}`
+          : `已绑定工作区：${response.path ?? selectedPath}`,
+      )
+      window.setTimeout(() => window.location.reload(), 150)
+    } catch (error) {
+      notice.error(error instanceof Error ? error.message : '切换工作区失败')
+      setWorkspaceBusy(false)
+    }
+  }
+
   return (
     <DashboardView
       loading={loading}
       stats={stats}
       tags={tags}
       recent={recent}
+      workspaceReady={workspaceReady}
+      defaultVaultPath={defaultVaultPath}
+      currentVaultPath={currentVaultPath}
+      selectedPath={selectedPath}
+      workspaceBusy={workspaceBusy}
+      inspection={inspection}
+      inspectionLoading={inspectionLoading}
+      inspectionError={inspectionError}
       onOpenDocument={openDocument}
       onCreateDocument={createDocument}
+      onCreateFolder={createFolder}
+      onCreateFlow={createFlow}
+      onPickWorkspace={() => void pickWorkspace()}
+      onUseDefaultWorkspace={useDefaultWorkspace}
+      onSwitchWorkspace={() => void switchWorkspace()}
     />
   )
 }

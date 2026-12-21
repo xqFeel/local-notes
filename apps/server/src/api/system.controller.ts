@@ -9,7 +9,7 @@ import {
   Put,
 } from '@nestjs/common'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { extname, join } from 'node:path'
 import {
   loadPreferences,
   savePreferences,
@@ -19,6 +19,7 @@ import { ctx } from '../context'
 import { ApiError } from '../errors'
 import { all, connect } from '../index/db'
 import { ensureSchema } from '../index/schema'
+import { canonicalAbsolutePath, isMarkdownName } from '../vault/paths'
 import { bodyRecord, errorMessage } from './helpers'
 
 const VERSION = '0.1.0'
@@ -87,6 +88,72 @@ function themeName(path: string): string {
   }
 }
 
+const INSPECT_MAX_FILES = 5000
+const INSPECT_IGNORED_DIRS = new Set(['.notes', 'assets'])
+
+function inspectWorkspaceFolder(root: string, ignoreDirs: Set<string>) {
+  const ignored = new Set([...ignoreDirs, ...INSPECT_IGNORED_DIRS])
+  let markdown = 0
+  let flows = 0
+  let otherFiles = 0
+  let folders = 0
+  let truncated = false
+  const extCounts = new Map<string, number>()
+  const samples: string[] = []
+
+  const walk = (directory: string, relativeDir: string): void => {
+    if (truncated) return
+    let entries
+    try {
+      entries = readdirSync(directory, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue
+      const relativePath = relativeDir ? `${relativeDir}/${entry.name}` : entry.name
+      if (entry.isDirectory()) {
+        if (ignored.has(entry.name)) continue
+        folders += 1
+        walk(join(directory, entry.name), relativePath)
+        if (truncated) return
+      } else if (entry.isFile()) {
+        if (markdown + flows + otherFiles >= INSPECT_MAX_FILES) {
+          truncated = true
+          return
+        }
+        if (isMarkdownName(entry.name)) {
+          markdown += 1
+        } else if (entry.name.toLowerCase().endsWith('.flow.json')) {
+          flows += 1
+        } else {
+          otherFiles += 1
+          const ext = extname(entry.name).toLowerCase() || '(无扩展名)'
+          extCounts.set(ext, (extCounts.get(ext) ?? 0) + 1)
+          if (samples.length < 5) samples.push(relativePath)
+        }
+      }
+    }
+  }
+
+  walk(root, '')
+  const totalFiles = markdown + flows + otherFiles
+  return {
+    path: root,
+    markdown,
+    flows,
+    otherFiles,
+    folders,
+    empty: totalFiles === 0 && folders === 0,
+    otherExtensions: [...extCounts.entries()]
+      .sort((left, right) => right[1] - left[1])
+      .slice(0, 6)
+      .map(([ext, count]) => ({ ext, count })),
+    samples,
+    truncated,
+  }
+}
+
 @Controller('api')
 export class SystemController {
   @Get('health')
@@ -143,6 +210,7 @@ export class SystemController {
       const row = all<{ c: number }>(db, 'SELECT COUNT(*) AS c FROM documents')[0]
       return {
         path: config.vault,
+        default_path: config.defaultVault,
         exists: existsSync(config.vault) && statSync(config.vault).isDirectory(),
         document_count: Number(row?.c ?? 0),
       }
@@ -152,28 +220,13 @@ export class SystemController {
   }
 
   @Put('vault')
-  switchVault(@Body() rawBody: unknown) {
+  async switchVault(@Body() rawBody: unknown) {
     const body = bodyRecord(rawBody)
     if (typeof body.path !== 'string' || !body.path.trim()) {
       throw new ApiError(400, 'BAD_REQUEST', 'path is required')
     }
-    const config = ctx().config
-    let candidate = body.path.trim()
-    if (!isAbsolute(candidate)) {
-      candidate = resolve(config.vault, '..', candidate)
-    } else {
-      candidate = resolve(candidate)
-    }
-    if (!existsSync(candidate)) {
-      throw new ApiError(400, 'BAD_REQUEST', `vault does not exist: ${candidate}`)
-    }
-    if (!statSync(candidate).isDirectory()) {
-      throw new ApiError(400, 'BAD_REQUEST', `vault is not a directory: ${candidate}`)
-    }
-    const data = loadPreferences(config)
-    data.vault_path = candidate
-    savePreferences(config, data)
-    return { accepted: true, rebuild_started: false, restart_required: true }
+    const canonical = await ctx().switchVault(body.path.trim())
+    return { accepted: true, path: canonical, rebuild_started: true, restart_required: false }
   }
 
   @Get('themes')
@@ -221,5 +274,27 @@ export class SystemController {
   @HttpCode(200)
   pickFolder() {
     return ctx().imports.pickFolder()
+  }
+
+  @Post('workspace/inspect')
+  @HttpCode(200)
+  inspectWorkspace(@Body() rawBody: unknown) {
+    const body = bodyRecord(rawBody)
+    if (typeof body.path !== 'string' || !body.path.trim()) {
+      throw new ApiError(400, 'BAD_REQUEST', 'path is required')
+    }
+    let root: string
+    try {
+      root = canonicalAbsolutePath(body.path.trim())
+    } catch (error) {
+      throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
+    }
+    if (!existsSync(root)) {
+      throw new ApiError(404, 'NOT_FOUND', `folder does not exist: ${root}`)
+    }
+    if (!statSync(root).isDirectory()) {
+      throw new ApiError(400, 'BAD_REQUEST', `not a directory: ${root}`)
+    }
+    return inspectWorkspaceFolder(root, ctx().config.ignoreDirs)
   }
 }

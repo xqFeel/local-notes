@@ -1,4 +1,4 @@
-import { StatusDot, type StatusTone } from '@local-notes/ui'
+import { Button, StatusDot, type StatusTone } from '@local-notes/ui'
 import { ThemeSwitcher } from './ThemeSwitcher'
 import type { ThemeOption } from '../store/settingsStore'
 
@@ -17,6 +17,7 @@ export interface SettingsViewProps {
   onThemeChange: (theme: string) => void
   backend: BackendStatus
   indexStatus: IndexStatus
+  onOpenOnboarding: () => void
 }
 
 const BACKEND_LABELS: Record<BackendStatus, string> = {
@@ -39,6 +40,7 @@ export function SettingsView({
   onThemeChange,
   backend,
   indexStatus,
+  onOpenOnboarding,
 }: SettingsViewProps) {
   return (
     <section className="settings-page">
@@ -69,6 +71,12 @@ export function SettingsView({
                 {indexStatus.processed}/{indexStatus.total}
               </span>
             ) : null}
+          </dd>
+          <dt>新手引导</dt>
+          <dd>
+            <Button variant="secondary" className="settings-onboarding-button" onClick={onOpenOnboarding}>
+              打开新手引导
+            </Button>
           </dd>
         </dl>
         <p className="placeholder">Vault 切换、索引进度详情和更多设置后续再接入。</p>

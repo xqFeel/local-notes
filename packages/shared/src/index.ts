@@ -22,3 +22,4 @@ export {
   vaultRootRelative,
 } from './utils/paths'
 export { readRecentDocs, rememberRecentDoc } from './utils/recent'
+export { markWorkspaceReady, readWorkspaceReady } from './utils/workspace'

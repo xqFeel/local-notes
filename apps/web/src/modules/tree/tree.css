@@ -61,22 +61,6 @@
   line-height: 1.5;
 }
 
-.tree-empty-action {
-  padding: 0.4rem 0.85rem;
-  border: 1px solid var(--accent);
-  border-radius: 0.45rem;
-  background: var(--accent);
-  color: var(--accent-text);
-  font-size: 0.75rem;
-}
-
-.tree-empty-action:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
-}
-
 .tree-item {
   list-style: none;
 }

@@ -23,4 +23,5 @@ export type {
   LinkedTreeNode,
   LinkedTreeResponse,
   ReferenceIssue,
+  WorkspaceInspection,
 } from './model/types'

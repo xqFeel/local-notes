@@ -136,7 +136,16 @@
 .onboarding-backdrop {
   position: fixed;
   inset: 0;
+  z-index: 4001;
   background: rgb(15 23 42 / 0.58);
+  pointer-events: auto;
+}
+
+.onboarding-blocker {
+  position: fixed;
+  z-index: 4001;
+  background: transparent;
+  pointer-events: auto;
 }
 
 .onboarding-spotlight {

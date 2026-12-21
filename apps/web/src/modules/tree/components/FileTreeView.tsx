@@ -7,7 +7,6 @@ export interface FileTreeViewProps {
   loading: boolean
   hasNodes: boolean
   tree: ReactNode
-  onCreateDoc: () => void
   dragging?: boolean
   rootDropActive?: boolean
   onRootDragOver?: (event: DragEvent<HTMLDivElement>) => void
@@ -21,7 +20,6 @@ export function FileTreeView({
   loading,
   hasNodes,
   tree,
-  onCreateDoc,
   dragging = false,
   rootDropActive = false,
   onRootDragOver,
@@ -79,11 +77,10 @@ export function FileTreeView({
               />
             </svg>
           </div>
-          <p className="tree-empty-title">还没有文档</p>
-          <p className="tree-empty-hint">点击下方按钮，开始记录第一篇笔记。</p>
-          <button type="button" className="tree-empty-action" onClick={onCreateDoc}>
-            新建文档
-          </button>
+          <p className="tree-empty-title">当前工作区为空</p>
+          <p className="tree-empty-hint">
+            请在右侧工作台新建文档、指定工作区或打开文件夹。
+          </p>
         </div>
       )}
 

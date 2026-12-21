@@ -8,6 +8,7 @@ import type {
   LinkedMarkdownFile,
   LinkedPermission,
   LinkedTreeResponse,
+  WorkspaceInspection,
 } from '../model/types'
 
 function groupPath(groupId: string, suffix: string): string {
@@ -17,6 +18,9 @@ function groupPath(groupId: string, suffix: string): string {
 export const folderImportApi = {
   pickFolder: (): Promise<{ cancelled: boolean; path?: string }> =>
     api.post('/system/pick-folder'),
+
+  inspectWorkspace: (path: string): Promise<WorkspaceInspection> =>
+    api.post('/workspace/inspect', { path }),
 
   inspect: (path: string): Promise<InspectResult> =>
     api.post('/import/inspect', { path }),

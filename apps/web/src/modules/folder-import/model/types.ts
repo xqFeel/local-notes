@@ -107,3 +107,15 @@ export interface LinkedFlowFile {
 }
 
 export type LinkedFileResponse = LinkedMarkdownFile | LinkedFlowFile
+
+export interface WorkspaceInspection {
+  path: string
+  markdown: number
+  flows: number
+  otherFiles: number
+  folders: number
+  empty: boolean
+  otherExtensions: Array<{ ext: string; count: number }>
+  samples: string[]
+  truncated: boolean
+}

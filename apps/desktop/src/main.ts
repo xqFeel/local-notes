@@ -70,9 +70,12 @@ function prepareEnvironment(): void {
   if (!process.env.NOTES_HOST) process.env.NOTES_HOST = '127.0.0.1'
   if (!process.env.NOTES_PORT) process.env.NOTES_PORT = '0'
 
+  const fallbackVault = process.env.NOTES_DEFAULT_VAULT
+    ? resolve(process.env.NOTES_DEFAULT_VAULT)
+    : join(app.getPath('documents'), 'local-notes-vault')
+  mkdirSync(fallbackVault, { recursive: true })
+  if (!process.env.NOTES_DEFAULT_VAULT) process.env.NOTES_DEFAULT_VAULT = fallbackVault
   if (!process.env.NOTES_VAULT && !readStoredVaultPath(appDir)) {
-    const fallbackVault = join(app.getPath('documents'), 'local-notes-vault')
-    mkdirSync(fallbackVault, { recursive: true })
     process.env.NOTES_VAULT = fallbackVault
   }
 }

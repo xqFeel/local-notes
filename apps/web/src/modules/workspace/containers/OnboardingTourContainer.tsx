@@ -1,6 +1,8 @@
+import { APP_EVENT } from '@local-notes/shared'
+import { notice } from '@/modules/feedback'
 import { useTreeStore } from '@/modules/tree'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   OnboardingTourView,
   type OnboardingRect,
@@ -11,26 +13,17 @@ const STORAGE_KEY = 'local-notes:onboarding:v1'
 
 const STEPS: OnboardingStep[] = [
   {
-    id: 'new',
-    selector: '[data-tour="new"]',
-    title: '新建第一篇文档',
-    description: '点击左侧的「更多」按钮，开始创建你的第一篇文档。',
-    placement: 'bottom',
-    waitForAction: true,
-    hint: '点击高亮的「更多」按钮继续',
-  },
-  {
     id: 'new-doc',
     selector: '[data-tour="new-doc"]',
-    title: '选择新建文档',
-    description: '在打开的菜单中选择「新建文档」。',
-    placement: 'right',
+    title: '新建第一篇文档',
+    description: '点击页面上的「新建文档」，开始创建你的第一篇文档。',
+    placement: 'bottom',
     waitForAction: true,
-    hint: '点击高亮的「新建文档」菜单项继续',
+    hint: '点击高亮的「新建文档」继续',
   },
   {
     id: 'create',
-    selector: '[data-tour="prompt-input"]',
+    selector: '.prompt-panel',
     title: '给文档起个名字',
     description: '输入文档名称，然后点击「创建」或按 Enter 键。',
     placement: 'right',
@@ -87,7 +80,9 @@ export function OnboardingTourContainer() {
   const loaded = useTreeStore((state) => state.loaded)
   const nodes = useTreeStore((state) => state.nodes)
   const location = useLocation()
+  const navigate = useNavigate()
   const [active, setActive] = useState(false)
+  const [preview, setPreview] = useState(false)
   const [stepIndex, setStepIndex] = useState(0)
   const [rect, setRect] = useState<OnboardingRect | null>(null)
   const checkedRef = useRef(false)
@@ -99,20 +94,38 @@ export function OnboardingTourContainer() {
     if (readDone()) return
     const isHome = location.pathname === '/doc' || location.pathname === '/doc/'
     if (flatten(nodes) === 0 && isHome) {
-      setStepIndex(0)
-      setActive(true)
-    } else {
-      writeDone()
+      // The /doc route stays in workspace setup until a document exists.
+      return
     }
+    writeDone()
     // Only evaluate once when the tree first finishes loading.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded])
 
   const finish = useCallback(() => {
-    writeDone()
+    document.querySelector<HTMLElement>('.prompt-cancel')?.click()
+    if (!preview) writeDone()
     setActive(false)
+    setPreview(false)
     setRect(null)
-  }, [])
+  }, [preview])
+
+  useEffect(() => {
+    const handlePreview = () => {
+      navigate('/doc')
+      window.setTimeout(() => {
+        if (!document.querySelector('[data-tour="new-doc"]')) {
+          notice.info('请先在工作区中新建一篇文档后再预览新手引导')
+          return
+        }
+        setPreview(true)
+        setStepIndex(0)
+        setActive(true)
+      }, 350)
+    }
+    window.addEventListener(APP_EVENT.openOnboarding, handlePreview)
+    return () => window.removeEventListener(APP_EVENT.openOnboarding, handlePreview)
+  }, [navigate])
 
   useEffect(() => {
     if (!active) return
@@ -182,17 +195,62 @@ export function OnboardingTourContainer() {
 
   if (!active) return null
 
+  function delay(ms: number): Promise<void> {
+    return new Promise((resolvePromise) => window.setTimeout(resolvePromise, ms))
+  }
+
+  async function ensurePromptOpen(): Promise<boolean> {
+    if (document.querySelector('.prompt-panel')) return true
+    document.querySelector<HTMLElement>('[data-tour="new-doc"]')?.click()
+    await delay(90)
+    return Boolean(document.querySelector('.prompt-panel'))
+  }
+
+  function handleNext() {
+    if (step.id === 'new-doc') {
+      if (document.querySelector('.prompt-panel')) {
+        setStepIndex(1)
+        return
+      }
+      document.querySelector<HTMLElement>('[data-tour="new-doc"]')?.click()
+      setStepIndex(1)
+      return
+    }
+    if (step.id === 'create') {
+      const confirm = document.querySelector<HTMLElement>('[data-tour="prompt-confirm"]')
+      if (confirm) {
+        confirm.click()
+        return
+      }
+      void ensurePromptOpen().then((opened) => {
+        if (!opened) return
+        window.setTimeout(() => {
+          document.querySelector<HTMLElement>('[data-tour="prompt-confirm"]')?.click()
+        }, 60)
+      })
+      return
+    }
+    if (stepIndex >= STEPS.length - 1) finish()
+    else setStepIndex(stepIndex + 1)
+  }
+
+  function handlePrev() {
+    if (step.id === 'create') {
+      document.querySelector<HTMLElement>('.prompt-cancel')?.click()
+      setStepIndex(0)
+      return
+    }
+    setStepIndex((value) => Math.max(0, value - 1))
+  }
+
   return (
     <OnboardingTourView
       step={step}
       index={stepIndex}
       total={STEPS.length}
       rect={rect}
-      onNext={() => {
-        if (stepIndex >= STEPS.length - 1) finish()
-        else setStepIndex(stepIndex + 1)
-      }}
-      onPrev={() => setStepIndex((value) => Math.max(0, value - 1))}
+      onNext={handleNext}
+      onPrev={handlePrev}
       onSkip={finish}
       onFinish={finish}
     />

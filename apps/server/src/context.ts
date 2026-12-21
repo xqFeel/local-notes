@@ -1,11 +1,14 @@
+import { cpSync, existsSync, mkdirSync, statSync } from 'node:fs'
 import type { Server } from 'node:http'
-import { loadConfig, type AppConfig } from './config'
+import { loadConfig, loadPreferences, savePreferences, type AppConfig } from './config'
+import { ApiError } from './errors'
 import { IndexService, type PathChange } from './index/index.service'
 import { RealtimeHub } from './realtime'
 import { ensureSeeded as seedFlowTemplates } from './services/flow-templates'
 import { ImportsService } from './services/imports'
 import { LinkedGroupsService } from './services/linked-groups'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
+import { canonicalAbsolutePath } from './vault/paths'
 import { isSelfWrite } from './vault/writer'
 import { VaultWatcher } from './watcher'
 
@@ -15,7 +18,7 @@ export class AppContext {
   readonly linkedGroups: LinkedGroupsService
   readonly imports: ImportsService
   readonly realtime: RealtimeHub
-  readonly watcher: VaultWatcher
+  private watcher: VaultWatcher
   private started = false
 
   constructor() {
@@ -26,7 +29,11 @@ export class AppContext {
     this.imports = new ImportsService(this.config, this.indexService, (changes) => {
       this.broadcastChanges(changes, false)
     })
-    this.watcher = new VaultWatcher(this.config, {
+    this.watcher = this.createWatcher()
+  }
+
+  private createWatcher(): VaultWatcher {
+    return new VaultWatcher(this.config, {
       onPaths: async (paths) => {
         const changes = await this.indexService.indexPaths(paths)
         this.broadcastChanges(changes, true)
@@ -35,6 +42,59 @@ export class AppContext {
         this.indexService.startScan()
       },
     })
+  }
+
+  /** Carry shared code-preview assets (root assets/css, assets/js) into a new workspace. */
+  private carryOverSharedAssets(fromVault: string, toVault: string): void {
+    if (resolve(fromVault) === resolve(toVault)) return
+    for (const dir of ['css', 'js']) {
+      const source = join(fromVault, 'assets', dir)
+      if (!existsSync(source)) continue
+      try {
+        const target = join(toVault, 'assets', dir)
+        mkdirSync(target, { recursive: true })
+        cpSync(source, target, { recursive: true, force: false, errorOnExist: false })
+      } catch (error) {
+        console.warn(
+          `[server] failed to carry over assets/${dir} to new workspace:`,
+          error instanceof Error ? error.message : String(error),
+        )
+      }
+    }
+  }
+
+  /** Switch the active vault at runtime, persist it and rebuild the index. */
+  async switchVault(rawPath: string): Promise<string> {
+    let canonical: string
+    try {
+      canonical = canonicalAbsolutePath(rawPath)
+    } catch (error) {
+      throw new ApiError(
+        400,
+        'BAD_REQUEST',
+        error instanceof Error ? error.message : 'invalid vault path',
+      )
+    }
+    if (!existsSync(canonical)) {
+      throw new ApiError(400, 'BAD_REQUEST', `vault does not exist: ${canonical}`)
+    }
+    if (!statSync(canonical).isDirectory()) {
+      throw new ApiError(400, 'BAD_REQUEST', `vault is not a directory: ${canonical}`)
+    }
+    const previousVault = this.config.vault
+    this.carryOverSharedAssets(previousVault, canonical)
+    await this.watcher.stop()
+    this.config.vault = canonical
+    const preferences = loadPreferences(this.config)
+    preferences.vault_path = canonical
+    preferences.last_doc_path = null
+    savePreferences(this.config, preferences)
+    seedFlowTemplates(this.config)
+    this.watcher = this.createWatcher()
+    if (this.started && this.config.watchEnabled) this.watcher.start()
+    await this.indexService.scanNow()
+    this.realtime.publish({ type: 'graph.invalidated' })
+    return canonical
   }
 
   broadcastChanges(changes: PathChange[], skipSelfWrites: boolean): void {

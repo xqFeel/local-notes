@@ -1,3 +1,4 @@
+import { APP_EVENT } from '@local-notes/shared'
 import { AppShellTemplate } from '@local-notes/ui'
 import { useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
@@ -24,6 +25,16 @@ export function WorkspaceLayout() {
   }, [connect, disconnect, loadSettings])
 
   const toggleSidebar = sidebar.collapsed ? sidebar.expand : sidebar.collapse
+
+  const sidebarCollapsed = sidebar.collapsed
+  const expandSidebar = sidebar.expand
+  useEffect(() => {
+    const expandForOnboarding = () => {
+      if (sidebarCollapsed) expandSidebar()
+    }
+    window.addEventListener(APP_EVENT.openOnboarding, expandForOnboarding)
+    return () => window.removeEventListener(APP_EVENT.openOnboarding, expandForOnboarding)
+  }, [sidebarCollapsed, expandSidebar])
 
   return (
     <AppShellTemplate

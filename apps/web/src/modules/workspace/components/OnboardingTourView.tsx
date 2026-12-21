@@ -102,15 +102,47 @@ export function OnboardingTourView({
   return (
     <div className="onboarding-layer" aria-live="polite">
       {rect ? (
-        <div
-          className="onboarding-spotlight"
-          style={{
-            top: `${rect.top}px`,
-            left: `${rect.left}px`,
-            width: `${rect.width}px`,
-            height: `${rect.height}px`,
-          }}
-        />
+        <>
+          <div
+            className="onboarding-spotlight"
+            style={{
+              top: `${rect.top}px`,
+              left: `${rect.left}px`,
+              width: `${rect.width}px`,
+              height: `${rect.height}px`,
+            }}
+          />
+          <div
+            className="onboarding-blocker"
+            aria-hidden="true"
+            style={{ top: 0, left: 0, right: 0, height: `${Math.max(0, rect.top)}px` }}
+          />
+          <div
+            className="onboarding-blocker"
+            aria-hidden="true"
+            style={{ top: `${rect.top + rect.height}px`, left: 0, right: 0, bottom: 0 }}
+          />
+          <div
+            className="onboarding-blocker"
+            aria-hidden="true"
+            style={{
+              top: `${rect.top}px`,
+              left: 0,
+              width: `${Math.max(0, rect.left)}px`,
+              height: `${rect.height}px`,
+            }}
+          />
+          <div
+            className="onboarding-blocker"
+            aria-hidden="true"
+            style={{
+              top: `${rect.top}px`,
+              left: `${rect.left + rect.width}px`,
+              right: 0,
+              height: `${rect.height}px`,
+            }}
+          />
+        </>
       ) : (
         <div className="onboarding-backdrop" />
       )}
@@ -148,11 +180,11 @@ export function OnboardingTourView({
             <button type="button" className="onboarding-next" onClick={onFinish}>
               完成
             </button>
-          ) : !step.waitForAction ? (
+          ) : (
             <button type="button" className="onboarding-next" onClick={onNext}>
               下一步
             </button>
-          ) : null}
+          )}
         </div>
       </div>
     </div>

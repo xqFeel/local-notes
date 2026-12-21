@@ -1,4 +1,4 @@
-import { api } from '@local-notes/shared'
+import { api, APP_EVENT } from '@local-notes/shared'
 import { useEffect, useState } from 'react'
 import { SettingsView, type BackendStatus, type IndexStatus } from '../components/SettingsView'
 import { useSettingsStore } from '../store/settingsStore'
@@ -48,6 +48,9 @@ export function SettingsContainer() {
       onThemeChange={(next) => void setTheme(next)}
       backend={backend}
       indexStatus={indexStatus}
+      onOpenOnboarding={() =>
+        window.dispatchEvent(new CustomEvent(APP_EVENT.openOnboarding))
+      }
     />
   )
 }

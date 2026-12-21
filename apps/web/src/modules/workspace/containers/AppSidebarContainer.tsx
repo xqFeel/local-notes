@@ -1,16 +1,22 @@
-import { APP_EVENT, rememberRecentDoc, routePathFromParam } from '@local-notes/shared'
+import {
+  APP_EVENT,
+  rememberRecentDoc,
+  routePathFromParam,
+} from '@local-notes/shared'
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { notice } from '@/modules/feedback'
 import {
   folderImportApi,
   FolderImportDialogContainer,
+  useLinkedGroupsStore,
 } from '@/modules/folder-import'
 import { CommandPaletteContainer } from '@/modules/search'
 import {
   BatchDeleteActionContainer,
   FileTreeContainer,
   useTreeSelectionStore,
+  useTreeStore,
 } from '@/modules/tree'
 import { SidebarView } from '../components/SidebarView'
 
@@ -30,6 +36,12 @@ export function AppSidebarContainer({ onCollapse }: AppSidebarContainerProps) {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const batchMode = useTreeSelectionStore((state) => state.active)
   const [importPath, setImportPath] = useState('')
+  const treeNodes = useTreeStore((state) => state.nodes)
+  const treeLoaded = useTreeStore((state) => state.loaded)
+  const groups = useLinkedGroupsStore((state) => state.groups)
+  const groupsLoaded = useLinkedGroupsStore((state) => state.loaded)
+  const initialState =
+    treeLoaded && groupsLoaded && treeNodes.length === 0 && groups.length === 0
 
   useEffect(() => {
     if (isDocument && currentPath) rememberRecentDoc(currentPath)
@@ -70,8 +82,11 @@ export function AppSidebarContainer({ onCollapse }: AppSidebarContainerProps) {
         treeSlot={<FileTreeContainer />}
         batchActionSlot={<BatchDeleteActionContainer />}
         batchMode={batchMode}
+        initialState={initialState}
         paletteSlot={
-          <CommandPaletteContainer open={paletteOpen} onOpenChange={setPaletteOpen} />
+          initialState ? null : (
+            <CommandPaletteContainer open={paletteOpen} onOpenChange={setPaletteOpen} />
+          )
         }
       />
       {importPath ? (

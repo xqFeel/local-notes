@@ -13,8 +13,10 @@ import {
   renameSync,
   rmSync,
   statSync,
+  writeFileSync,
   writeSync,
 } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
@@ -461,7 +463,144 @@ export class ImportsService {
     throw new ApiError(501, 'PICKER_UNAVAILABLE', '当前环境无法打开系统文件夹选择器')
   }
 
+  private normalizePickedFolder(selected: string): { cancelled: boolean; path?: string } {
+    let canonical: string
+    try {
+      canonical = canonicalAbsolutePath(selected)
+    } catch {
+      canonical = selected
+    }
+    if (!isDirectoryPath(canonical)) this.unavailable()
+    return { cancelled: false, path: canonical }
+  }
+
   private async pickFolderWindows(): Promise<{ cancelled: boolean; path?: string }> {
+    const initialFolder = this.config.vault.replace(/'/g, "''")
+    const csharp = `using System;
+using System.Runtime.InteropServices;
+
+public static class LocalNotesFolderPicker {
+  [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
+  private class FileOpenDialogComObject {}
+
+  [ComImport, Guid("d57c7288-d4ad-4768-be02-9d969532d960"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  private interface IFileOpenDialog {
+    [PreserveSig] int Show(IntPtr parent);
+    void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);
+    void SetFileTypeIndex(uint iFileType);
+    void GetFileTypeIndex(out uint piFileType);
+    void Advise(IntPtr pfde, out uint pdwCookie);
+    void Unadvise(uint dwCookie);
+    void SetOptions(uint fos);
+    void GetOptions(out uint pfos);
+    void SetDefaultFolder(IShellItem psi);
+    void SetFolder(IShellItem psi);
+    void GetFolder(out IShellItem ppsi);
+    void GetCurrentSelection(out IShellItem ppsi);
+    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+    void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);
+    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
+    void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
+    void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
+    void GetResult(out IShellItem ppsi);
+    void AddPlace(IShellItem psi, int fdap);
+    void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);
+    void Close(int hr);
+    void SetClientGuid(ref Guid guid);
+    void ClearClientData();
+    void SetFilter(IntPtr pFilter);
+  }
+
+  [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  private interface IShellItem {
+    void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+    void GetParent(out IShellItem ppsi);
+    void GetDisplayName(uint sigdnName, out IntPtr ppszName);
+    void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+    void Compare(IShellItem psi, uint hint, out int piOrder);
+  }
+
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  private static extern int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, ref Guid riid, out IShellItem ppv);
+
+  public static string Pick(string title, string initialFolder) {
+    try {
+      var dialog = (IFileOpenDialog)new FileOpenDialogComObject();
+      uint options;
+      dialog.GetOptions(out options);
+      dialog.SetOptions(options | 0x00000020u | 0x00000040u | 0x00000800u | 0x00000008u);
+      dialog.SetTitle(title);
+      dialog.SetOkButtonLabel("选择此文件夹");
+      if (!string.IsNullOrEmpty(initialFolder)) {
+        var iid = new Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE");
+        IShellItem folder;
+        if (SHCreateItemFromParsingName(initialFolder, IntPtr.Zero, ref iid, out folder) == 0) {
+          dialog.SetFolder(folder);
+          Marshal.ReleaseComObject(folder);
+        }
+      }
+      int hr = dialog.Show(IntPtr.Zero);
+      if (hr == unchecked((int)0x800704C7)) {
+        Marshal.ReleaseComObject(dialog);
+        return "__CANCELLED__";
+      }
+      if (hr != 0) {
+        Marshal.ReleaseComObject(dialog);
+        return "__ERROR__";
+      }
+      IShellItem result;
+      dialog.GetResult(out result);
+      IntPtr namePtr;
+      result.GetDisplayName(0x80058000u, out namePtr);
+      string path = namePtr == IntPtr.Zero ? "" : (Marshal.PtrToStringUni(namePtr) ?? "");
+      if (namePtr != IntPtr.Zero) Marshal.FreeCoTaskMem(namePtr);
+      Marshal.ReleaseComObject(result);
+      Marshal.ReleaseComObject(dialog);
+      return path;
+    } catch {
+      return "__ERROR__";
+    }
+  }
+}`
+
+    const modernScript = [
+      '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+      "Add-Type -TypeDefinition @'",
+      csharp,
+      "'@",
+      `$result = [LocalNotesFolderPicker]::Pick('选择文件夹', '${initialFolder}')`,
+      '[Console]::Out.Write($result)',
+    ].join('\n')
+
+    const scriptPath = join(tmpdir(), `local-notes-picker-${randomUUID()}.ps1`)
+    try {
+      // Windows PowerShell 5.1 needs a UTF-8 BOM to parse Chinese literals.
+      writeFileSync(scriptPath, `\uFEFF${modernScript}`, 'utf8')
+      const output = await runExecutable('powershell.exe', [
+        '-NoProfile',
+        '-STA',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+      ])
+      const selected = output.trim()
+      if (selected === '__CANCELLED__') return { cancelled: true }
+      if (selected && selected !== '__ERROR__') return this.normalizePickedFolder(selected)
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException & { killed?: boolean }
+      if (err.killed) this.unavailable()
+      // Fall back to the legacy dialog if the modern picker fails to load.
+    } finally {
+      try {
+        rmSync(scriptPath, { force: true })
+      } catch {
+        // Best-effort cleanup of the temporary picker script.
+      }
+    }
+
     const script = [
       '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
       'Add-Type -AssemblyName System.Windows.Forms',
@@ -497,18 +636,9 @@ export class ImportsService {
       this.unavailable()
     }
     const selected = output.trim()
-    if (selected === '__CANCELLED__' || selected === '') {
-      if (selected === '__CANCELLED__') return { cancelled: true }
-      this.unavailable()
-    }
-    let canonical: string
-    try {
-      canonical = canonicalAbsolutePath(selected)
-    } catch {
-      canonical = selected
-    }
-    if (!isDirectoryPath(canonical)) this.unavailable()
-    return { cancelled: false, path: canonical }
+    if (selected === '__CANCELLED__') return { cancelled: true }
+    if (selected === '') this.unavailable()
+    return this.normalizePickedFolder(selected)
   }
 
   private async pickFolderMac(): Promise<{ cancelled: boolean; path?: string }> {

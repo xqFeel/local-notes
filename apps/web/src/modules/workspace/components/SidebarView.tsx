@@ -24,6 +24,7 @@ export interface SidebarViewProps {
   paletteSlot: ReactNode
   batchActionSlot?: ReactNode
   batchMode: boolean
+  initialState: boolean
   onGoHome: () => void
   onGoSettings: () => void
   onGoFlowTemplates: () => void
@@ -45,6 +46,7 @@ export function SidebarView({
   paletteSlot,
   batchActionSlot,
   batchMode,
+  initialState,
   onGoHome,
   onGoSettings,
   onGoFlowTemplates,
@@ -88,6 +90,8 @@ export function SidebarView({
 
         <SearchField
           onClick={onOpenPalette}
+          disabled={initialState}
+          label={initialState ? '添加目录或文档后可搜索' : '快速搜索'}
           actions={
             <>
               <DropdownMenu
@@ -131,80 +135,82 @@ export function SidebarView({
                 )}
               </DropdownMenu>
 
-              <DropdownMenu
-                align="end"
-                trigger={({ open, toggle }) => (
-                  <Tooltip content="更多">
-                    <button
-                      className={clsx('quick-action', open && 'active')}
-                      type="button"
-                      aria-label="更多"
-                      data-tour="new"
-                      onClick={toggle}
-                    >
-                      <MoreIcon />
-                    </button>
-                  </Tooltip>
-                )}
-              >
-                {(close) => (
-                  <div className="quick-menu">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        close()
-                        onCreateFolder()
-                      }}
-                    >
-                      <FolderIcon />
-                      新建目录
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        close()
-                        onCreateFlow()
-                      }}
-                    >
-                      <ActivityViewIcon />
-                      新建流程
-                    </button>
-                    <button
-                      type="button"
-                      data-tour="new-doc"
-                      onClick={() => {
-                        close()
-                        onCreateDoc()
-                      }}
-                    >
-                      <DocumentViewIcon />
-                      新建文档
-                    </button>
-                    <div className="quick-menu-divider" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        close()
-                        onToggleBatchDelete()
-                      }}
-                    >
-                      <TrashIcon />
-                      {batchMode ? '退出批量删除' : '批量删除'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        close()
-                        onOpenGraph()
-                      }}
-                    >
-                      <GraphViewIcon />
-                      全部图谱
-                    </button>
-                  </div>
-                )}
-              </DropdownMenu>
-              {batchActionSlot}
+              {initialState ? null : (
+                <>
+                  <DropdownMenu
+                  align="end"
+                  trigger={({ open, toggle }) => (
+                    <Tooltip content="更多">
+                      <button
+                        className={clsx('quick-action', open && 'active')}
+                        type="button"
+                        aria-label="更多"
+                        onClick={toggle}
+                      >
+                        <MoreIcon />
+                      </button>
+                    </Tooltip>
+                  )}
+                >
+                  {(close) => (
+                    <div className="quick-menu">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close()
+                          onCreateFolder()
+                        }}
+                      >
+                        <FolderIcon />
+                        新建目录
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close()
+                          onCreateFlow()
+                        }}
+                      >
+                        <ActivityViewIcon />
+                        新建流程
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close()
+                          onCreateDoc()
+                        }}
+                      >
+                        <DocumentViewIcon />
+                        新建文档
+                      </button>
+                      <div className="quick-menu-divider" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close()
+                          onToggleBatchDelete()
+                        }}
+                      >
+                        <TrashIcon />
+                        {batchMode ? '退出批量删除' : '批量删除'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close()
+                          onOpenGraph()
+                        }}
+                      >
+                        <GraphViewIcon />
+                        全部图谱
+                      </button>
+                    </div>
+                  )}
+                  </DropdownMenu>
+                  {batchActionSlot}
+                </>
+              )}
             </>
           }
         />
