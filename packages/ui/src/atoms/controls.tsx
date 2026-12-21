@@ -1,6 +1,8 @@
 import clsx from 'clsx'
 import { forwardRef } from 'react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react'
+import { SidebarToggleIcon } from './icons'
+import { Tooltip } from './Tooltip'
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
 
@@ -16,15 +18,47 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
   label: string
 }
 
-export function IconButton({ label, className, type = 'button', ...props }: IconButtonProps) {
+export function IconButton({
+  label,
+  className,
+  type = 'button',
+  title,
+  ...props
+}: IconButtonProps) {
   return (
-    <button
-      type={type}
-      aria-label={label}
-      title={props.title ?? label}
-      className={clsx('ui-icon-button', className)}
-      {...props}
-    />
+    <Tooltip content={title ?? label}>
+      <button
+        type={type}
+        aria-label={label}
+        className={clsx('ui-icon-button', className)}
+        {...props}
+      />
+    </Tooltip>
+  )
+}
+
+export interface SidebarToggleButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  collapsed: boolean
+}
+
+export function SidebarToggleButton({
+  collapsed,
+  className,
+  type = 'button',
+  ...props
+}: SidebarToggleButtonProps) {
+  const label = collapsed ? '展开目录' : '收起目录'
+  return (
+    <Tooltip content={label}>
+      <button
+        type={type}
+        aria-label={label}
+        className={clsx('ui-sidebar-toggle', collapsed && 'is-collapsed', className)}
+        {...props}
+      >
+        <SidebarToggleIcon collapsed={collapsed} />
+      </button>
+    </Tooltip>
   )
 }
 

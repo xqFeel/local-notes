@@ -270,6 +270,7 @@ export class LinkedGroupsService {
         const children = recurse ? this.scanNodes(full, root, true, ignored) : []
         nodes.push(this.baseNode(full, entry.name, root, 'dir', children))
       } else if (entry.isFile()) {
+        if (!isMarkdownName(entry.name) && !isFlowName(entry.name)) continue
         nodes.push(this.baseNode(full, entry.name, root, 'file'))
       }
     }
@@ -421,14 +422,14 @@ export class LinkedGroupsService {
         text = read.text
         raw = read.raw
       } catch {
-        throw new ApiError(415, 'UNSUPPORTED_MEDIA', 'flow file is not valid UTF-8')
+        throw new ApiError(415, 'UNSUPPORTED_MEDIA', '流程文件不是有效的 UTF-8 文本')
       }
       let parsed: unknown
       try {
         parsed = JSON.parse(text)
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        throw new ApiError(400, 'FLOW_INVALID', `flow file is not valid JSON: ${message}`)
+        throw new ApiError(400, 'FLOW_INVALID', `流程文件不是有效的 JSON：${message}`)
       }
       const flow = validateFlow(parsed)
       return {
@@ -637,13 +638,25 @@ export class LinkedGroupsService {
     return { from: source.rel, to: target.rel }
   }
 
-  deleteFolder(id: string, rawPath: string): void {
+  deleteFolder(id: string, rawPath: string, recursive = false): void {
     const group = this.get(id)
     this.assertPermission(group, 'full')
     const { rel, target } = this.folderTarget(group, rawPath)
     if (!existsSync(target)) throw new ApiError(404, 'NOT_FOUND', `folder not found: ${rel}`)
     if (!statSync(target).isDirectory()) {
       throw new ApiError(400, 'BAD_REQUEST', `not a folder: ${rel}`)
+    }
+    if (recursive) {
+      try {
+        rmSync(target, { recursive: true, force: true })
+      } catch (error) {
+        throw new ApiError(
+          400,
+          'BAD_REQUEST',
+          error instanceof Error ? error.message : String(error),
+        )
+      }
+      return
     }
     const entries = readdirSync(target)
     const visible = entries.filter((entry) => entry !== 'assets')

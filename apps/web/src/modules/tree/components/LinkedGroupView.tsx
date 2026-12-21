@@ -5,6 +5,7 @@ import {
   DropdownMenu,
   FolderIcon,
   RefreshIcon,
+  Tooltip,
 } from '@local-notes/ui'
 import clsx from 'clsx'
 import type { KeyboardEvent, ReactNode } from 'react'
@@ -74,18 +75,19 @@ export function LinkedGroupView({
   }
 
   const menuTrigger: DropdownMenuPropsTrigger = ({ toggle }) => (
-    <button
-      type="button"
-      className="linked-group-action"
-      aria-label="引用组操作"
-      title="引用组操作"
-      onClick={(event) => {
-        event.stopPropagation()
-        toggle()
-      }}
-    >
-      ···
-    </button>
+    <Tooltip content="引用组操作">
+      <button
+        type="button"
+        className="linked-group-action"
+        aria-label="引用组操作"
+        onClick={(event) => {
+          event.stopPropagation()
+          toggle()
+        }}
+      >
+        ···
+      </button>
+    </Tooltip>
   )
 
   return (
@@ -123,25 +125,27 @@ export function LinkedGroupView({
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
         >
-          <button
-            type="button"
-            className="linked-group-action"
-            aria-label={copied ? '已复制完整路径' : '复制完整路径'}
-            title={copied ? '已复制完整路径' : '复制完整路径'}
-            onClick={onCopyPath}
-          >
-            {copied ? <CheckIcon /> : <CopyIcon />}
-          </button>
-          <button
-            type="button"
-            className={clsx('linked-group-action', loading && 'is-loading')}
-            aria-label={loading ? '正在刷新引用组' : '刷新引用组'}
-            title={loading ? '正在刷新引用组' : '刷新引用组'}
-            disabled={loading}
-            onClick={onRefresh}
-          >
-            <RefreshIcon />
-          </button>
+          <Tooltip content={copied ? '已复制完整路径' : '复制完整路径'}>
+            <button
+              type="button"
+              className="linked-group-action"
+              aria-label={copied ? '已复制完整路径' : '复制完整路径'}
+              onClick={onCopyPath}
+            >
+              {copied ? <CheckIcon /> : <CopyIcon />}
+            </button>
+          </Tooltip>
+          <Tooltip content={loading ? '正在刷新引用组' : '刷新引用组'}>
+            <button
+              type="button"
+              className={clsx('linked-group-action', loading && 'is-loading')}
+              aria-label={loading ? '正在刷新引用组' : '刷新引用组'}
+              disabled={loading}
+              onClick={onRefresh}
+            >
+              <RefreshIcon />
+            </button>
+          </Tooltip>
           <DropdownMenu trigger={menuTrigger} align="end">
             {(close) => (
               <div className="tree-menu" onClick={(event) => event.stopPropagation()}>

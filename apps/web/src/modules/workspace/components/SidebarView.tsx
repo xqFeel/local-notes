@@ -1,15 +1,18 @@
 import {
   ActivityViewIcon,
   BrandLogo,
-  ChevronLeftIcon,
   DocumentViewIcon,
   DropdownMenu,
   FolderIcon,
   FolderOpenIcon,
+  GraphViewIcon,
   ModulesIcon,
   MoreIcon,
   SearchField,
   SettingsIcon,
+  SidebarToggleButton,
+  Tooltip,
+  TrashIcon,
 } from '@local-notes/ui'
 import clsx from 'clsx'
 import type { ReactNode } from 'react'
@@ -19,6 +22,8 @@ export interface SidebarViewProps {
   isFlowTemplates: boolean
   treeSlot: ReactNode
   paletteSlot: ReactNode
+  batchActionSlot?: ReactNode
+  batchMode: boolean
   onGoHome: () => void
   onGoSettings: () => void
   onGoFlowTemplates: () => void
@@ -26,6 +31,8 @@ export interface SidebarViewProps {
   onCreateFolder: () => void
   onCreateFlow: () => void
   onCreateDoc: () => void
+  onToggleBatchDelete: () => void
+  onOpenGraph: () => void
   onCollapse: () => void
   onOpenPalette: () => void
 }
@@ -36,6 +43,8 @@ export function SidebarView({
   isFlowTemplates,
   treeSlot,
   paletteSlot,
+  batchActionSlot,
+  batchMode,
   onGoHome,
   onGoSettings,
   onGoFlowTemplates,
@@ -43,6 +52,8 @@ export function SidebarView({
   onCreateFolder,
   onCreateFlow,
   onCreateDoc,
+  onToggleBatchDelete,
+  onOpenGraph,
   onCollapse,
   onOpenPalette,
 }: SidebarViewProps) {
@@ -50,21 +61,29 @@ export function SidebarView({
     <aside className="app-sidebar">
       <div className="sidebar-top">
         <div className="brand-row">
-          <button className="brand-link" type="button" title="返回工作台" onClick={onGoHome}>
-            <span className="brand-mark" aria-hidden="true">
-              <BrandLogo size={30} />
-            </span>
+          <div className="brand-link">
+            <Tooltip content="返回工作台">
+              <span
+                className="brand-logo"
+                role="button"
+                tabIndex={0}
+                aria-label="返回工作台"
+                onClick={onGoHome}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    onGoHome()
+                  }
+                }}
+              >
+                <span className="brand-mark" aria-hidden="true">
+                  <BrandLogo size={30} />
+                </span>
+              </span>
+            </Tooltip>
             <span className="brand-name">知笺</span>
-          </button>
-          <button
-            className="sidebar-collapse"
-            type="button"
-            aria-label="收起目录"
-            title="收起目录"
-            onClick={onCollapse}
-          >
-            <ChevronLeftIcon />
-          </button>
+          </div>
+          <SidebarToggleButton collapsed={false} onClick={onCollapse} />
         </div>
 
         <SearchField
@@ -74,15 +93,16 @@ export function SidebarView({
               <DropdownMenu
                 align="end"
                 trigger={({ open, toggle }) => (
-                  <button
-                    className={clsx('quick-action', (open || isFlowTemplates) && 'active')}
-                    type="button"
-                    aria-label="功能模块"
-                    title="功能模块"
-                    onClick={toggle}
-                  >
-                    <ModulesIcon />
-                  </button>
+                  <Tooltip content="功能模块">
+                    <button
+                      className={clsx('quick-action', (open || isFlowTemplates) && 'active')}
+                      type="button"
+                      aria-label="功能模块"
+                      onClick={toggle}
+                    >
+                      <ModulesIcon />
+                    </button>
+                  </Tooltip>
                 )}
               >
                 {(close) => (
@@ -114,15 +134,17 @@ export function SidebarView({
               <DropdownMenu
                 align="end"
                 trigger={({ open, toggle }) => (
-                  <button
-                    className={clsx('quick-action', open && 'active')}
-                    type="button"
-                    aria-label="新建"
-                    title="新建"
-                    onClick={toggle}
-                  >
-                    <MoreIcon />
-                  </button>
+                  <Tooltip content="更多">
+                    <button
+                      className={clsx('quick-action', open && 'active')}
+                      type="button"
+                      aria-label="更多"
+                      data-tour="new"
+                      onClick={toggle}
+                    >
+                      <MoreIcon />
+                    </button>
+                  </Tooltip>
                 )}
               >
                 {(close) => (
@@ -149,6 +171,7 @@ export function SidebarView({
                     </button>
                     <button
                       type="button"
+                      data-tour="new-doc"
                       onClick={() => {
                         close()
                         onCreateDoc()
@@ -157,9 +180,31 @@ export function SidebarView({
                       <DocumentViewIcon />
                       新建文档
                     </button>
+                    <div className="quick-menu-divider" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        close()
+                        onToggleBatchDelete()
+                      }}
+                    >
+                      <TrashIcon />
+                      {batchMode ? '退出批量删除' : '批量删除'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        close()
+                        onOpenGraph()
+                      }}
+                    >
+                      <GraphViewIcon />
+                      全部图谱
+                    </button>
                   </div>
                 )}
               </DropdownMenu>
+              {batchActionSlot}
             </>
           }
         />

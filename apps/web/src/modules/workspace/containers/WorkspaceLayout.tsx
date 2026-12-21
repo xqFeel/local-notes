@@ -1,10 +1,11 @@
 import { AppShellTemplate } from '@local-notes/ui'
 import { useEffect } from 'react'
-import { Outlet, useLocation } from 'react-router-dom'
+import { Outlet } from 'react-router-dom'
 import { ConfirmHostContainer, NoticeHostContainer } from '@/modules/feedback'
 import { useEventsStore } from '@/modules/realtime'
 import { useSettingsStore } from '@/modules/settings'
 import { AppSidebarContainer } from './AppSidebarContainer'
+import { OnboardingTourContainer } from './OnboardingTourContainer'
 import { WorkspaceShellProvider } from '../context/WorkspaceShellContext'
 import { useSidebarState } from '../hooks/useSidebarState'
 import '../workspace.css'
@@ -12,7 +13,6 @@ import '../workspace.css'
 /** Application shell container: connects realtime/settings and mounts routes. */
 export function WorkspaceLayout() {
   const sidebar = useSidebarState()
-  const location = useLocation()
   const connect = useEventsStore((state) => state.connect)
   const disconnect = useEventsStore((state) => state.disconnect)
   const loadSettings = useSettingsStore((state) => state.load)
@@ -24,8 +24,6 @@ export function WorkspaceLayout() {
   }, [connect, disconnect, loadSettings])
 
   const toggleSidebar = sidebar.collapsed ? sidebar.expand : sidebar.collapse
-  const isDocumentDetail =
-    location.pathname.startsWith('/doc/') && location.pathname !== '/doc/'
 
   return (
     <AppShellTemplate
@@ -41,6 +39,7 @@ export function WorkspaceLayout() {
         <>
           <NoticeHostContainer />
           <ConfirmHostContainer />
+          <OnboardingTourContainer />
         </>
       }
       collapsed={sidebar.collapsed}
@@ -51,7 +50,6 @@ export function WorkspaceLayout() {
       onResizeBy={sidebar.resizeBy}
       onResetWidth={sidebar.resetWidth}
       onExpand={sidebar.expand}
-      showExpandButton={!isDocumentDetail}
     />
   )
 }

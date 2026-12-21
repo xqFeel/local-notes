@@ -26,6 +26,12 @@ export function flowDisplayName(name: string): string {
   return isFlowFileName(name) ? name.slice(0, -FLOW_SUFFIX.length) : name
 }
 
+/** Display name for tree labels and rename inputs: hide Markdown / Flow suffixes. */
+export function docDisplayName(name: string): string {
+  if (isFlowFileName(name)) return name.slice(0, -FLOW_SUFFIX.length)
+  return name.replace(/\.(md|markdown)$/i, '')
+}
+
 function decodeSegment(segment: string): string {
   try {
     return decodeURIComponent(segment)

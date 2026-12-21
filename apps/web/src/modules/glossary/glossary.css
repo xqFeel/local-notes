@@ -216,7 +216,6 @@
 .file-remove:hover {
   background: color-mix(in srgb, var(--danger) 10%, transparent);
   color: var(--danger);
-  transform: scale(1.08);
 }
 
 .file-remove svg {

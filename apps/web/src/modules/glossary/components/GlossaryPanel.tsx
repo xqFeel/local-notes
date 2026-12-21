@@ -1,4 +1,5 @@
 import { DND_MIME } from '@local-notes/shared'
+import { Tooltip } from '@local-notes/ui'
 import clsx from 'clsx'
 import { useMemo, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
@@ -107,13 +108,13 @@ export function GlossaryPanel({ files, hint, onRemove, onDocDrop }: GlossaryPane
         <div className="file-list">
           {directories.map((dir) => (
             <div key={dir.path} className="dir-group">
-              <button
-                type="button"
-                className="dir-head"
-                aria-expanded={isDirOpen(dir.path)}
-                title={`${dir.path || '根目录'} · ${dir.files.length} 个文件`}
-                onClick={() => toggleDir(dir.path)}
-              >
+              <Tooltip content={`${dir.path || '根目录'} · ${dir.files.length} 个文件`}>
+                <button
+                  type="button"
+                  className="dir-head"
+                  aria-expanded={isDirOpen(dir.path)}
+                  onClick={() => toggleDir(dir.path)}
+                >
                 <svg
                   className={clsx('chevron', isDirOpen(dir.path) && 'open')}
                   viewBox="0 0 16 16"
@@ -128,9 +129,10 @@ export function GlossaryPanel({ files, hint, onRemove, onDocDrop }: GlossaryPane
                     strokeLinejoin="round"
                   />
                 </svg>
-                <span className="dir-name">{dir.name}</span>
-                <span className="dir-count">{dir.files.length}</span>
-              </button>
+                  <span className="dir-name">{dir.name}</span>
+                  <span className="dir-count">{dir.files.length}</span>
+                </button>
+              </Tooltip>
               {isDirOpen(dir.path) ? (
                 <div className="dir-files">
                   {dir.files.map((file) => (

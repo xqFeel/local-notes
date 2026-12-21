@@ -1,5 +1,5 @@
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
-import { ChevronRightIcon } from '../atoms/icons'
+import { SidebarToggleButton } from '../atoms/controls'
 
 export interface AppShellTemplateProps {
   sidebar: ReactNode
@@ -13,7 +13,6 @@ export interface AppShellTemplateProps {
   onResizeBy?: (delta: number) => void
   onResetWidth: () => void
   onExpand: () => void
-  showExpandButton?: boolean
 }
 
 /** Top-level application chrome: resizable sidebar slot, main region, portals. */
@@ -29,7 +28,6 @@ export function AppShellTemplate({
   onResizeBy,
   onResetWidth,
   onExpand,
-  showExpandButton = true,
 }: AppShellTemplateProps) {
   function onResizerKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!onResizeBy) return
@@ -52,7 +50,7 @@ export function AppShellTemplate({
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${collapsed ? ' is-sidebar-collapsed' : ''}`}>
       <a className="skip-link" href="#main-content">
         跳到主要内容
       </a>
@@ -84,16 +82,12 @@ export function AppShellTemplate({
       ) : null}
 
       <main className="app-main" id="main-content" tabIndex={-1}>
-        {collapsed && showExpandButton ? (
-          <button
+        {collapsed ? (
+          <SidebarToggleButton
+            collapsed
             className="sidebar-expand"
-            type="button"
-            aria-label="展开目录"
-            title="展开目录"
             onClick={onExpand}
-          >
-            <ChevronRightIcon />
-          </button>
+          />
         ) : null}
         <div className="app-content">{main}</div>
       </main>

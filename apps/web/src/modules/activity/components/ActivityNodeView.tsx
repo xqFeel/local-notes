@@ -1,4 +1,5 @@
 import { Handle, Position } from '@xyflow/react'
+import { Tooltip } from '@local-notes/ui'
 import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
@@ -147,38 +148,40 @@ export function ActivityNodeView({
           </div>
         )}
         {hasDetails && !isDecision ? (
-          <button
-            type="button"
-            className={clsx('detail-toggle', 'nodrag', expanded && 'open')}
-            aria-label={expanded ? '收起详情' : '展开详情'}
-            title={expanded ? '收起详情' : '展开详情'}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation()
-              setExpanded((value) => !value)
-            }}
-          >
-            {expanded ? '−' : '+'}
-          </button>
+          <Tooltip content={expanded ? '收起详情' : '展开详情'}>
+            <button
+              type="button"
+              className={clsx('detail-toggle', 'nodrag', expanded && 'open')}
+              aria-label={expanded ? '收起详情' : '展开详情'}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation()
+                setExpanded((value) => !value)
+              }}
+            >
+              {expanded ? '−' : '+'}
+            </button>
+          </Tooltip>
         ) : null}
       </div>
 
       {data.termRef && onToggleTerm ? (
-        <button
-          type="button"
-          className="term-ref-toggle nodrag"
-          data-term-node={data.id}
-          aria-expanded={termOpen}
-          aria-label="查看术语说明"
-          title="查看术语说明和示例"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation()
-            onToggleTerm(event.currentTarget)
-          }}
-        >
-          术
-        </button>
+        <Tooltip content="查看术语说明和示例">
+          <button
+            type="button"
+            className="term-ref-toggle nodrag"
+            data-term-node={data.id}
+            aria-expanded={termOpen}
+            aria-label="查看术语说明"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation()
+              onToggleTerm(event.currentTarget)
+            }}
+          >
+            术
+          </button>
+        </Tooltip>
       ) : null}
 
       {termPopover}

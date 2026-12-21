@@ -100,7 +100,8 @@
 }
 
 .tree-menu-divider,
-.topbar-menu-divider {
+.topbar-menu-divider,
+.quick-menu-divider {
   height: 1px;
   margin: 0.25rem;
   background: var(--border);
@@ -248,7 +249,7 @@
 }
 
 .notice-item:hover {
-  transform: translateY(-1px) scale(1.01);
+  transform: translateY(-1px);
   box-shadow: var(--shadow-popover);
 }
 
@@ -315,7 +316,6 @@
 
 .quick-search:hover .quick-search-icon {
   color: var(--accent);
-  transform: scale(1.08);
 }
 
 .quick-search-icon svg {
@@ -364,13 +364,29 @@
 }
 
 .quick-more:hover,
-.quick-action:hover,
-.quick-action.active {
+.quick-action:hover {
   border-color: var(--accent-border);
-  background: var(--hover-tint);
+  background-color: var(--hover-tint);
   color: var(--accent);
   transform: translateY(-1px);
   box-shadow: var(--shadow-sm);
+}
+
+.quick-action.active {
+  border-color: var(--accent-border);
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: var(--shadow-xs);
+}
+
+.quick-action.batch-delete-action {
+  color: var(--danger);
+}
+
+.quick-action.batch-delete-action:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+  background-color: color-mix(in srgb, var(--danger) 8%, var(--bg));
+  color: var(--danger);
 }
 
 .quick-more svg,

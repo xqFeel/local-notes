@@ -131,9 +131,18 @@ export class VaultFilesController {
 
   @Delete('folders')
   @HttpCode(204)
-  deleteFolder(@Query('path') rawPath?: string) {
+  deleteFolder(@Query('path') rawPath?: string, @Query('recursive') recursive?: string) {
     const { rel, target } = vaultFolderTarget(stringParam(rawPath, 'path'))
     this.requireFolder(rel, target)
+    const recursiveDelete = recursive === '1' || recursive === 'true'
+    if (recursiveDelete) {
+      try {
+        rmSync(target, { recursive: true, force: true })
+      } catch (error) {
+        throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
+      }
+      return
+    }
     const entries = readdirSync(target)
     if (entries.some((entry) => entry !== 'assets')) {
       throw new ApiError(409, 'FOLDER_NOT_EMPTY', `folder is not empty: ${rel}`)

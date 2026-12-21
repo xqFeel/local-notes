@@ -65,7 +65,6 @@
 .doc-card-icon:hover:not(:disabled) {
   background: var(--accent-soft);
   color: var(--accent);
-  transform: scale(1.06);
 }
 
 .doc-card-open:disabled {

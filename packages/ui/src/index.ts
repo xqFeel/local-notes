@@ -13,6 +13,7 @@ export {
   IconButton,
   Input,
   Kbd,
+  SidebarToggleButton,
   StatusDot,
   VisuallyHidden,
 } from './atoms/controls'
@@ -22,12 +23,15 @@ export type {
   ChipProps,
   IconButtonProps,
   KbdProps,
+  SidebarToggleButtonProps,
   StatusDotProps,
   StatusTone,
   VisuallyHiddenProps,
 } from './atoms/controls'
 export * from './atoms/icons'
 export { Skeleton } from './atoms/Skeleton'
+export { Tooltip } from './atoms/Tooltip'
+export type { TooltipPlacement, TooltipProps } from './atoms/Tooltip'
 export type { SkeletonProps } from './atoms/Skeleton'
 
 export { ConfirmDialog } from './molecules/ConfirmDialog'

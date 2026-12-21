@@ -2,10 +2,12 @@ import {
   ChevronDownIcon,
   DropdownMenu,
   FolderIcon,
+  Tooltip,
   type DropdownMenuProps,
 } from '@local-notes/ui'
-import { flowDisplayName } from '@local-notes/shared'
+import { docDisplayName } from '@local-notes/shared'
 import clsx from 'clsx'
+import { useEffect, useRef } from 'react'
 import type { DragEvent, KeyboardEvent, ReactNode } from 'react'
 import type { TreeNode } from '../model/types'
 
@@ -19,6 +21,9 @@ export interface TreeNodeViewProps {
   canManage?: boolean
   dragging?: boolean
   dropTarget?: boolean
+  batchMode?: boolean
+  batchSelected?: boolean
+  batchIndeterminate?: boolean
   children?: ReactNode
   onActivate: () => void
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void
@@ -36,6 +41,8 @@ export interface TreeNodeViewProps {
   onAddDoc: () => void
   onAddFlow: () => void
   onDelete: () => void
+  onToggleBatch?: () => void
+  onToggleOpen?: () => void
 }
 
 /** Presentational row for one file-tree entry plus its child slot. */
@@ -49,6 +56,9 @@ export function TreeNodeView({
   canManage = true,
   dragging = false,
   dropTarget = false,
+  batchMode = false,
+  batchSelected = false,
+  batchIndeterminate = false,
   children,
   onActivate,
   onKeyDown,
@@ -66,13 +76,22 @@ export function TreeNodeView({
   onAddDoc,
   onAddFlow,
   onDelete,
+  onToggleBatch,
+  onToggleOpen,
 }: TreeNodeViewProps) {
   const isFlow = node.type === 'file' && node.fileKind === 'flow'
   const isMarkdown =
     node.type === 'file' && !isFlow && (node.fileKind === 'markdown' || node.is_markdown !== false)
-  const canMove = canManage && (node.type === 'dir' || (node.type === 'file' && (isFlow || node.is_markdown !== false)))
-  const dragEnabled = canMove && !renaming
-  const label = isFlow ? flowDisplayName(node.name) : node.name
+  const canMove =
+    canManage &&
+    (node.type === 'dir' || (node.type === 'file' && (isFlow || node.is_markdown !== false)))
+  const dragEnabled = canMove && !renaming && !batchMode
+  const label = node.type === 'file' ? docDisplayName(node.name) : node.name
+  const checkboxRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (checkboxRef.current) checkboxRef.current.indeterminate = batchIndeterminate
+  }, [batchIndeterminate])
 
   return (
     <li className="tree-item" role="none">
@@ -80,6 +99,8 @@ export function TreeNodeView({
         className={clsx(
           'tree-row',
           selected && 'selected',
+          batchMode && 'batch-mode',
+          batchSelected && 'batch-selected',
           dragging && 'dragging',
           dropTarget && 'drop-target',
           node.type === 'file' && node.is_markdown === false && !isFlow && 'muted',
@@ -98,7 +119,30 @@ export function TreeNodeView({
         onDragLeave={onDragLeave}
         onDrop={onDrop}
       >
-        <span className={clsx('tree-caret', node.type === 'dir' && open && 'open')}>
+        {batchMode ? (
+          <input
+            ref={checkboxRef}
+            type="checkbox"
+            className="tree-checkbox"
+            checked={batchSelected}
+            disabled={!canManage}
+            aria-checked={batchIndeterminate ? 'mixed' : batchSelected}
+            aria-label={`选择 ${label}`}
+            onClick={(event) => event.stopPropagation()}
+            onChange={() => {
+              if (canManage) onToggleBatch?.()
+            }}
+          />
+        ) : null}
+
+        <span
+          className={clsx('tree-caret', node.type === 'dir' && open && 'open')}
+          onClick={(event) => {
+            if (!batchMode || node.type !== 'dir') return
+            event.stopPropagation()
+            onToggleOpen?.()
+          }}
+        >
           {node.type === 'dir' ? <ChevronDownIcon /> : null}
         </span>
 
@@ -191,18 +235,19 @@ interface TreeNodeMenuProps {
 }
 
 const trigger: DropdownMenuProps['trigger'] = ({ toggle }) => (
-  <button
-    className="tree-more"
-    type="button"
-    aria-label="更多操作"
-    title="更多操作"
-    onClick={(event) => {
-      event.stopPropagation()
-      toggle()
-    }}
-  >
-    ···
-  </button>
+  <Tooltip content="更多操作">
+    <button
+      className="tree-more"
+      type="button"
+      aria-label="更多操作"
+      onClick={(event) => {
+        event.stopPropagation()
+        toggle()
+      }}
+    >
+      ···
+    </button>
+  </Tooltip>
 )
 
 function TreeNodeMenu({

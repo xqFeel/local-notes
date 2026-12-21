@@ -90,8 +90,16 @@ export class LinkedGroupsController {
 
   @Delete(':id/folders')
   @HttpCode(204)
-  deleteFolder(@Param('id') id: string, @Query('path') path?: string) {
-    ctx().linkedGroups.deleteFolder(id, stringParam(path, 'path'))
+  deleteFolder(
+    @Param('id') id: string,
+    @Query('path') path?: string,
+    @Query('recursive') recursive?: string,
+  ) {
+    ctx().linkedGroups.deleteFolder(
+      id,
+      stringParam(path, 'path'),
+      recursive === '1' || recursive === 'true',
+    )
   }
 
   @Post(':id/assets')

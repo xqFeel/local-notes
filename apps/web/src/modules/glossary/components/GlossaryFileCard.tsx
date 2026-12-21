@@ -1,4 +1,4 @@
-import { CloseIcon } from '@local-notes/ui'
+import { CloseIcon, Tooltip } from '@local-notes/ui'
 import clsx from 'clsx'
 import { useState } from 'react'
 import { GlossaryTermCard } from './GlossaryTermCard'
@@ -17,44 +17,46 @@ export function GlossaryFileCard({ file, onRemove }: GlossaryFileCardProps) {
   return (
     <article className="file-card">
       <header className="file-head">
-        <button
-          type="button"
-          className="file-toggle"
-          aria-expanded={open}
-          title={file.path}
-          onClick={() => setOpen((value) => !value)}
-        >
-          <svg
-            className={clsx('file-chevron', open && 'open')}
-            viewBox="0 0 16 16"
-            fill="none"
-            aria-hidden="true"
+        <Tooltip content={file.path}>
+          <button
+            type="button"
+            className="file-toggle"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
           >
-            <path
-              d="m5 6 3 3 3-3"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span className="file-name">{file.name}</span>
-          <span className="file-count" title={`${count} 个术语`}>
-            {count}
-          </span>
-        </button>
-        <button
-          type="button"
-          className="file-remove"
-          aria-label="移除文件"
-          title="移除文件"
-          onClick={(event) => {
-            event.stopPropagation()
-            onRemove()
-          }}
-        >
-          <CloseIcon />
-        </button>
+            <svg
+              className={clsx('file-chevron', open && 'open')}
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="m5 6 3 3 3-3"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span className="file-name">{file.name}</span>
+            <span className="file-count">
+              {count}
+            </span>
+          </button>
+        </Tooltip>
+        <Tooltip content="移除文件">
+          <button
+            type="button"
+            className="file-remove"
+            aria-label="移除文件"
+            onClick={(event) => {
+              event.stopPropagation()
+              onRemove()
+            }}
+          >
+            <CloseIcon />
+          </button>
+        </Tooltip>
       </header>
 
       {open ? (

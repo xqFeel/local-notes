@@ -19,7 +19,7 @@ node_modules/
 !.notes/plugins/.gitkeep
 
 # Vault (created on first run)
-vault/
+/vault/
 
 # Local docs
 /word/

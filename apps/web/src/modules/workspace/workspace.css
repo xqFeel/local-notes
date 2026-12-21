@@ -30,48 +30,27 @@
   gap: 0.5rem;
   min-width: 0;
   height: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
 }
 
-.brand-link:hover {
-  color: var(--accent);
-}
-
-.brand-link:hover .brand-mark {
-  transform: translateY(-1px) rotate(-2deg) scale(1.04);
-}
-
-.sidebar-collapse {
+.brand-logo {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
   padding: 0;
   border: 0;
-  border-radius: 0.35rem;
+  border-radius: 0.45rem;
   background: transparent;
-  color: var(--text-faint);
-  font-size: 1.15rem;
-  line-height: 1;
   cursor: pointer;
 }
 
-.sidebar-collapse:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-  transform: scale(1.08);
+.brand-logo:hover .brand-mark {
+  transform: translateY(-1px) rotate(-2deg) scale(1.04);
 }
 
-.sidebar-collapse svg {
-  width: 1.05rem;
-  height: 1.05rem;
+.brand-logo:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .brand-mark {
@@ -81,7 +60,7 @@
   align-items: center;
   justify-content: center;
   color: var(--accent);
-  transition: transform var(--dur-base) var(--ease-spring);
+  transition: transform var(--dur-base) var(--ease-out);
 }
 
 .brand-name {
@@ -124,13 +103,12 @@
 .settings-button:hover {
   background: var(--hover-tint);
   color: var(--text);
-  transform: translateX(2px);
 }
 
 .settings-button.active {
   background: var(--accent-soft);
   color: var(--accent);
-  box-shadow: inset 2px 0 0 var(--accent);
+  font-weight: 650;
 }
 
 .settings-icon {
@@ -145,4 +123,140 @@
 .settings-icon svg {
   width: 100%;
   height: 100%;
+}
+
+/* first-run guided tour */
+.onboarding-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  pointer-events: none;
+}
+
+.onboarding-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(15 23 42 / 0.58);
+}
+
+.onboarding-spotlight {
+  position: fixed;
+  z-index: 4001;
+  border: 2px solid var(--accent);
+  border-radius: 0.6rem;
+  box-shadow:
+    0 0 0 9999px rgb(15 23 42 / 0.58),
+    0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+  pointer-events: none;
+  transition:
+    top 180ms var(--ease-out),
+    left 180ms var(--ease-out),
+    width 180ms var(--ease-out),
+    height 180ms var(--ease-out);
+}
+
+.onboarding-popover {
+  position: fixed;
+  z-index: 4002;
+  width: min(320px, calc(100vw - 2rem));
+  padding: 1rem;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--shadow-popover), var(--inner-highlight);
+  backdrop-filter: blur(20px) saturate(1.2);
+  pointer-events: auto;
+  animation: onboarding-pop-in 180ms var(--ease-out);
+}
+
+@keyframes onboarding-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.onboarding-step-count {
+  display: inline-flex;
+  padding: 0.1rem 0.42rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.onboarding-popover h2 {
+  margin: 0.5rem 0 0.35rem;
+  font-size: 0.95rem;
+}
+
+.onboarding-popover p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
+.onboarding-popover .onboarding-hint {
+  margin-top: 0.5rem;
+  color: var(--accent);
+  font-size: 0.72rem;
+}
+
+.onboarding-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.9rem;
+}
+
+.onboarding-actions-spacer {
+  flex: 1;
+}
+
+.onboarding-skip {
+  padding: 0.25rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.onboarding-skip:hover {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.onboarding-prev,
+.onboarding-next {
+  padding: 0.32rem 0.7rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.onboarding-prev {
+  border: 1px solid var(--border);
+  background-color: var(--bg-elevated);
+  color: var(--text-muted);
+}
+
+.onboarding-prev:hover {
+  border-color: var(--accent-border);
+  background-color: var(--hover-tint);
+  color: var(--text);
+}
+
+.onboarding-next {
+  border: 1px solid var(--accent);
+  background-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.onboarding-next:hover {
+  border-color: var(--accent-hover);
+  background-color: var(--accent-hover);
+  color: var(--accent-text);
 }

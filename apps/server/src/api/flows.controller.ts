@@ -63,7 +63,7 @@ export class FlowsController {
       text = read.text
       raw = read.raw
     } catch {
-      throw new ApiError(415, 'UNSUPPORTED_MEDIA', 'flow file is not valid UTF-8')
+      throw new ApiError(415, 'UNSUPPORTED_MEDIA', '流程文件不是有效的 UTF-8 文本')
     }
     let parsed: unknown
     try {
@@ -72,7 +72,7 @@ export class FlowsController {
       throw new ApiError(
         400,
         'FLOW_INVALID',
-        `flow file is not valid JSON: ${errorMessage(error)}`,
+        `流程文件不是有效的 JSON：${errorMessage(error)}`,
       )
     }
     const flow = validateFlow(parsed)

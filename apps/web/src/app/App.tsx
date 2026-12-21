@@ -27,6 +27,11 @@ const FlowTemplateEditorContainer = lazy(() =>
     default: module.FlowTemplateEditorContainer,
   })),
 )
+const GlobalGraphPageContainer = lazy(() =>
+  import('@/modules/graph').then((module) => ({
+    default: module.GlobalGraphPageContainer,
+  })),
+)
 
 /** Composition root: route table and shell layout. */
 const documentElement = (
@@ -81,7 +86,14 @@ export function App() {
             </Suspense>
           }
         />
-        <Route path="/graph" element={<Navigate to="/doc" replace />} />
+        <Route
+          path="/graph"
+          element={
+            <Suspense fallback={null}>
+              <GlobalGraphPageContainer />
+            </Suspense>
+          }
+        />
         <Route
           path="/settings"
           element={

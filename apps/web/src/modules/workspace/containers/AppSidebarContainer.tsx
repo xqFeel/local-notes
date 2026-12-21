@@ -7,7 +7,11 @@ import {
   FolderImportDialogContainer,
 } from '@/modules/folder-import'
 import { CommandPaletteContainer } from '@/modules/search'
-import { FileTreeContainer } from '@/modules/tree'
+import {
+  BatchDeleteActionContainer,
+  FileTreeContainer,
+  useTreeSelectionStore,
+} from '@/modules/tree'
 import { SidebarView } from '../components/SidebarView'
 
 export interface AppSidebarContainerProps {
@@ -24,6 +28,7 @@ export function AppSidebarContainer({ onCollapse }: AppSidebarContainerProps) {
   const isSettings = location.pathname.startsWith('/settings')
   const isFlowTemplates = location.pathname.startsWith('/flow-templates')
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const batchMode = useTreeSelectionStore((state) => state.active)
   const [importPath, setImportPath] = useState('')
 
   useEffect(() => {
@@ -54,9 +59,17 @@ export function AppSidebarContainer({ onCollapse }: AppSidebarContainerProps) {
         onCreateFolder={() => window.dispatchEvent(new CustomEvent(APP_EVENT.createFolder))}
         onCreateFlow={() => window.dispatchEvent(new CustomEvent(APP_EVENT.createFlow))}
         onCreateDoc={() => window.dispatchEvent(new CustomEvent(APP_EVENT.createDoc))}
+        onToggleBatchDelete={() => {
+          const store = useTreeSelectionStore.getState()
+          if (store.active) store.exit()
+          else store.start()
+        }}
+        onOpenGraph={() => navigate('/graph')}
         onCollapse={onCollapse}
         onOpenPalette={() => setPaletteOpen(true)}
         treeSlot={<FileTreeContainer />}
+        batchActionSlot={<BatchDeleteActionContainer />}
+        batchMode={batchMode}
         paletteSlot={
           <CommandPaletteContainer open={paletteOpen} onOpenChange={setPaletteOpen} />
         }

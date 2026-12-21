@@ -1,5 +1,6 @@
 import {
   api,
+  docDisplayName,
   docPathToUrl,
   DND_MIME,
   flowDisplayName,
@@ -21,6 +22,11 @@ import {
 } from '@/modules/folder-import'
 import { useTreeStore } from '../store/treeStore'
 import {
+  treeSelectionKey,
+  useTreeSelectionStore,
+  type BatchDeleteEntry,
+} from '../store/treeSelectionStore'
+import {
   ROOT_DROP_TARGET,
   dragItemKey,
   useTreeDragStore,
@@ -40,6 +46,7 @@ export interface TreeNodeContainerProps {
   onAddFlow: (node: TreeNode) => void
   onMoveDrop: (item: TreeDragItem, targetDir: string) => void
   onMoveRequest: (node: TreeNode) => void
+  ancestors?: BatchDeleteEntry[]
 }
 
 function parentPath(path: string): string {
@@ -75,6 +82,7 @@ export function TreeNodeContainer({
   onAddFlow,
   onMoveDrop,
   onMoveRequest,
+  ancestors = [],
 }: TreeNodeContainerProps) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -87,6 +95,20 @@ export function TreeNodeContainer({
   const isLinked = Boolean(groupId)
   const canManage = !isLinked || permission === 'full'
   const targetKey = dragItemKey(groupId, node.path)
+  const selectionKey = treeSelectionKey(groupId, node.path)
+  const batchActive = useTreeSelectionStore((state) => state.active)
+  const batchSelected = useTreeSelectionStore((state) => Boolean(state.selected[selectionKey]))
+  const batchIndeterminate = useTreeSelectionStore((state) => {
+    if (!state.active || node.type !== 'dir' || state.selected[selectionKey]) return false
+    const stack = [...(node.children ?? [])]
+    while (stack.length) {
+      const child = stack.pop()
+      if (!child) continue
+      if (state.selected[treeSelectionKey(groupId, child.path)]) return true
+      if (child.type === 'dir' && child.children?.length) stack.push(...child.children)
+    }
+    return false
+  })
   const dragging = useTreeDragStore((state) => {
     const item = state.dragging
     return Boolean(item && dragItemKey(item.groupId, item.path) === targetKey)
@@ -112,8 +134,17 @@ export function TreeNodeContainer({
     if (!dropTarget) clearExpandTimer()
   }, [dropTarget])
 
+  function toggleBatchSelection() {
+    if (!canManage) return
+    useTreeSelectionStore.getState().toggleNode({ node, groupId }, ancestors)
+  }
+
   function activate() {
     if (renaming) return
+    if (batchActive) {
+      toggleBatchSelection()
+      return
+    }
     if (node.type === 'dir') {
       setOpen((value) => !value)
       return
@@ -139,7 +170,7 @@ export function TreeNodeContainer({
   }
 
   function onDragStart(event: DragEvent<HTMLDivElement>) {
-    if (renaming || !event.dataTransfer || !canManage) {
+    if (renaming || batchActive || !event.dataTransfer || !canManage) {
       event.preventDefault()
       return
     }
@@ -226,7 +257,7 @@ export function TreeNodeContainer({
 
   function startRename() {
     if (!canManage) return
-    setRenameValue(flowNode ? flowDisplayName(node.name) : node.name)
+    setRenameValue(node.type === 'file' ? docDisplayName(node.name) : node.name)
     setRenaming(true)
   }
 
@@ -331,10 +362,10 @@ export function TreeNodeContainer({
       title: '删除',
       message:
         node.type === 'dir'
-          ? `删除 ${node.name}？${isLinked ? '将直接删除引用组对应外部文件夹中的内容，' : ''}此操作不可撤销。`
+          ? `删除 ${docDisplayName(node.name)}？${isLinked ? '将直接删除引用组对应外部文件夹中的内容，' : ''}此操作不可撤销。`
           : flowNode
             ? `删除流程 ${flowDisplayName(node.name)}？只删除流程文件，不影响 Markdown 文档。`
-            : `删除 ${node.name}？此操作不可撤销。`,
+            : `删除 ${docDisplayName(node.name)}？此操作不可撤销。`,
       confirmText: '删除',
       danger: true,
     })
@@ -382,6 +413,9 @@ export function TreeNodeContainer({
       canManage={canManage}
       dragging={dragging}
       dropTarget={dropTarget}
+      batchMode={batchActive}
+      batchSelected={batchSelected}
+      batchIndeterminate={batchIndeterminate}
       onActivate={activate}
       onKeyDown={onKeyDown}
       onDragStart={onDragStart}
@@ -398,6 +432,8 @@ export function TreeNodeContainer({
       onAddDoc={() => onAddDoc(node)}
       onAddFlow={() => onAddFlow(node)}
       onDelete={() => void deleteItem()}
+      onToggleBatch={toggleBatchSelection}
+      onToggleOpen={() => setOpen((value) => !value)}
     >
       {node.type === 'dir' && open && node.children?.length
         ? node.children.map((child) => (
@@ -413,6 +449,7 @@ export function TreeNodeContainer({
               onAddFlow={onAddFlow}
               onMoveDrop={onMoveDrop}
               onMoveRequest={onMoveRequest}
+              ancestors={[...ancestors, { node, groupId }]}
             />
           ))
         : null}

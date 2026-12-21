@@ -3,6 +3,7 @@ export type { ApiErrorBody } from './api/client'
 export { APP_EVENT, DND_MIME } from './constants/dnd'
 export {
   FLOW_SUFFIX,
+  docDisplayName,
   docPathToUrl,
   flowDisplayName,
   flowPathToUrl,

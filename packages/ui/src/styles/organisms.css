@@ -155,11 +155,20 @@
   cursor: pointer;
 }
 
+.ui-command-item {
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
 .ui-command-item:hover,
 .ui-command-item.active {
   background: var(--accent-soft);
   color: var(--accent);
-  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.ui-command-item.active {
+  font-weight: 650;
 }
 
 .ui-command-item-label {

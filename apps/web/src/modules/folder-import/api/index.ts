@@ -85,8 +85,13 @@ export const linkedGroupsApi = {
   ): Promise<{ from: string; to: string }> =>
     api.post(groupPath(groupId, '/folders/rename'), { from, to }),
 
-  deleteFolder: (groupId: string, path: string): Promise<void> =>
-    api.del(groupPath(groupId, `/folders?path=${encodeURIComponent(path)}`)),
+  deleteFolder: (groupId: string, path: string, recursive = false): Promise<void> =>
+    api.del(
+      groupPath(
+        groupId,
+        `/folders?path=${encodeURIComponent(path)}${recursive ? '&recursive=1' : ''}`,
+      ),
+    ),
 
   uploadAsset: (
     groupId: string,

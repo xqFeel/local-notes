@@ -1,6 +1,7 @@
 import {
   APP_EVENT,
   api,
+  docDisplayName,
   docPathToUrl,
   flowDisplayName,
   flowPathToUrl,
@@ -223,7 +224,7 @@ export function FileTreeContainer() {
       if (!isValidMoveTarget(targetDir, item)) return
       const flowItem =
         item.type === 'file' && (item.fileKind === 'flow' || isFlowFileName(item.name))
-      const label = flowItem ? flowDisplayName(item.name) : item.name
+      const label = flowItem ? flowDisplayName(item.name) : docDisplayName(item.name)
       const targetLabel = targetDir
         ? `“${targetDir}”`
         : isLinked
@@ -541,7 +542,7 @@ export function FileTreeContainer() {
             ? moveNodeState.node.fileKind === 'flow' ||
               isFlowFileName(moveNodeState.node.name)
               ? flowDisplayName(moveNodeState.node.name)
-              : moveNodeState.node.name
+              : docDisplayName(moveNodeState.node.name)
             : ''
         }
         options={moveDialogOptions}

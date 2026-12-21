@@ -184,6 +184,10 @@
   font-size: 0.75rem;
   line-height: 1;
   opacity: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 
 .tree-row:hover .tree-more,
@@ -194,7 +198,6 @@
 .tree-more:hover {
   background: var(--accent-soft);
   color: var(--accent);
-  transform: scale(1.06);
 }
 
 .tree-children {
@@ -566,4 +569,31 @@
   justify-content: flex-end;
   gap: 0.5rem;
   padding-top: 0.15rem;
+}
+
+.tree-checkbox {
+  flex: none;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin: 0 0.05rem 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.tree-checkbox:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.tree-row.batch-mode .tree-caret {
+  cursor: pointer;
+}
+
+.tree-row.batch-selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tree-row.batch-selected .tree-label {
+  font-weight: 600;
 }

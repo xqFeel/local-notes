@@ -63,6 +63,7 @@ export function PromptDialog({
       ) : null}
       <Input
         id="prompt-value"
+        data-tour="prompt-input"
         ref={inputRef}
         value={value}
         className="prompt-input"
@@ -91,7 +92,12 @@ export function PromptDialog({
         <Button variant="secondary" className="prompt-cancel" onClick={onCancel}>
           取消
         </Button>
-        <Button variant="primary" className="prompt-confirm" onClick={confirm}>
+        <Button
+          variant="primary"
+          className="prompt-confirm"
+          data-tour="prompt-confirm"
+          onClick={confirm}
+        >
           {confirmText}
         </Button>
       </div>
