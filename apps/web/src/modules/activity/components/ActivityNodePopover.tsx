@@ -8,6 +8,7 @@ export interface ActivityNodePopoverProps {
   canManageTabs?: boolean
   onSetTheme: (theme?: string) => void
   onAddTab?: () => void
+  onRemoveKeepingConnections?: () => void
 }
 
 /** Presentational node popover: choose a node theme color and manage note tabs. */
@@ -18,6 +19,7 @@ export function ActivityNodePopover({
   canManageTabs = false,
   onSetTheme,
   onAddTab,
+  onRemoveKeepingConnections,
 }: ActivityNodePopoverProps) {
   return (
     <div
@@ -58,6 +60,18 @@ export function ActivityNodePopover({
           <div className="node-popover-head">说明页签</div>
           <button type="button" className="node-add-tab" onClick={onAddTab}>
             添加说明页
+          </button>
+        </>
+      ) : null}
+      {onRemoveKeepingConnections ? (
+        <>
+          <div className="node-popover-divider" />
+          <button
+            type="button"
+            className="node-popover-danger"
+            onClick={onRemoveKeepingConnections}
+          >
+            删除并连接上下游
           </button>
         </>
       ) : null}

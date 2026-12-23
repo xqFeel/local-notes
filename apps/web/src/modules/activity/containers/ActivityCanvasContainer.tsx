@@ -11,6 +11,7 @@ import {
   SelectionMode,
   useNodesInitialized,
   useReactFlow,
+  ViewportPortal,
   type Connection,
   type Edge,
   type NodeTypes,
@@ -43,6 +44,14 @@ import { FlowZoomBar } from '../components/FlowZoomBar'
 import { ActivityFrameNodeContainer } from './ActivityFrameNodeContainer'
 import { ActivityNodeContainer } from './ActivityNodeContainer'
 import { EDGE_STYLES } from '../lib/edgeTheme'
+import {
+  computeAlignmentUpdates,
+  computeDistributeUpdates,
+  computeFrameLayout,
+  computeGridUpdates,
+  type AlignMode,
+  type DistributeAxis,
+} from '../lib/flowLayout'
 import {
   buildClipboardPayload,
   getClipboardBounds,
@@ -423,6 +432,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   const [edgeLabelFocus, setEdgeLabelFocus] = useState(false)
   const [selectionMode, setSelectionMode] = useState(false)
   const [frameDrawMode, setFrameDrawMode] = useState(false)
+  const [outlineOpen, setOutlineOpen] = useState(false)
   const [drawRect, setDrawRect] = useState<{
     x: number
     y: number
@@ -437,12 +447,18 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     else delete canvas.dataset.interacting
   }, [])
 
-  const setZoomVars = useCallback((zoom: number) => {
+  const setZoomVars = useCallback((zoom: number, x = 0, y = 0) => {
     const canvas = canvasRef.current
     if (!canvas) return
     const safeZoom = zoom > 0 ? zoom : 1
     canvas.style.setProperty('--flow-zoom', String(safeZoom))
     canvas.style.setProperty('--flow-zoom-inv', String(1 / safeZoom))
+    canvas.style.setProperty(
+      '--grid-size',
+      `${Math.max(10, Math.min(40, 22 * safeZoom))}px`,
+    )
+    canvas.style.setProperty('--grid-x', `${x}px`)
+    canvas.style.setProperty('--grid-y', `${y}px`)
     const far = farLodRef.current ? safeZoom <= 0.62 : safeZoom <= 0.55
     if (far !== farLodRef.current) {
       farLodRef.current = far
@@ -452,7 +468,8 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   }, [])
 
   useEffect(() => {
-    setZoomVars(getViewport().zoom)
+    const viewport = getViewport()
+    setZoomVars(viewport.zoom, viewport.x, viewport.y)
   }, [setZoomVars, getViewport])
 
   const beginGesture = useCallback(() => {
@@ -624,7 +641,8 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     if (!nodesInitialized || autoFitDoneRef.current) return
     autoFitDoneRef.current = true
     void fitView({ padding: 0.14, duration: 0, minZoom: 0.35, maxZoom: 1.6 }).then(() => {
-      setZoomVars(getViewport().zoom)
+      const viewport = getViewport()
+      setZoomVars(viewport.zoom, viewport.x, viewport.y)
     })
   }, [nodesInitialized, fitView, getViewport, setZoomVars])
 
@@ -1543,9 +1561,163 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     pasteClipboardData(data, getPasteCenter())
   }, [getPasteCenter, pasteClipboardData, readOnly])
 
+  const selectedActivityNodes = useMemo(
+    () => storeNodes.filter((node) => selectedNodeIds.has(node.id)),
+    [storeNodes, selectedNodeIds],
+  )
+
+  const quickAddNode = useMemo(() => {
+    if (readOnly || selectedNodeIds.size !== 1) return null
+    const [id] = selectedNodeIds
+    return id ? (getNodeById({ nodes: storeNodes }, id) ?? null) : null
+  }, [readOnly, selectedNodeIds, storeNodes])
+
+  const applyPositionUpdates = useCallback(
+    (updates: Array<{ id: string; x: number; y: number }>) => {
+      if (!updates.length) return
+      const map = new Map(updates.map((update) => [update.id, update]))
+      setNodes((previous) =>
+        previous.map((node) => {
+          const update = map.get(node.id)
+          return update
+            ? { ...node, position: { x: update.x, y: update.y } }
+            : node
+        }),
+      )
+      useActivityStore.getState().moveEntities({ nodes: updates })
+    },
+    [],
+  )
+
+  const applyAlign = useCallback(
+    (mode: AlignMode) => {
+      if (readOnly) return
+      const store = useActivityStore.getState()
+      const selected = store.nodes.filter((node) => selectedNodeIds.has(node.id))
+      const updates = computeAlignmentUpdates(selected, getFrameMap(store), mode)
+      applyPositionUpdates(updates)
+    },
+    [applyPositionUpdates, readOnly, selectedNodeIds],
+  )
+
+  const applyDistribute = useCallback(
+    (axis: DistributeAxis) => {
+      if (readOnly) return
+      const store = useActivityStore.getState()
+      const selected = store.nodes.filter((node) => selectedNodeIds.has(node.id))
+      const updates = computeDistributeUpdates(selected, getFrameMap(store), axis)
+      applyPositionUpdates(updates)
+    },
+    [applyPositionUpdates, readOnly, selectedNodeIds],
+  )
+
+  const applyGrid = useCallback(() => {
+    if (readOnly) return
+    const store = useActivityStore.getState()
+    const selected = store.nodes.filter((node) => selectedNodeIds.has(node.id))
+    const updates = computeGridUpdates(selected, getFrameMap(store))
+    applyPositionUpdates(updates)
+  }, [applyPositionUpdates, readOnly, selectedNodeIds])
+
+  const createFrameFromSelection = useCallback(() => {
+    if (readOnly) return
+    const ids = [...selectedNodeIds].filter((id) =>
+      useActivityStore.getState().nodes.some((node) => node.id === id),
+    )
+    if (!ids.length) return
+    const frameId = useActivityStore.getState().createFrameFromNodes(ids)
+    if (!frameId) return
+    pendingSelectionRef.current = new Set([frameId])
+    void fitView({
+      nodes: [{ id: frameId }],
+      padding: 0.16,
+      duration: 250,
+    })
+  }, [fitView, readOnly, selectedNodeIds])
+
+  const autoLayoutFrame = useCallback((frameId: string) => {
+    if (readOnly) return
+    const store = useActivityStore.getState()
+    const frame = getFrameById(store, frameId)
+    if (!frame) return
+    const updates = computeFrameLayout(frame, store.nodes, store.edges)
+    applyPositionUpdates(updates)
+  }, [applyPositionUpdates, readOnly])
+
+  const addQuickNode = useCallback(
+    (sourceId: string, side: 'top' | 'right' | 'bottom' | 'left') => {
+      if (readOnly) return
+      const result = useActivityStore
+        .getState()
+        .addConnectedNode(sourceId, side)
+      if (!result) return
+      pendingSelectionRef.current = new Set([result.nodeId])
+    },
+    [readOnly],
+  )
+
+  const focusOutlineNode = useCallback(
+    (nodeId: string) => {
+      const exists = getNodeById(useActivityStore.getState(), nodeId)
+      if (!exists) return
+      const selected = new Set([nodeId])
+      setNodes((previous) =>
+        previous.map((node) => ({ ...node, selected: selected.has(node.id) })),
+      )
+      setFlowEdges((previous) => {
+        let changed = false
+        const next = previous.map((edge) => {
+          if (!edge.selected) return edge
+          changed = true
+          return applyEdgeSelectionStyle({ ...edge, selected: false })
+        })
+        return changed ? next : previous
+      })
+      useActivityUiStore.getState().setSelection(selected, [])
+      void fitView({
+        nodes: [{ id: nodeId }],
+        padding: 0.35,
+        duration: 250,
+      })
+    },
+    [fitView],
+  )
+
+  const focusOutlineFrame = useCallback(
+    (frameId: string) => {
+      const exists = getFrameById(useActivityStore.getState(), frameId)
+      if (!exists) return
+      const selected = new Set([frameId])
+      setNodes((previous) =>
+        previous.map((node) => ({ ...node, selected: selected.has(node.id) })),
+      )
+      useActivityUiStore.getState().setSelection(selected, [])
+      void fitView({
+        nodes: [{ id: frameId }],
+        padding: 0.14,
+        duration: 250,
+      })
+    },
+    [fitView],
+  )
+
+  const moveFrameOrder = useCallback((frameId: string, direction: -1 | 1) => {
+    const store = useActivityStore.getState()
+    const ids = store.frames.map((frame) => frame.id)
+    const index = ids.indexOf(frameId)
+    const target = index + direction
+    if (index < 0 || target < 0 || target >= ids.length) return
+    const next = [...ids]
+    const [moved] = next.splice(index, 1)
+    if (!moved) return
+    next.splice(target, 0, moved)
+    store.reorderFrames(next)
+  }, [])
+
   const fitAll = useCallback(() => {
     void fitView({ padding: 0.14, duration: 300, minZoom: 0.35, maxZoom: 1.6 }).then(() => {
-      setZoomVars(getViewport().zoom)
+      const viewport = getViewport()
+      setZoomVars(viewport.zoom, viewport.x, viewport.y)
     })
   }, [fitView, getViewport, setZoomVars])
 
@@ -2088,6 +2260,14 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
             onNodeDoubleClick={() => {
               closeEdgeMenu()
               setNodeMenu(null)
+              if (readOnly) {
+                const viewport = getViewport()
+                if (Math.abs(viewport.zoom - 1) < 0.01) {
+                  fitAll()
+                } else {
+                  void zoomTo(1, { duration: 200 })
+                }
+              }
             }}
             onMoveStart={() => {
               closeEdgeMenu()
@@ -2095,7 +2275,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
               beginGesture()
             }}
             onMove={(_event, viewport) => {
-              setZoomVars(viewport.zoom)
+              setZoomVars(viewport.zoom, viewport.x, viewport.y)
               window.dispatchEvent(new Event('flow-viewport-change'))
             }}
             onMoveEnd={() => endGesture()}
@@ -2181,9 +2361,162 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
               useActivityStore.getState().addNodeTab(menuNode.id)
               setNodeMenu(null)
             }}
+            onRemoveKeepingConnections={
+              readOnly
+                ? undefined
+                : () => {
+                    useActivityStore
+                      .getState()
+                      .removeNodeKeepingConnections(menuNode.id)
+                    setNodeMenu(null)
+                  }
+            }
           />
         )
       })() : null}
+
+      <ViewportPortal>
+        {quickAddNode ? (() => {
+          const store = useActivityStore.getState()
+          const frame = quickAddNode.parentId
+            ? getFrameById(store, quickAddNode.parentId)
+            : undefined
+          const box = nodeAbsoluteBox(quickAddNode, frame)
+          const sides = [
+            { side: 'top' as const, left: box.x + box.w / 2, top: box.y, label: '上' },
+            { side: 'right' as const, left: box.x + box.w, top: box.y + box.h / 2, label: '右' },
+            { side: 'bottom' as const, left: box.x + box.w / 2, top: box.y + box.h, label: '下' },
+            { side: 'left' as const, left: box.x, top: box.y + box.h / 2, label: '左' },
+          ]
+          return (
+            <div className="quick-add-layer">
+              {sides.map((item) => (
+                <button
+                  key={item.side}
+                  type="button"
+                  className={`quick-add-button is-${item.side}`}
+                  style={{ left: `${item.left}px`, top: `${item.top}px` }}
+                  title={`在${item.label}侧添加节点并连线`}
+                  aria-label={`在${item.label}侧添加节点并连线`}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    addQuickNode(quickAddNode.id, item.side)
+                  }}
+                >
+                  +
+                </button>
+              ))}
+            </div>
+          )
+        })() : null}
+      </ViewportPortal>
+
+      {selectedActivityNodes.length >= 2 && !readOnly ? (
+        <div className="flow-selection-toolbar" role="toolbar" aria-label="对齐与布局">
+          <button type="button" title="左对齐" onClick={() => applyAlign('left')}>左对齐</button>
+          <button type="button" title="水平居中" onClick={() => applyAlign('hcenter')}>水平居中</button>
+          <button type="button" title="右对齐" onClick={() => applyAlign('right')}>右对齐</button>
+          <button type="button" title="顶对齐" onClick={() => applyAlign('top')}>顶对齐</button>
+          <button type="button" title="垂直居中" onClick={() => applyAlign('vcenter')}>垂直居中</button>
+          <button type="button" title="底对齐" onClick={() => applyAlign('bottom')}>底对齐</button>
+          <span className="flow-selection-divider" />
+          <button type="button" title="水平等距" onClick={() => applyDistribute('horizontal')}>水平等距</button>
+          <button type="button" title="垂直等距" onClick={() => applyDistribute('vertical')}>垂直等距</button>
+          <button type="button" title="网格整理" onClick={applyGrid}>整理</button>
+          <button type="button" title="将选中节点包进 Frame" onClick={createFrameFromSelection}>成框</button>
+        </div>
+      ) : null}
+
+      <button
+        type="button"
+        className={clsx('flow-outline-toggle', outlineOpen && 'active')}
+        aria-expanded={outlineOpen}
+        onClick={() => setOutlineOpen((value) => !value)}
+      >
+        {outlineOpen ? '收起大纲' : '流程大纲'}
+      </button>
+
+      {outlineOpen ? (
+        <aside className="flow-outline-panel" aria-label="流程大纲">
+          <div className="flow-outline-title">流程阶段</div>
+          {frames.map((frame, index) => {
+            const frameNodes = storeNodes
+              .filter((node) => node.parentId === frame.id)
+              .sort((a, b) => a.y - b.y || a.x - b.x)
+            return (
+              <section key={frame.id} className="flow-outline-frame">
+                <div className="flow-outline-frame-head">
+                  <button
+                    type="button"
+                    className="flow-outline-frame-name"
+                    title="定位到画框"
+                    onClick={() => focusOutlineFrame(frame.id)}
+                  >
+                    {String(index + 1).padStart(2, '0')} {frame.title}
+                  </button>
+                  <span className="flow-outline-count">{frameNodes.length}</span>
+                  <button
+                    type="button"
+                    className="flow-outline-order"
+                    title="上移阶段"
+                    disabled={index === 0}
+                    onClick={() => moveFrameOrder(frame.id, -1)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="flow-outline-order"
+                    title="下移阶段"
+                    disabled={index === frames.length - 1}
+                    onClick={() => moveFrameOrder(frame.id, 1)}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    className="flow-outline-order"
+                    title="自动排版本阶段"
+                    onClick={() => autoLayoutFrame(frame.id)}
+                  >
+                    排
+                  </button>
+                </div>
+                {frameNodes.map((node) => (
+                  <button
+                    key={node.id}
+                    type="button"
+                    className="flow-outline-node"
+                    onClick={() => focusOutlineNode(node.id)}
+                  >
+                    {node.label}
+                  </button>
+                ))}
+              </section>
+            )
+          })}
+          {storeNodes.some((node) => !node.parentId) ? (
+            <section className="flow-outline-frame">
+              <div className="flow-outline-frame-head">
+                <span className="flow-outline-frame-name">未分组</span>
+              </div>
+              {storeNodes
+                .filter((node) => !node.parentId)
+                .map((node) => (
+                  <button
+                    key={node.id}
+                    type="button"
+                    className="flow-outline-node"
+                    onClick={() => focusOutlineNode(node.id)}
+                  >
+                    {node.label}
+                  </button>
+                ))}
+            </section>
+          ) : null}
+        </aside>
+      ) : null}
 
       <FlowZoomBar
         onFitAll={fitAll}
