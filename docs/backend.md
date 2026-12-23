@@ -49,13 +49,16 @@
 ### 文件树（`vault/tree.ts`）
 
 - 返回 `{ root, nodes }` 或指定子目录 `{ path, nodes }`；节点包含 `name/path/type/mtime_ns`，文件包含 `size/is_markdown/fileKind`（`markdown | flow | other`）。Vault 与引用组文件树仅返回 Markdown（`.md`/`.markdown`）与 `.flow.json` 文件，其他文件（含普通 `.json`）不展示。
+- 直接传入 `path` 时只返回该目录的直接子项（不递归），供前端按变更路径做增量刷新。
+- 全量与子树结果有 2 秒短缓存；任何写入、目录/文件改名删除、索引变更与导入完成都会立即失效缓存。
 - 忽略 `.git`、`node_modules`（可由 `NOTES_IGNORE_DIRS` 配置）、`.notes`、`assets`；跳过符号链接；目录优先、名称不区分大小写排序。
 
 ## 4. SQLite 索引与搜索
 
 - 使用 Node 内置 `node:sqlite` 的同步 API（`DatabaseSync`），无需原生模块；读取大整数（`mtime_ns`）时开启 `setReadBigInts` 避免溢出。
-- 索引库默认 `.notes/index/notes.db`，可删除重建；`SCHEMA_VERSION = 4`，旧版本自动重建。
-- 表：`meta`、`documents`、`links`、`tags`、`doc_tags`、`docs_fts`（FTS5 trigram；不可用时回退 unicode61）。
+- 索引库默认 `.notes/index/notes.db`，可删除重建；`SCHEMA_VERSION = 5`，旧版本自动重建。
+- 表：`meta`、`documents`、`links`、`tags`、`doc_tags`、`docs_fts`（FTS5 trigram；不可用时回退 unicode61）。`docs_fts` 以 `documents.id` 作为 rowid，更新/删除按 rowid 定位；`documents.path` 另建 `COLLATE NOCASE` 索引，`links` 建有 `(resolved, source_doc_id)` / `(resolved, target_doc_id)` 复合索引。
+- 索引完成后执行 `ANALYZE`（首次/重建强制，后续 `PRAGMA optimize`）以更新查询计划统计；增量扫描、重建与批量 `indexPaths` 分批处理并在批次间让出事件循环。
 - `IndexService`：
   - 启动增量扫描（`NOTES_INDEX_ON_STARTUP`）；变更文件按 mtime/size/hash 判断，避免重复解析。
   - 移动文档时先处理旧路径删除/失效行，再索引新路径；索引遇到 `note_id` 冲突时若旧路径文件已不存在会清理失效行，避免拖拽移动后误报 `重复 note_id`。`PARSE_VERSION` 当前为 4。
@@ -67,7 +70,7 @@
   - 查询长度 ≥3 优先 FTS5（`snippet` + `bm25`），失败或短查询回退 `LIKE`；支持 `limit/offset/tag/folder` 过滤。
   - 搜索结果字段：`doc_id/title/path/note_id/snippet/score`。
 - 标签：`GET /tags` 返回 `{name,count}`；`GET /tags/:name/docs` 返回标签下文档。
-- 图谱（`graph.ts`）：支持 `global` 与 `local` 两种 scope；节点包含 `degree/tags/kind`，边按链接聚合权重；支持 `tag/folder/q/include_unresolved`。
+- 图谱（`graph.ts`）：支持 `global` 与 `local` 两种 scope；节点包含 `degree/tags/kind`，边按链接聚合权重；支持 `tag/folder/q/include_unresolved`。全局图谱度数一次聚合计算；未解析节点按目标归一化去重并限制 500 个、总连线限制 20000 条（超出时 `truncated = true`）。
 
 ## 5. 文件监听与 WebSocket
 
@@ -75,7 +78,7 @@
 
 - 使用 chokidar 监听 Vault；忽略 `.notes`、`assets`、配置忽略目录以及非 Markdown 文件；仅处理 `.md`/`.markdown`。
 - 事件去抖默认 400ms（`NOTES_WATCH_DEBOUNCE_MS`）；5 秒内事件数达到 500 判定为事件风暴，清空待处理队列并安排全量 reconcile；`NOTES_RECONCILE_SECONDS` 默认 600 秒。
-- 回调流程：`IndexService.indexPaths` → 过滤自写事件 → 广播 `file.changed`；有可见变化时再广播 `graph.invalidated`。
+- 回调流程：`IndexService.indexPaths` → 过滤自写事件 → 广播文件变化事件；单个变化发送 `file.changed`，批量变化（导入、批量同步）合并为一条 `files.changed`，随后再广播 `graph.invalidated`。
 - 文档删除接口会立即调用 `indexPaths` 并广播，避免等待 watcher 去抖。
 - 引用组外部目录**不**自动监听，由前端刷新按钮手动重新读取。
 
@@ -85,6 +88,7 @@
 - 客户端发送 `{"type":"ping"}`，服务端回复 `{"type":"pong"}`。
 - 服务端事件：
   - `{"type":"file.changed","path":"...","change":"created|modified|deleted"}`
+  - `{"type":"files.changed","changes":[{"path":"...","change":"created|modified|deleted"}]}`（同一批多个文件变化）
   - `{"type":"graph.invalidated"}`
 - 连接关闭/错误时清理；广播失败自动移除连接。
 

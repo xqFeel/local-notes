@@ -106,7 +106,7 @@ realtime.ts           原生 WebSocket `/ws` 连接与广播
 
 - **文档读取**：前端 `/files/content` → 后端读取 Markdown；文档视图由 BlockSuite 从 Markdown 构建内存文档；源码视图直接编辑 Markdown。
 - **自动保存**：前端 debounce 后 `PUT /files/content`（携带 `base_hash`）→ 原子写入 → 记录自写哈希；Watcher 检测到变化后更新索引，但通过自写抑制不向前端广播自己的保存。
-- **外部变化**：Watcher 去抖后调用 `IndexService.indexPaths`，再经 WebSocket 广播 `file.changed` 与 `graph.invalidated`；前端据此刷新树/文档或显示外部修改提示。
+- **外部变化**：Watcher 去抖后调用 `IndexService.indexPaths`，再经 WebSocket 广播 `file.changed`（批量时为 `files.changed`）与 `graph.invalidated`；前端据此按变更路径刷新树/文档或显示外部修改提示。
 - **Flow**：独立 `.flow.json` 文件，通过 `/flows` 读写；不进入文档索引；模板单独存于 `vault/.notes/flow-templates/`。
 - **引用组**：外部目录独立于 Vault，不进入索引/搜索/图谱；权限与路径校验在 NestJS 端强制实施。
 - **桌面端**：Electron 主进程内加载打包后的 NestJS 服务，以随机回环端口启动，渲染进程通过同源 HTTP/WS 访问。

@@ -23,12 +23,12 @@
 ## 3. 模块与 UI 结构
 
 - `workspace`：应用壳、侧栏宽度拖拽/折叠、侧栏快捷菜单（流程模板管理、打开文件夹、新建目录/流程/文档、批量删除、全部图谱）、首次空 Vault 新手引导（遮罩高亮 + 非目标区域拦截 + 下一步/上一步，完成状态存于 `local-notes:onboarding:v1`）。未确认工作区的初始空状态下侧栏只保留“功能模块”（流程模板管理、打开文件夹）与设置，搜索禁用、不显示“更多”菜单；确认工作区后解锁全部功能。
-- `tree`：Vault 文件树 + 引用组树、拖拽移动、内联重命名、删除、键盘 ARIA 树、组权限菜单；仅展示 Markdown（`.md`/`.markdown`）与 `.flow.json` 文件并隐藏后缀；空状态提供“新建文档”与“指定工作区”（系统资源管理器选择目录并立即切换默认工作区）；侧栏顶部“更多”popover 菜单包含批量删除（多选 + 侧栏快捷区垃圾桶图标，父子级勾选联动/半选状态，选中目录时递归删除整个目录）与全部图谱。新建目录弹窗会根据目标目录已有子项自动预填下一个可用名称（如 `新文件夹 (2)`），后端也会对同名目录自动递增兜底。
+- `tree`：Vault 文件树 + 引用组树、拖拽移动、内联重命名、删除、键盘 ARIA 树、组权限菜单；仅展示 Markdown（`.md`/`.markdown`）与 `.flow.json` 文件并隐藏后缀；空状态提供“新建文档”与“指定工作区”（系统资源管理器选择目录并立即切换默认工作区）；侧栏顶部“更多”popover 菜单包含批量删除（多选 + 侧栏快捷区垃圾桶图标，父子级勾选联动/半选状态，选中目录时递归删除整个目录）与全部图谱。新建目录弹窗会根据目标目录已有子项自动预填下一个可用名称（如 `新文件夹 (2)`），后端也会对同名目录自动递增兜底。外部文件变化按变更路径请求父目录做增量合并（新增目录等情况回退全量刷新）；批量模式半选状态在 store 中预计算，每行只订阅单个状态值；大树行使用 `content-visibility: auto`。
 - `search`：`Ctrl/Cmd+K` 命令面板与最近文档。
 - `document`：文档加载/自动保存/冲突处理、源码/文档/图谱视图；标题即文件名（无独立标题字段），顶栏“修改文件名”与“重命名”都修改文件名；重命名/删除、附件弹窗、右侧大纲；顶栏不提供下载。
 - `editor`：BlockSuite 容器（懒加载 `@local-notes/editor`）、只读模式、图片上传、引用卡片。
 - `doc-preview`：文档卡片 Hover/点击预览。
-- `graph`：force-graph 局部/全局图谱；`GlobalGraphPageContainer` 对应 `/graph` 全屏全局图谱。
+- `graph`：force-graph 局部/全局图谱；`GlobalGraphPageContainer` 对应 `/graph` 全屏全局图谱。支持力导向/分组/径向布局（径向环容量按周长动态计算）、标签视口裁剪/宽度缓存/网格避让、rAF 节流 hover 卡片（独立 `memo` 组件，避免指针移动重渲染画布工具栏）、详情面板邻接列表默认只渲染前 60 条；本地图谱不请求 `/tags` 与 `/tree`。
 - `activity`：Flow 画布与 Flow 页面（详见 [flow.md](flow.md)）；Flow 顶栏与文档顶栏一致，提供“修改文件名”和“更多”菜单，不提供导出。
 - `flow-templates`：模板列表与编辑器、新建 Flow 模板选择弹窗。
 - `glossary`：术语抽屉与术语引用 popover。
@@ -60,7 +60,10 @@
 - `AutosaveController`：debounce 默认 1500ms、maxWait 8000ms、指数退避重试；可在设置中配置。
 - 保存请求携带 `base_hash`；后端返回 409 `CONFLICT`（消息包含 `changed on disk`）时前端暂停自动保存并显示冲突提示，用户可选择重新加载或用当前内容覆盖。
 - 静默保存后 WebSocket 会收到自己的 `file.changed`，必须用 `ignoreSelfSaveUntilRef`（2 秒窗口）忽略，避免误触发 `loadDoc` 重载。
-- 切换文档/引用组前 flush 旧文档时，必须使用**已加载文档自身**的 group/readonly 上下文（`loadedIsLinkedRef`、`loadedGroupIdRef`、`loadedReadOnlyRef`），避免写入错误目标或因目标只读跳过保存。
+- 切换文档/引用组前 flush 旧文档时，必须使用**已加载文档自身**的 group/readonly 上下文（`loadedIsLinkedRef`、`loadedGroupIdRef`、`loadedReadOnlyRef`），避免写入错误目标或因目标只读跳过保存。旧文档保存在后台进行，不阻塞目标文档渲染；失败或冲突通过 toast 提示。
+- 编辑器导出的 Markdown 按文档版本做 single-flight 复用：800ms 预览导出完成后，版本未变时自动保存直接复用结果，避免重复全量序列化。
+- 正文缓存（`docContentCache`）与图片缓存按条数、总字节上限和 TTL 清理，并用代际/键版本阻止失效后的在途请求回填旧内容；会话缓存保留 3 个、TTL 5 分钟。
+- 文件树悬停/聚焦预取延迟 180ms、离开取消、并发上限 2，并跳过大于 2MB 的文件。
 - 只读模式下不保存；源码与 BlockSuite 均阻止写入。
 
 ### 快捷键
