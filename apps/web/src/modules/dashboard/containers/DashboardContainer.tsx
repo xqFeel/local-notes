@@ -195,9 +195,9 @@ export function DashboardContainer() {
     const extra = notes.length ? `\n\n${notes.join('\n')}` : ''
     const action = workspaceReady ? '切换' : '绑定'
     const confirmed = await confirmAction({
-      title: workspaceReady ? '切换工作区' : '绑定工作区',
-      message: `确认${action}工作区：\n${selectedPath}${extra}\n\n${action}后请不要随意更改工作区，否则可能导致部分文件损坏。`,
-      confirmText: workspaceReady ? '确认切换' : '确认绑定',
+      title: `确认${action}工作区`,
+      message: `目标工作区：\n${selectedPath}${extra}\n\n${action}后请不要随意更改工作区，否则可能导致部分文件损坏。`,
+      confirmText: `确认${action}`,
       danger: true,
     })
     if (!confirmed) return
