@@ -117,6 +117,30 @@ export function TermRefPopoverContainer({ termRef, anchor }: TermRefPopoverProps
             <h4>说明</h4>
             <p>{state.term.description || '暂无说明'}</p>
           </section>
+          {state.term.branches.length ? (
+            <section className="term-ref-section">
+              <h4>分支说明</h4>
+              <ul className="term-ref-branches">
+                {state.term.branches.map((branch, index) => {
+                  const separator = branch.includes('｜') ? '｜' : branch.includes('|') ? '|' : ''
+                  const [first, ...rest] = separator ? branch.split(separator) : [branch]
+                  const detail = rest.join(separator).trim()
+                  return (
+                    <li key={index}>
+                      {detail ? (
+                        <>
+                          <strong>{first.trim()}</strong>
+                          <span>{detail}</span>
+                        </>
+                      ) : (
+                        first.trim()
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          ) : null}
           <section className="term-ref-section">
             <h4>示例</h4>
             <p>{state.term.example || '暂无示例'}</p>

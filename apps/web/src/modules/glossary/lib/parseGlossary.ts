@@ -3,6 +3,7 @@ export interface GlossaryTerm {
   term: string
   tags: string[]
   description: string
+  branches: string[]
   example: string
   type: string
   sourcePath: string
@@ -20,19 +21,20 @@ export interface GlossaryFile {
   groups: GlossaryTypeGroup[]
 }
 
-const FIELD_RE = /^\s*\*\*\s*(术语|标签|说明|示例)\s*\*\*\s*[:：]\s*(.*)$/
+const FIELD_RE = /^\s*\*\*\s*(术语|标签|说明|示例|分支说明)\s*\*\*\s*[:：]\s*(.*)$/
 const EXAMPLE_LINE_RE = /^\s*示例\s*[:：]\s*(.*)$/
 const FENCE_RE = /^\s*(```|~~~)/
 const H1_RE = /^#\s+(.+?)\s*#*\s*$/
 const H2_RE = /^##\s+(.+?)\s*#*\s*$/
 
-type Field = 'term' | 'tags' | 'description' | 'example'
+type Field = 'term' | 'tags' | 'description' | 'branch' | 'example'
 
 interface Draft {
   line: number
   term: string
   tags: string
   description: string[]
+  branches: string[]
   example: string[]
 }
 
@@ -62,9 +64,10 @@ function parseTags(raw: string): string[] {
 /**
  * Parse one glossary Markdown file.
  *
- * Format: `#` type, `##` term id, then `**术语** / **标签** / **说明**`
- * fields. The description keeps Markdown and fenced code blocks. Lines that
- * are not fields (for example pasted images) are ignored.
+ * Format: `#` type, `##` term id, then `**术语** / **标签** / **说明** /
+ * **分支说明** fields. `**分支说明**` may repeat for multiple branches. The
+ * description keeps Markdown and fenced code blocks. Lines that are not
+ * fields (for example pasted images) are ignored.
  */
 export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryFile {
   const lines = markdown.split(/\r?\n/)
@@ -84,12 +87,16 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
     }
     const type = currentType || stem
     const description = draft.description.join('\n').trim()
+    const branches = draft.branches
+      .map((branch) => branch.trim())
+      .filter((branch) => branch.length > 0)
     const example = draft.example.join('\n').trim()
     const term: GlossaryTerm = {
       key: `${path}#L${draft.line}`,
       term: value,
       tags: parseTags(draft.tags),
       description,
+      branches,
       example,
       type,
       sourcePath: path,
@@ -106,6 +113,9 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
 
     if (inFence) {
       if (draft && field === 'description') draft.description.push(line)
+      if (draft && field === 'branch' && draft.branches.length) {
+        draft.branches[draft.branches.length - 1] += `\n${line}`
+      }
       if (draft && field === 'example') draft.example.push(line)
       if (FENCE_RE.test(line)) inFence = false
       continue
@@ -114,6 +124,9 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
     if (FENCE_RE.test(line)) {
       inFence = true
       if (draft && field === 'description') draft.description.push(line)
+      if (draft && field === 'branch' && draft.branches.length) {
+        draft.branches[draft.branches.length - 1] += `\n${line}`
+      }
       if (draft && field === 'example') draft.example.push(line)
       continue
     }
@@ -129,7 +142,7 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
     const h2 = H2_RE.exec(line)
     if (h2) {
       flush()
-      draft = { line: index + 1, term: '', tags: '', description: [], example: [] }
+      draft = { line: index + 1, term: '', tags: '', description: [], branches: [], example: [] }
       field = null
       continue
     }
@@ -148,6 +161,9 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
       } else if (name === '示例') {
         field = 'example'
         draft.example = value ? [value] : []
+      } else if (name === '分支说明') {
+        field = 'branch'
+        draft.branches.push(value)
       } else {
         field = 'description'
         draft.description = value ? [value] : []
@@ -163,6 +179,9 @@ export function parseGlossaryMarkdown(markdown: string, path: string): GlossaryF
         continue
       }
       draft.description.push(line)
+    } else if (draft && field === 'branch') {
+      if (!draft.branches.length) draft.branches.push('')
+      draft.branches[draft.branches.length - 1] += `\n${line}`
     } else if (draft && field === 'example') {
       draft.example.push(line)
     }
