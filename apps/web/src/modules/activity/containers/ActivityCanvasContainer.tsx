@@ -12,7 +12,6 @@ import {
   SelectionMode,
   useNodesInitialized,
   useReactFlow,
-  ViewportPortal,
   type Connection,
   type Edge,
   type EdgeTypes,
@@ -70,6 +69,7 @@ import {
   type AlignBox,
   type ConnectHandle,
 } from '../lib/edgeAnchors'
+import { resolveFrameDrop } from '../lib/flowParent'
 import {
   readFlowViewport,
   readMinimapOpen,
@@ -336,10 +336,6 @@ function buildFlowNodes(
   return [...frameNodes, ...activityNodes]
 }
 
-function clamp(value: number, min: number, max: number) {
-  return Math.min(Math.max(value, min), max)
-}
-
 function computeContentBounds(
   frames: ActivityFrame[],
   nodes: ActivityNode[],
@@ -367,30 +363,6 @@ function computeContentBounds(
   }
   if (!Number.isFinite(minX)) return null
   return { minX, minY, maxX, maxY }
-}
-
-function findFrameAtPoint(
-  frames: ActivityFrame[],
-  point: { x: number; y: number },
-): ActivityFrame | undefined {
-  let best: ActivityFrame | undefined
-  let bestArea = Number.POSITIVE_INFINITY
-  for (const frame of frames) {
-    if (
-      point.x < frame.x ||
-      point.x > frame.x + frame.width ||
-      point.y < frame.y ||
-      point.y > frame.y + frame.height
-    ) {
-      continue
-    }
-    const area = frame.width * frame.height
-    if (area < bestArea) {
-      best = frame
-      bestArea = area
-    }
-  }
-  return best
 }
 
 interface ActivityCanvasInnerProps extends ActivityCanvasContainerProps {
@@ -1082,10 +1054,6 @@ function ActivityCanvasInner({
     setEdgeRoute(edgeMenu.edgeId, route)
   }
 
-  function frameAtPoint(point: { x: number; y: number }) {
-    return findFrameAtPoint(useActivityStore.getState().frames, point)
-  }
-
   function addShapeAt(
     shape: ActivityShape,
     label: string,
@@ -1095,23 +1063,21 @@ function ActivityCanvasInner({
     if (readOnly) return
     const kind = shape === 'diamond' ? 'decision' : 'action'
     const size = activityNodeSize({ kind, shape })
-    const frame = frameAtPoint(point)
     const store = useActivityStore.getState()
-    if (frame) {
-      const x = clamp(point.x - frame.x - size.width / 2, 16, frame.width - size.width - 16)
-      const y = clamp(point.y - frame.y - size.height / 2, 56, frame.height - size.height - 10)
-      store.addNode(kind, label, frame.id, x, y, shape, termRef)
+    const absoluteX = point.x - size.width / 2
+    const absoluteY = point.y - size.height / 2
+    const drop = resolveFrameDrop({
+      frames: store.frames,
+      absoluteX,
+      absoluteY,
+      width: size.width,
+      height: size.height,
+    })
+    if (drop.kind !== 'detach') {
+      store.addNode(kind, label, drop.frameId, drop.x, drop.y, shape, termRef)
       return
     }
-    store.addNode(
-      kind,
-      label,
-      undefined,
-      point.x - size.width / 2,
-      point.y - size.height / 2,
-      shape,
-      termRef,
-    )
+    store.addNode(kind, label, undefined, absoluteX, absoluteY, shape, termRef)
   }
 
   function onShapeDragStart(event: DragEvent<HTMLButtonElement>, shape: ActivityShape) {
@@ -1138,7 +1104,16 @@ function ActivityCanvasInner({
     const rect = canvasRef.current?.getBoundingClientRect()
     if (!rect) return
     const flow = screenToFlowPosition({ x: event.clientX, y: event.clientY })
-    const frame = frameAtPoint(flow)
+    const previewShape = type === 'shape' ? lastDraggedShapeRef.current : 'rect'
+    const previewKind = previewShape === 'diamond' ? 'decision' : 'action'
+    const previewSize = activityNodeSize({ kind: previewKind, shape: previewShape })
+    const drop = resolveFrameDrop({
+      frames: useActivityStore.getState().frames,
+      absoluteX: flow.x - previewSize.width / 2,
+      absoluteY: flow.y - previewSize.height / 2,
+      width: previewSize.width,
+      height: previewSize.height,
+    })
     const next = {
       clientX: Math.round(event.clientX - rect.left),
       clientY: Math.round(event.clientY - rect.top),
@@ -1146,7 +1121,7 @@ function ActivityCanvasInner({
       flowY: flow.y,
       kind: type,
       shape: type === 'shape' ? lastDraggedShapeRef.current : undefined,
-      frameId: frame?.id,
+      frameId: drop.kind === 'detach' ? undefined : drop.frameId,
     }
     setDropPreview((previous) =>
       previous &&
@@ -1301,6 +1276,13 @@ function ActivityCanvasInner({
     )
   }
 
+  function resetAlignmentSnap(nodeId: string) {
+    snapDiffRef.current = { x: 0, y: 0 }
+    setSnapOffset(nodeId, 0, 0)
+    setGuideLinesX((previous) => (previous.length ? [] : previous))
+    setGuideLinesY((previous) => (previous.length ? [] : previous))
+  }
+
   function computeDragSnap(node: ActivityGraphNode) {
     const session = dragSessionRef.current
     if (!session) return
@@ -1323,25 +1305,38 @@ function ActivityCanvasInner({
       return
     }
     if (node.type !== 'activity' || draggingNodeIdRef.current !== node.id) return
-    const frame = session.parentFrame
-    if (!frame) return
     const stored = getNodeById(store, node.id)
     if (!stored) return
     const size = activityNodeSize(stored)
+    const sourceFrame = stored.parentId
+      ? getFrameById(store, stored.parentId)
+      : undefined
     const box: AlignBox = {
-      x: frame.x + node.position.x,
-      y: frame.y + node.position.y,
+      x: (sourceFrame?.x ?? 0) + node.position.x,
+      y: (sourceFrame?.y ?? 0) + node.position.y,
       w: node.measured?.width ?? node.width ?? size.width,
       h: node.measured?.height ?? node.height ?? size.height,
     }
-    const targetFrame = findFrameAtPoint(store.frames, {
-      x: box.x + box.w / 2,
-      y: box.y + box.h / 2,
+    const drop = resolveFrameDrop({
+      frames: store.frames,
+      parentId: stored.parentId,
+      absoluteX: box.x,
+      absoluteY: box.y,
+      width: box.w,
+      height: box.h,
     })
-    const nextTargetId = targetFrame?.id ?? null
+    const nextTargetId = drop.kind === 'detach' ? null : drop.frameId
     setDragTargetFrameId((previousId) =>
       previousId === nextTargetId ? previousId : nextTargetId,
     )
+    if (
+      !session.parentFrame ||
+      drop.kind === 'detach' ||
+      drop.frameId !== session.parentFrame.id
+    ) {
+      resetAlignmentSnap(node.id)
+      return
+    }
     applyAlignmentSnap(node.id, box, session.nodeTargets)
   }
 
@@ -1467,6 +1462,7 @@ function ActivityCanvasInner({
     computeDragSnap(node)
     const store = useActivityStore.getState()
     const frameMap = getFrameMap(store)
+    const snap = snapDiffRef.current
     const dragged = draggedNodes?.length ? draggedNodes : [node]
     const entries = new Map<
       string,
@@ -1484,44 +1480,31 @@ function ActivityCanvasInner({
       const absX = (sourceFrame?.x ?? 0) + item.position.x
       const absY = (sourceFrame?.y ?? 0) + item.position.y
       const size = activityNodeSize(stored)
-      const targetFrame = findFrameAtPoint(store.frames, {
-        x: absX + size.width / 2,
-        y: absY + size.height / 2,
+      const drop = resolveFrameDrop({
+        frames: store.frames,
+        parentId: stored.parentId,
+        absoluteX: absX + snap.x,
+        absoluteY: absY + snap.y,
+        width: size.width,
+        height: size.height,
       })
-      if (!targetFrame) {
-        entries.set(item.id, { x: absX, y: absY, parentId: null })
-        continue
-      }
-      if (targetFrame.id === stored.parentId) {
+      if (drop.kind === 'detach') {
         entries.set(item.id, {
-          x: item.position.x,
-          y: item.position.y,
-          parentId: targetFrame.id,
+          x: drop.x - snap.x,
+          y: drop.y - snap.y,
+          parentId: null,
         })
         continue
       }
-      const relativeX = absX - targetFrame.x
-      const relativeY = absY - targetFrame.y
-      const maxX = targetFrame.width - size.width - 16
-      const maxY = targetFrame.height - size.height - 10
-      const nextX =
-        maxX >= 16
-          ? clamp(relativeX, 16, maxX)
-          : Math.max(0, Math.min(relativeX, targetFrame.width - size.width))
-      const nextY =
-        maxY >= 56
-          ? clamp(relativeY, 56, maxY)
-          : Math.max(0, Math.min(relativeY, targetFrame.height - size.height))
       entries.set(item.id, {
-        x: nextX,
-        y: nextY,
-        parentId: targetFrame.id,
+        x: drop.x - snap.x,
+        y: drop.y - snap.y,
+        parentId: drop.frameId,
       })
     }
     if (!entries.size) {
       entries.set(node.id, { x: node.position.x, y: node.position.y })
     }
-    const snap = snapDiffRef.current
     const primaryId = session?.primaryId ?? node.id
     setSnapOffset(primaryId, 0, 0)
     if (snap.x !== 0 || snap.y !== 0) {
@@ -1654,12 +1637,6 @@ function ActivityCanvasInner({
     [storeNodes, selectedNodeIds],
   )
 
-  const quickAddNode = useMemo(() => {
-    if (readOnly || selectedNodeIds.size !== 1) return null
-    const [id] = selectedNodeIds
-    return id ? (getNodeById({ nodes: storeNodes }, id) ?? null) : null
-  }, [readOnly, selectedNodeIds, storeNodes])
-
   const applyPositionUpdates = useCallback(
     (updates: Array<{ id: string; x: number; y: number }>) => {
       if (!updates.length) return
@@ -1731,18 +1708,6 @@ function ActivityCanvasInner({
     const updates = computeFrameLayout(frame, store.nodes, store.edges)
     applyPositionUpdates(updates)
   }, [applyPositionUpdates, readOnly])
-
-  const addQuickNode = useCallback(
-    (sourceId: string, side: 'top' | 'right' | 'bottom' | 'left') => {
-      if (readOnly) return
-      const result = useActivityStore
-        .getState()
-        .addConnectedNode(sourceId, side)
-      if (!result) return
-      pendingSelectionRef.current = new Set([result.nodeId])
-    },
-    [readOnly],
-  )
 
   const focusOutlineNode = useCallback(
     (nodeId: string) => {
@@ -2487,43 +2452,6 @@ function ActivityCanvasInner({
           />
         )
       })() : null}
-
-      <ViewportPortal>
-        {quickAddNode ? (() => {
-          const store = useActivityStore.getState()
-          const frame = quickAddNode.parentId
-            ? getFrameById(store, quickAddNode.parentId)
-            : undefined
-          const box = nodeAbsoluteBox(quickAddNode, frame)
-          const sides = [
-            { side: 'top' as const, left: box.x + box.w / 2, top: box.y, label: '上' },
-            { side: 'right' as const, left: box.x + box.w, top: box.y + box.h / 2, label: '右' },
-            { side: 'bottom' as const, left: box.x + box.w / 2, top: box.y + box.h, label: '下' },
-            { side: 'left' as const, left: box.x, top: box.y + box.h / 2, label: '左' },
-          ]
-          return (
-            <div className="quick-add-layer">
-              {sides.map((item) => (
-                <button
-                  key={item.side}
-                  type="button"
-                  className={`quick-add-button is-${item.side}`}
-                  style={{ left: `${item.left}px`, top: `${item.top}px` }}
-                  title={`在${item.label}侧添加节点并连线`}
-                  aria-label={`在${item.label}侧添加节点并连线`}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    addQuickNode(quickAddNode.id, item.side)
-                  }}
-                >
-                  +
-                </button>
-              ))}
-            </div>
-          )
-        })() : null}
-      </ViewportPortal>
 
       {selectedActivityNodes.length >= 2 && !readOnly ? (
         <div className="flow-selection-toolbar" role="toolbar" aria-label="对齐与布局">

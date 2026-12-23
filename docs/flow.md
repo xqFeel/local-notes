@@ -60,8 +60,9 @@ termRef: { sourcePath: string; term: string; type?: string }
 - **Frame 标题**：固定在 frame 左上角外侧；双击内联编辑，Enter/失焦保存，Esc 取消；标题带 `nodrag`，不通过标题拖拽 frame。
 - **Frame 边框**：`2px dotted`，颜色加深；边框有 10px 隐形点击热区，可点击边框选中 frame；未选中 frame 内部保持鼠标穿透，方便节点/边点击。
 - **Frame 选中**：选中后边框 accent 高亮，整个 frame 非缩放区域可拖拽移动；四边和四角控制点保留缩放；边缩放线可视化缩短为居中 30px。
-- **Frame 缩放**：`NodeResizer` 支持上下左右及四角；缩放时其他 frame 按尺寸/位置偏移并保持原间距。
+- **Frame 缩放**：`NodeResizer` 支持上下左右及四角；缩放控制点为小圆点，低缩放时保持固定屏幕大小，不再出现随缩放异常放大的巨型手柄；缩放时其他 frame 按尺寸/位置偏移并保持原间距。
 - **Frame 最小间距**：`FRAME_GAP = 24`；拖动 frame 只约束当前 frame 到最近合法位置，不推动其它 frame；支持上下左右任意排列。
+- **节点归属吸附**：框外节点仅当整个节点完全进入 Frame 内才自动归属并夹到内容边距内；框内节点拖出时，若仍与 Frame 边缘相交或距 Frame 不超过 24px 则松手吸附回 Frame 内，超过该距离才脱离为顶层节点。
 - **Frame 对齐吸附**：拖动 frame 时与其它 frame 的左/中/右、上/中/下对齐线吸附并显示紫色参考线；拖拽结束按吸附位置落位。
 - **Frame 删除**：选中 frame 后 `Delete`/`Backspace` 删除；只删 frame，不删内部节点；子节点转成绝对坐标并清除 `parentId`；即使同时框选内部节点也保留内容。
 - **Frame 创建工具**：底部 Frame 按钮不是拖拽源；点击后按钮高亮、画布十字、可框选任意区域创建 frame；创建后自动恢复小手并取消高亮；新 frame 最小 380×220，并受最小间距约束。

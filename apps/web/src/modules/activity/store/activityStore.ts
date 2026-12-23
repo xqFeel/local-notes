@@ -207,11 +207,6 @@ interface ActivityState {
   ) => { frameIds: string[]; nodeIds: string[]; edgeIds: string[] }
   splitEdgeWithNode: (edgeId: string, point?: { x: number; y: number }) => string | undefined
   reorderFrames: (ids: string[]) => void
-  addConnectedNode: (
-    sourceId: string,
-    side: 'top' | 'right' | 'bottom' | 'left',
-    options?: { label?: string; kind?: ActivityNodeKind; shape?: ActivityShape },
-  ) => { nodeId: string; edgeId: string } | undefined
   createFrameFromNodes: (nodeIds: string[]) => string | undefined
   removeNodeKeepingConnections: (id: string) => void
   addEdge: (
@@ -1527,85 +1522,6 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       if (next.every((frame, index) => frame === state.frames[index])) return state
       return { frames: next, version: state.version + 1 }
     })
-  },
-
-  addConnectedNode: (sourceId, side, options = {}) => {
-    if (get().readOnly) return undefined
-    const state = get()
-    const source = state.nodes.find((node) => node.id === sourceId)
-    if (!source) return undefined
-    const kind = options.kind ?? 'action'
-    const shape = options.shape ?? defaultActivityShape(kind)
-    const sourceSize = activityNodeSize(source)
-    const newSize = activityNodeSize({ kind, shape })
-    const frameMap = new Map(state.frames.map((frame) => [frame.id, frame]))
-    const sourceFrame = source.parentId ? frameMap.get(source.parentId) : undefined
-    const absX = (sourceFrame?.x ?? 0) + source.x
-    const absY = (sourceFrame?.y ?? 0) + source.y
-    const gap = 64
-    let nextAbsX = absX
-    let nextAbsY = absY
-    if (side === 'bottom') {
-      nextAbsX = absX + (sourceSize.width - newSize.width) / 2
-      nextAbsY = absY + sourceSize.height + gap
-    } else if (side === 'top') {
-      nextAbsX = absX + (sourceSize.width - newSize.width) / 2
-      nextAbsY = absY - gap - newSize.height
-    } else if (side === 'right') {
-      nextAbsX = absX + sourceSize.width + gap
-      nextAbsY = absY + (sourceSize.height - newSize.height) / 2
-    } else {
-      nextAbsX = absX - gap - newSize.width
-      nextAbsY = absY + (sourceSize.height - newSize.height) / 2
-    }
-    let x = sourceFrame ? nextAbsX - sourceFrame.x : nextAbsX
-    let y = sourceFrame ? nextAbsY - sourceFrame.y : nextAbsY
-    if (sourceFrame) {
-      const maxX = sourceFrame.width - newSize.width - 16
-      const maxY = sourceFrame.height - newSize.height - 10
-      x = maxX >= 16 ? Math.min(Math.max(x, 16), maxX) : Math.max(0, x)
-      y = maxY >= 56 ? Math.min(Math.max(y, 56), maxY) : Math.max(0, y)
-    }
-    let sequence = state.sequence + 1
-    const nodeId = `activity-${sequence}`
-    sequence += 1
-    const edgeId = `activity-edge-${sequence}`
-    const newNode: ActivityNode = {
-      id: nodeId,
-      kind,
-      label: options.label ?? '新节点',
-      x: Math.round(x),
-      y: Math.round(y),
-      parentId: source.parentId,
-      shape,
-    }
-    const handleMap = {
-      bottom: { source: 'connect-bottom', target: 'connect-top' },
-      top: { source: 'connect-top', target: 'connect-bottom' },
-      right: { source: 'connect-right', target: 'connect-left' },
-      left: { source: 'connect-left', target: 'connect-right' },
-    } as const
-    let type: ActivityEdgeType = 'flow'
-    if (source.kind === 'decision') {
-      if (side === 'bottom') type = 'yes'
-      else if (side === 'right') type = 'no'
-    }
-    const edge: ActivityEdge = {
-      id: edgeId,
-      source: sourceId,
-      target: nodeId,
-      type,
-      label: type === 'yes' ? 'Yes' : type === 'no' ? 'No' : undefined,
-      sourceHandle: handleMap[side].source,
-      targetHandle: handleMap[side].target,
-    }
-    set({
-      nodes: [...state.nodes, newNode],
-      edges: [...state.edges, edge],
-      sequence,
-      version: state.version + 1,
-    })
-    return { nodeId, edgeId }
   },
 
   createFrameFromNodes: (nodeIds) => {
