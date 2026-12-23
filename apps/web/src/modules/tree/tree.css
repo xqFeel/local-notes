@@ -76,6 +76,8 @@
   user-select: none;
   white-space: nowrap;
   overflow: hidden;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.75rem;
   transition:
     background-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out),

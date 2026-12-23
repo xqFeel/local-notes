@@ -6,12 +6,13 @@ import {
   flowDisplayName,
   flowPathToUrl,
   isFlowFileName,
+  loadCachedDocContent,
   normalizeEntryName,
-  routePathFromParam,
 } from '@local-notes/shared'
-import { useEffect, useRef, useState } from 'react'
+import type { CachedDocContent } from '@local-notes/shared'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent, KeyboardEvent } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { confirmAction, notice } from '@/modules/feedback'
 import {
   linkedDocUrl,
@@ -34,18 +35,18 @@ import {
 } from '../store/treeDragStore'
 import type { TreeNode } from '../model/types'
 import { TreeNodeView } from '../components/TreeNodeView'
+import { useTreeRouteStore } from '../store/treeRouteStore'
 
 export interface TreeNodeContainerProps {
   node: TreeNode
   groupId?: string
   permission?: LinkedPermission
-  selectedPath: string
-  onSelect: (node: TreeNode) => void
-  onCreateFolder: (node: TreeNode) => void
-  onAddDoc: (node: TreeNode) => void
-  onAddFlow: (node: TreeNode) => void
+  onSelect: (node: TreeNode, groupId?: string) => void
+  onCreateFolder: (node: TreeNode, groupId?: string) => void
+  onAddDoc: (node: TreeNode, groupId?: string) => void
+  onAddFlow: (node: TreeNode, groupId?: string) => void
   onMoveDrop: (item: TreeDragItem, targetDir: string) => void
-  onMoveRequest: (node: TreeNode) => void
+  onMoveRequest: (node: TreeNode, groupId?: string) => void
   ancestors?: BatchDeleteEntry[]
 }
 
@@ -70,45 +71,73 @@ function isValidMoveTarget(targetDir: string, item: TreeDragItem): boolean {
   return true
 }
 
+const EMPTY_ANCESTORS: BatchDeleteEntry[] = []
+
+const PREFETCH_DELAY_MS = 180
+const PREFETCH_CONCURRENCY = 2
+const PREFETCH_MAX_BYTES = 2 * 1024 * 1024
+
+interface PrefetchJob {
+  cancelled: boolean
+  run: () => Promise<void>
+}
+
+const prefetchQueue: PrefetchJob[] = []
+let prefetchActive = 0
+
+function pumpPrefetchQueue(): void {
+  while (prefetchActive < PREFETCH_CONCURRENCY && prefetchQueue.length > 0) {
+    const job = prefetchQueue.shift()
+    if (!job || job.cancelled) continue
+    prefetchActive += 1
+    void job
+      .run()
+      .catch(() => undefined)
+      .finally(() => {
+        prefetchActive -= 1
+        pumpPrefetchQueue()
+      })
+  }
+}
+
+function enqueuePrefetch(job: PrefetchJob): void {
+  prefetchQueue.push(job)
+  pumpPrefetchQueue()
+}
+
 /** Container for a tree node: expansion, drag move, rename and delete actions. */
-export function TreeNodeContainer({
+export const TreeNodeContainer = memo(function TreeNodeContainer({
   node,
   groupId,
   permission = 'full',
-  selectedPath,
   onSelect,
   onCreateFolder,
   onAddDoc,
   onAddFlow,
   onMoveDrop,
   onMoveRequest,
-  ancestors = [],
+  ancestors = EMPTY_ANCESTORS,
 }: TreeNodeContainerProps) {
   const navigate = useNavigate()
-  const location = useLocation()
-  const params = useParams()
-  const currentPath = routePathFromParam(params['*'])
-  const routeGroupId = location.pathname.startsWith('/linked/') ? params.groupId : undefined
-  const sameGroupRoute = groupId ? routeGroupId === groupId : routeGroupId === undefined
   const refresh = useTreeStore((state) => state.refresh)
+  const selected = useTreeRouteStore((state) =>
+    node.type === 'file' && state.routeGroupId === groupId && state.currentPath === node.path,
+  )
   const flowNode = isFlowNode(node)
   const isLinked = Boolean(groupId)
   const canManage = !isLinked || permission === 'full'
   const targetKey = dragItemKey(groupId, node.path)
   const selectionKey = treeSelectionKey(groupId, node.path)
-  const batchActive = useTreeSelectionStore((state) => state.active)
-  const batchSelected = useTreeSelectionStore((state) => Boolean(state.selected[selectionKey]))
-  const batchIndeterminate = useTreeSelectionStore((state) => {
-    if (!state.active || node.type !== 'dir' || state.selected[selectionKey]) return false
-    const stack = [...(node.children ?? [])]
-    while (stack.length) {
-      const child = stack.pop()
-      if (!child) continue
-      if (state.selected[treeSelectionKey(groupId, child.path)]) return true
-      if (child.type === 'dir' && child.children?.length) stack.push(...child.children)
-    }
-    return false
+  // One primitive subscription per row: 0 inactive, 1 selected, 2 partial, 3 active-unselected.
+  const batchState = useTreeSelectionStore((state) => {
+    if (!state.active) return 0
+    if (state.selected[selectionKey]) return 1
+    if (state.partial[selectionKey]) return 2
+    return 3
   })
+  const batchActive = batchState !== 0
+  const batchSelected = batchState === 1
+  const batchIndeterminate = batchState === 2
   const dragging = useTreeDragStore((state) => {
     const item = state.dragging
     return Boolean(item && dragItemKey(item.groupId, item.path) === targetKey)
@@ -122,13 +151,29 @@ export function TreeNodeContainer({
   const [renameValue, setRenameValue] = useState('')
   const [busy, setBusy] = useState(false)
   const expandTimerRef = useRef<number | undefined>(undefined)
+  const prefetchTimerRef = useRef<number | undefined>(undefined)
+  const prefetchJobRef = useRef<PrefetchJob | null>(null)
+  const childAncestors = useMemo(
+    () => [...ancestors, { node, groupId }],
+    [ancestors, node, groupId],
+  )
 
   function clearExpandTimer() {
     window.clearTimeout(expandTimerRef.current)
     expandTimerRef.current = undefined
   }
 
+  const cancelPrefetch = useCallback(() => {
+    window.clearTimeout(prefetchTimerRef.current)
+    prefetchTimerRef.current = undefined
+    if (prefetchJobRef.current) {
+      prefetchJobRef.current.cancelled = true
+      prefetchJobRef.current = null
+    }
+  }, [])
+
   useEffect(() => () => clearExpandTimer(), [])
+  useEffect(() => () => cancelPrefetch(), [cancelPrefetch])
 
   useEffect(() => {
     if (!dropTarget) clearExpandTimer()
@@ -149,7 +194,7 @@ export function TreeNodeContainer({
       setOpen((value) => !value)
       return
     }
-    onSelect(node)
+    onSelect(node, groupId)
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -281,12 +326,22 @@ export function TreeNodeContainer({
   }
 
   function viewUrl(path: string): string {
+    const route = useTreeRouteStore.getState()
     if (isLinked && groupId) {
-      const linkedMatch = /^\/linked\/[^/]+\/(flow|doc)(?:\/|$)/.exec(location.pathname)
-      const kind = linkedMatch?.[1] ?? 'doc'
+      const kind = route.linkedKind ?? 'doc'
       return kind === 'flow' ? linkedFlowUrl(groupId, path) : linkedDocUrl(groupId, path)
     }
-    return location.pathname.startsWith('/flow') ? flowPathToUrl(path) : docPathToUrl(path)
+    return route.isFlowRoute ? flowPathToUrl(path) : docPathToUrl(path)
+  }
+
+  function currentRoute() {
+    const route = useTreeRouteStore.getState()
+    return {
+      currentPath: route.currentPath,
+      sameGroupRoute: groupId
+        ? route.routeGroupId === groupId
+        : route.routeGroupId === undefined,
+    }
   }
 
   async function refreshCurrentTree() {
@@ -339,6 +394,7 @@ export function TreeNodeContainer({
       }
       cancelRename()
       await refreshCurrentTree()
+      const { currentPath, sameGroupRoute } = currentRoute()
       if (sameGroupRoute && currentPath === node.path) {
         navigate(viewUrl(target))
       } else if (
@@ -388,6 +444,7 @@ export function TreeNodeContainer({
         )
       }
       await refreshCurrentTree()
+      const { currentPath, sameGroupRoute } = currentRoute()
       if (
         sameGroupRoute &&
         (currentPath === node.path ||
@@ -402,10 +459,50 @@ export function TreeNodeContainer({
     }
   }
 
+  const prefetch = useCallback(() => {
+    cancelPrefetch()
+    if (node.type !== 'file' || flowNode || node.is_markdown === false) return
+    if (typeof node.size === 'number' && node.size > PREFETCH_MAX_BYTES) return
+    const job: PrefetchJob = {
+      cancelled: false,
+      run: async () => {
+        if (job.cancelled) return
+        if (isLinked && groupId) {
+          await loadCachedDocContent(node.path, groupId, async () => {
+            const linked = await linkedGroupsApi.readFile(groupId, node.path)
+            if (linked.kind !== 'markdown') throw new Error('文件不是 Markdown 文档')
+            return {
+              path: linked.path,
+              content: linked.content,
+              mtime_ns: linked.mtime_ns,
+              size: linked.size,
+              hash: linked.hash,
+            }
+          })
+          return
+        }
+        await loadCachedDocContent(
+          node.path,
+          undefined,
+          () =>
+            api.get<CachedDocContent>(
+              `/files/content?path=${encodeURIComponent(node.path)}`,
+            ),
+        )
+      },
+    }
+    prefetchJobRef.current = job
+    prefetchTimerRef.current = window.setTimeout(() => {
+      prefetchTimerRef.current = undefined
+      if (job.cancelled) return
+      enqueuePrefetch(job)
+    }, PREFETCH_DELAY_MS)
+  }, [cancelPrefetch, node, flowNode, isLinked, groupId])
+
   return (
     <TreeNodeView
       node={node}
-      selected={node.type === 'file' && node.path === selectedPath}
+      selected={selected}
       open={open}
       renaming={renaming}
       renameValue={renameValue}
@@ -427,13 +524,15 @@ export function TreeNodeContainer({
       onRenameCommit={() => void commitRename()}
       onRenameCancel={cancelRename}
       onStartRename={startRename}
-      onMoveRequest={() => onMoveRequest(node)}
-      onCreateFolder={() => onCreateFolder(node)}
-      onAddDoc={() => onAddDoc(node)}
-      onAddFlow={() => onAddFlow(node)}
+      onMoveRequest={() => onMoveRequest(node, groupId)}
+      onCreateFolder={() => onCreateFolder(node, groupId)}
+      onAddDoc={() => onAddDoc(node, groupId)}
+      onAddFlow={() => onAddFlow(node, groupId)}
       onDelete={() => void deleteItem()}
       onToggleBatch={toggleBatchSelection}
       onToggleOpen={() => setOpen((value) => !value)}
+      onPrefetch={prefetch}
+      onPrefetchEnd={cancelPrefetch}
     >
       {node.type === 'dir' && open && node.children?.length
         ? node.children.map((child) => (
@@ -442,17 +541,16 @@ export function TreeNodeContainer({
               node={child}
               groupId={groupId}
               permission={permission}
-              selectedPath={selectedPath}
               onSelect={onSelect}
               onCreateFolder={onCreateFolder}
               onAddDoc={onAddDoc}
               onAddFlow={onAddFlow}
               onMoveDrop={onMoveDrop}
               onMoveRequest={onMoveRequest}
-              ancestors={[...ancestors, { node, groupId }]}
+              ancestors={childAncestors}
             />
           ))
         : null}
     </TreeNodeView>
   )
-}
+})

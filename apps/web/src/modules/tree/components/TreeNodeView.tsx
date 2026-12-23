@@ -7,7 +7,7 @@ import {
 } from '@local-notes/ui'
 import { docDisplayName } from '@local-notes/shared'
 import clsx from 'clsx'
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import type { DragEvent, KeyboardEvent, ReactNode } from 'react'
 import type { TreeNode } from '../model/types'
 
@@ -43,10 +43,12 @@ export interface TreeNodeViewProps {
   onDelete: () => void
   onToggleBatch?: () => void
   onToggleOpen?: () => void
+  onPrefetch?: () => void
+  onPrefetchEnd?: () => void
 }
 
 /** Presentational row for one file-tree entry plus its child slot. */
-export function TreeNodeView({
+export const TreeNodeView = memo(function TreeNodeView({
   node,
   selected,
   open,
@@ -78,6 +80,8 @@ export function TreeNodeView({
   onDelete,
   onToggleBatch,
   onToggleOpen,
+  onPrefetch,
+  onPrefetchEnd,
 }: TreeNodeViewProps) {
   const isFlow = node.type === 'file' && node.fileKind === 'flow'
   const isMarkdown =
@@ -112,6 +116,10 @@ export function TreeNodeView({
         aria-current={selected ? 'page' : undefined}
         draggable={dragEnabled}
         onClick={onActivate}
+        onPointerEnter={onPrefetch}
+        onPointerLeave={onPrefetchEnd}
+        onFocus={onPrefetch}
+        onBlur={onPrefetchEnd}
         onKeyDown={onKeyDown}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
@@ -223,7 +231,7 @@ export function TreeNodeView({
       ) : null}
     </li>
   )
-}
+})
 
 interface TreeNodeMenuProps {
   canMove: boolean
