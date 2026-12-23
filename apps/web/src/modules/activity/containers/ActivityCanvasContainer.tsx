@@ -859,7 +859,52 @@ function ActivityCanvasInner({
     }
     const removed: string[] = []
     const positionUpdates: Array<{ id: string; x: number; y: number }> = []
-    for (const change of changes) {
+    const session = dragSessionRef.current
+    const store = useActivityStore.getState()
+    const frameMap = session ? getFrameMap(store) : null
+    const adjustedChanges = changes.map((change) => {
+      if (
+        change.type !== 'position' ||
+        !change.position ||
+        !session ||
+        !frameMap ||
+        !session.nodeIds.has(change.id) ||
+        session.skipNodeIds.has(change.id)
+      ) {
+        return change
+      }
+      const stored = getNodeById(store, change.id)
+      if (!stored) return change
+      const sourceFrame = stored.parentId
+        ? frameMap.get(stored.parentId)
+        : undefined
+      const size = activityNodeSize(stored)
+      const rawAbsX = (sourceFrame?.x ?? 0) + change.position.x
+      const rawAbsY = (sourceFrame?.y ?? 0) + change.position.y
+      const drop = resolveFrameDrop({
+        frames: store.frames,
+        parentId: stored.parentId,
+        absoluteX: rawAbsX,
+        absoluteY: rawAbsY,
+        width: size.width,
+        height: size.height,
+      })
+      let visualAbsX = drop.x
+      let visualAbsY = drop.y
+      if (drop.kind !== 'detach') {
+        const targetFrame = frameMap.get(drop.frameId)
+        if (!targetFrame) return change
+        visualAbsX = targetFrame.x + drop.x
+        visualAbsY = targetFrame.y + drop.y
+      }
+      const nextX = visualAbsX - (sourceFrame?.x ?? 0)
+      const nextY = visualAbsY - (sourceFrame?.y ?? 0)
+      if (nextX === change.position.x && nextY === change.position.y) {
+        return change
+      }
+      return { ...change, position: { x: nextX, y: nextY } }
+    })
+    for (const change of adjustedChanges) {
       if (change.type === 'remove') removed.push(change.id)
       else if (change.type === 'position' && change.position) {
         positionUpdates.push({
@@ -869,7 +914,7 @@ function ActivityCanvasInner({
         })
       }
     }
-    setNodes((previous) => applyNodeChanges(changes, previous))
+    setNodes((previous) => applyNodeChanges(adjustedChanges, previous))
     if (removed.length) queueRemoval('node', removed)
     if (positionUpdates.length && gestureCountRef.current === 0) {
       const pending = pendingKeyboardMovesRef.current
@@ -1332,6 +1377,7 @@ function ActivityCanvasInner({
     if (
       !session.parentFrame ||
       drop.kind === 'detach' ||
+      drop.kind === 'snap-back' ||
       drop.frameId !== session.parentFrame.id
     ) {
       resetAlignmentSnap(node.id)
