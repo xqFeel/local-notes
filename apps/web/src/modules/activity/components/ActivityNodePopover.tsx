@@ -1,23 +1,28 @@
 import clsx from 'clsx'
 import { NODE_THEMES } from '../lib/nodeTheme'
+import { ACTIVITY_SHAPES, type ActivityShape } from '../store/activityStore'
 
 export interface ActivityNodePopoverProps {
   x: number
   y: number
   theme?: string
+  shape?: ActivityShape
   canManageTabs?: boolean
   onSetTheme: (theme?: string) => void
+  onSetShape?: (shape: ActivityShape) => void
   onAddTab?: () => void
   onRemoveKeepingConnections?: () => void
 }
 
-/** Presentational node popover: choose a node theme color and manage note tabs. */
+/** Presentational node popover: choose a node theme color, shape and manage note tabs. */
 export function ActivityNodePopover({
   x,
   y,
   theme,
+  shape,
   canManageTabs = false,
   onSetTheme,
+  onSetShape,
   onAddTab,
   onRemoveKeepingConnections,
 }: ActivityNodePopoverProps) {
@@ -54,6 +59,28 @@ export function ActivityNodePopover({
           <span>默认</span>
         </button>
       </div>
+      {onSetShape ? (
+        <>
+          <div className="node-popover-divider" />
+          <div className="node-popover-head">节点形状</div>
+          <div className="node-shape-grid">
+            {ACTIVITY_SHAPES.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={clsx(
+                  'node-shape-option',
+                  shape === option.value && 'active',
+                )}
+                aria-pressed={shape === option.value}
+                onClick={() => onSetShape(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : null}
       {canManageTabs && onAddTab ? (
         <>
           <div className="node-popover-divider" />

@@ -181,6 +181,7 @@ interface ActivityState {
   ) => string | undefined
   renameNode: (id: string, label: string) => void
   setNodeTheme: (id: string, theme?: string) => void
+  setNodeShape: (id: string, shape: ActivityShape) => void
   resizeNode: (id: string, next: { x?: number; y?: number; width: number; height: number }) => void
   addNodeTab: (id: string) => string | undefined
   setNodeTabContent: (nodeId: string, tabId: string, content: string) => void
@@ -924,6 +925,40 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       return {
         nodes: state.nodes.map((node) =>
           node.id === id ? { ...node, theme: theme || undefined } : node,
+        ),
+        version: state.version + 1,
+      }
+    })
+  },
+
+  setNodeShape: (id, shape) => {
+    if (get().readOnly) return
+    set((state) => {
+      const target = state.nodes.find((node) => node.id === id)
+      if (!target || (target.shape ?? defaultActivityShape(target.kind)) === shape) {
+        return state
+      }
+      let width = target.width
+      let height = target.height
+      if (typeof target.width === 'number' || typeof target.height === 'number') {
+        const current = activityNodeSize(target)
+        width = current.width
+        height = current.height
+        if (shape === 'circle') {
+          const side = Math.max(width, height, 90)
+          width = side
+          height = side
+        } else if (shape === 'diamond') {
+          width = Math.max(width, 120)
+          height = Math.max(height, 72)
+        } else {
+          width = Math.max(width, 100)
+          height = Math.max(height, 44)
+        }
+      }
+      return {
+        nodes: state.nodes.map((node) =>
+          node.id === id ? { ...node, shape, width, height } : node,
         ),
         version: state.version + 1,
       }

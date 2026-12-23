@@ -264,6 +264,37 @@
   box-shadow: 0 0 0 1px var(--border);
 }
 
+.node-shape-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.25rem;
+}
+
+.node-shape-option {
+  height: 1.75rem;
+  padding: 0 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.66rem;
+  text-align: center;
+  cursor: pointer;
+}
+
+.node-shape-option:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--text);
+}
+
+.node-shape-option.active {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
 .node-popover-divider {
   height: 1px;
   margin: 0.1rem 0;

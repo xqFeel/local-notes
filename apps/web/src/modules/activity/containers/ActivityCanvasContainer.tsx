@@ -2498,10 +2498,18 @@ function ActivityCanvasInner({
             x={nodeMenu.x}
             y={nodeMenu.y}
             theme={menuNode.theme}
+            shape={menuShape}
             canManageTabs={canManageTabs}
             onSetTheme={(theme) => {
               useActivityStore.getState().setNodeTheme(menuNode.id, theme)
             }}
+            onSetShape={
+              readOnly || menuNode.termRef
+                ? undefined
+                : (shape) => {
+                    useActivityStore.getState().setNodeShape(menuNode.id, shape)
+                  }
+            }
             onAddTab={() => {
               useActivityStore.getState().addNodeTab(menuNode.id)
               setNodeMenu(null)
