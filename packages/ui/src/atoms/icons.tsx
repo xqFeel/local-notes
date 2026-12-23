@@ -33,9 +33,9 @@ export function ChevronDownIcon(props: IconProps) {
   return (
     <IconBase {...props}>
       <path
-        d="m5 6 3 3 3-3"
+        d="m6 9 6 6 6-6"
         stroke="currentColor"
-        strokeWidth="1.4"
+        strokeWidth="1.8"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
