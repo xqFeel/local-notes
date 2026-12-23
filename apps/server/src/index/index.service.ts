@@ -16,7 +16,8 @@ import {
   replaceDocument,
   resolveAllUnresolved,
 } from './repository'
-import { ensureSchema, setMeta } from './schema'
+import { ensureSchema, getMeta, setMeta } from './schema'
+import { invalidateTreeCache } from '../vault/treeCache'
 
 interface ExistingRow {
   id: number
@@ -62,6 +63,25 @@ function withTransaction<T>(db: Db, work: () => T): T {
       // Ignore rollback failures.
     }
     throw error
+  }
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolvePromise) => setImmediate(resolvePromise))
+}
+
+const INDEX_BATCH_SIZE = 50
+
+function refreshQueryPlannerStats(db: Db, forceAnalyze = false): void {
+  try {
+    if (forceAnalyze || getMeta(db, 'stats_ready') !== '1') {
+      db.exec('ANALYZE')
+      setMeta(db, 'stats_ready', '1')
+    } else {
+      db.exec('PRAGMA optimize')
+    }
+  } catch {
+    // Query planner statistics are advisory; indexing should still succeed.
   }
 }
 
@@ -216,6 +236,7 @@ export class IndexService {
     file: string,
     rel: string,
     existing: ExistingRow | undefined,
+    onCollectionChanged?: () => void,
   ): boolean {
     const stat = statSync(file, { bigint: true })
     const mtimeNs = stat.mtimeNs
@@ -248,6 +269,7 @@ export class IndexService {
       size,
       contentHash: digest,
       vaultRoot: this.config.vault,
+      onDuplicateRemoved: onCollectionChanged,
     })
     return true
   }
@@ -297,7 +319,7 @@ export class IndexService {
           processed += 1
           if (processed % 25 === 0) {
             this.progress(undefined, processed)
-            if (pendingChanges === 0) await new Promise((resolvePromise) => setImmediate(resolvePromise))
+            await yieldToEventLoop()
           }
         }
 
@@ -312,6 +334,8 @@ export class IndexService {
         }
         throw error
       }
+      refreshQueryPlannerStats(db)
+      invalidateTreeCache()
       this.progress(files.length, files.length)
     } finally {
       db.close()
@@ -320,61 +344,93 @@ export class IndexService {
 
   private async indexPathsInternal(paths: string[]): Promise<PathChange[]> {
     const results: PathChange[] = []
+    let collectionChanged = false
     const vault = resolve(this.config.vault)
     const db = connect(this.config.indexDbPath)
     try {
       ensureSchema(db)
-      withTransaction(db, () => {
-        const items = new Map<string, { path: string; rel: string }>()
-        for (const raw of paths) {
-          const path = resolve(raw)
-          if (!isInside(vault, path)) continue
-          const relRaw = relative(vault, path)
-          if (!relRaw || isAbsolute(relRaw)) continue
-          const rel = relRaw.split(sep).join('/')
-          if (!isMarkdownName(path)) continue
-          items.set(rel, { path, rel })
-        }
+      const items = new Map<string, { path: string; rel: string }>()
+      for (const raw of paths) {
+        const path = resolve(raw)
+        if (!isInside(vault, path)) continue
+        const relRaw = relative(vault, path)
+        if (!relRaw || isAbsolute(relRaw)) continue
+        const rel = relRaw.split(sep).join('/')
+        if (!isMarkdownName(path)) continue
+        items.set(rel, { path, rel })
+      }
 
-        // Process deletions first: a moved file may arrive as add + unlink in
-        // the same batch, and indexing the new path first would see the old
-        // row's note_id as a duplicate.
-        const present: Array<{ path: string; rel: string }> = []
-        for (const item of items.values()) {
-          let isFile = false
-          try {
-            isFile = existsSync(item.path) && statSync(item.path).isFile()
-          } catch {
-            isFile = false
-          }
-          if (!isFile) {
+      // Process deletions first: a moved file may arrive as add + unlink in
+      // the same batch, and indexing the new path first would see the old
+      // row's note_id as a duplicate.
+      const deletions: Array<{ path: string; rel: string }> = []
+      const present: Array<{ path: string; rel: string }> = []
+      for (const item of items.values()) {
+        let isFile = false
+        try {
+          isFile = existsSync(item.path) && statSync(item.path).isFile()
+        } catch {
+          isFile = false
+        }
+        if (isFile) present.push(item)
+        else deletions.push(item)
+      }
+
+      if (deletions.length > 0) {
+        withTransaction(db, () => {
+          for (const item of deletions) {
             if (deleteDocument(db, item.rel)) {
               results.push({ path: item.rel, change: 'deleted' })
             }
-            continue
           }
-          present.push(item)
-        }
+        })
+      }
 
-        for (const item of present) {
-          try {
-            const row = get<ExistingRow>(
-              db,
-              'SELECT id, path, mtime_ns, size, content_hash, parse_version FROM documents WHERE path = ?',
-              [item.rel],
-            )
-            const changed = this.indexFileIfChanged(db, item.path, item.rel, row)
-            if (changed) {
-              results.push({ path: item.rel, change: row ? 'modified' : 'created' })
+      for (let offset = 0; offset < present.length; offset += INDEX_BATCH_SIZE) {
+        const batch = present.slice(offset, offset + INDEX_BATCH_SIZE)
+        withTransaction(db, () => {
+          for (const item of batch) {
+            try {
+              const row = get<ExistingRow>(
+                db,
+                'SELECT id, path, mtime_ns, size, content_hash, parse_version FROM documents WHERE path = ?',
+                [item.rel],
+              )
+              const changed = this.indexFileIfChanged(
+                db,
+                item.path,
+                item.rel,
+                row,
+                () => {
+                  collectionChanged = true
+                },
+              )
+              if (changed) {
+                results.push({ path: item.rel, change: row ? 'modified' : 'created' })
+              }
+            } catch (error) {
+              this.recordError(
+                `${item.rel}: ${error instanceof Error ? error.message : String(error)}`,
+              )
             }
-          } catch (error) {
-            this.recordError(
-              `${item.rel}: ${error instanceof Error ? error.message : String(error)}`,
-            )
           }
-        }
-        resolveAllUnresolved(db)
-      })
+        })
+        if (offset + INDEX_BATCH_SIZE < present.length) await yieldToEventLoop()
+      }
+
+      // Only a created/deleted path (including stale duplicate rows cleaned up
+      // while replacing a document) can change how unresolved links resolve.
+      const shouldResolve =
+        collectionChanged || results.some((item) => item.change !== 'modified')
+      if (shouldResolve) {
+        withTransaction(db, () => {
+          resolveAllUnresolved(db)
+        })
+      }
+      if (results.length > 0) {
+        refreshQueryPlannerStats(db)
+        invalidateTreeCache()
+      }
     } finally {
       db.close()
     }
@@ -413,7 +469,10 @@ export class IndexService {
             this.recordError(`${rel}: ${error instanceof Error ? error.message : String(error)}`)
           }
           processed += 1
-          if (processed % 25 === 0) this.progress(undefined, processed)
+          if (processed % 25 === 0) {
+            this.progress(undefined, processed)
+            await yieldToEventLoop()
+          }
         }
         resolveAllUnresolved(db)
         setMeta(db, 'last_full_scan_at', nowIso())
@@ -426,6 +485,7 @@ export class IndexService {
         }
         throw error
       }
+      refreshQueryPlannerStats(db, true)
       this.progress(files.length, files.length)
       db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
     } finally {
@@ -437,6 +497,7 @@ export class IndexService {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         renameSync(tempPath, this.config.indexDbPath)
+        invalidateTreeCache()
         return
       } catch (error) {
         lastError = error

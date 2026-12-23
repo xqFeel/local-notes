@@ -16,6 +16,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs'
+import { readdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,6 +35,7 @@ import {
 import { NOTE_ID_RE } from '../vault/notes'
 import { atomicWriteText } from '../vault/writer'
 import { splitFrontmatter } from '../vault/parser'
+import { invalidateTreeCache } from '../vault/treeCache'
 
 export const MAX_COPY_BYTES = 50 * 1024 * 1024
 const LARGE_FILE_COUNT = 2000
@@ -369,12 +371,20 @@ function replaceNoteIdInContent(content: string, newId: string): string {
   return `${open}${replaced}${close}${body}`
 }
 
-function collectExistingNoteIds(vault: string, ignored: Set<string>): Set<string> {
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolvePromise) => setImmediate(resolvePromise))
+}
+
+/**
+ * Read note IDs straight from Vault Markdown files. This intentionally does
+ * not rely on the SQLite index, which may still be scanning (or disabled).
+ */
+async function collectExistingNoteIds(vault: string, ignored: Set<string>): Promise<Set<string>> {
   const ids = new Set<string>()
-  const walk = (directory: string): void => {
+  const walk = async (directory: string): Promise<void> => {
     let entries
     try {
-      entries = readdirSync(directory, { withFileTypes: true })
+      entries = await readdir(directory, { withFileTypes: true })
     } catch {
       return
     }
@@ -383,10 +393,10 @@ function collectExistingNoteIds(vault: string, ignored: Set<string>): Set<string
       const abs = join(directory, entry.name)
       if (entry.isDirectory()) {
         if (ignored.has(entry.name) || entry.name === 'assets') continue
-        walk(abs)
+        await walk(abs)
       } else if (entry.isFile() && isMarkdownName(entry.name)) {
         try {
-          const text = readFileSync(abs, 'utf8')
+          const text = await readFile(abs, 'utf8')
           const { metadata } = splitFrontmatter(text)
           const raw = metadata.note_id
           if (raw !== undefined && raw !== null) {
@@ -399,12 +409,8 @@ function collectExistingNoteIds(vault: string, ignored: Set<string>): Set<string
       }
     }
   }
-  walk(vault)
+  await walk(vault)
   return ids
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
 }
 
 function runExecutable(file: string, args: string[], timeout = 300_000): Promise<string> {
@@ -868,7 +874,7 @@ public static class LocalNotesFolderPicker {
           written += result
         }
         task.copiedBytes += bytesRead
-        await sleep(0)
+        await yieldToEventLoop()
       }
     } finally {
       if (srcFd !== null) {
@@ -898,19 +904,26 @@ public static class LocalNotesFolderPicker {
         this.checkCancelled(task)
         mkdirSync(join(tempDir, ...dir.split('/')), { recursive: true })
       }
+      let sinceYield = 0
+      let lastYieldAt = Date.now()
       for (const file of walk.files) {
         this.checkCancelled(task)
         task.currentPath = file.rel
         const destination = join(tempDir, ...file.rel.split('/'))
         await this.copyOneFile(task, file.abs, destination, file.size)
         task.copiedFiles += 1
-        await sleep(0)
+        sinceYield += 1
+        if (sinceYield >= 25 || Date.now() - lastYieldAt >= 8) {
+          await yieldToEventLoop()
+          sinceYield = 0
+          lastYieldAt = Date.now()
+        }
       }
       this.checkCancelled(task)
       task.currentPath = ''
       task.state = 'finalizing'
 
-      const duplicates = this.fixDuplicateNoteIds(walk, tempDir)
+      const duplicates = await this.fixDuplicateNoteIds(walk, tempDir)
       task.duplicateNoteIds = duplicates
       this.checkCancelled(task)
 
@@ -919,6 +932,7 @@ public static class LocalNotesFolderPicker {
         throw new Error(`目标目录已存在：${task.targetName}`)
       }
       renameSync(tempDir, task.targetPath)
+      invalidateTreeCache()
       task.moved = true
 
       task.state = 'indexing'
@@ -968,8 +982,8 @@ public static class LocalNotesFolderPicker {
     }
   }
 
-  private fixDuplicateNoteIds(walk: WalkResult, tempDir: string): number {
-    const existing = collectExistingNoteIds(
+  private async fixDuplicateNoteIds(walk: WalkResult, tempDir: string): Promise<number> {
+    const existing = await collectExistingNoteIds(
       resolve(this.config.vault),
       new Set([...this.config.ignoreDirs, '.notes']),
     )

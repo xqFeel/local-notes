@@ -14,6 +14,7 @@ import {
 } from 'node:fs'
 import { dirname, extname, join, resolve } from 'node:path'
 import { isInside } from './paths'
+import { invalidateTreeCache } from './treeCache'
 
 export const ALLOWED_IMAGE_SUFFIXES = new Set([
   '.png',
@@ -58,6 +59,7 @@ export function atomicWriteBytes(path: string, data: Buffer): void {
     closeSync(fd)
     fd = null
     renameSync(tmp, path)
+    invalidateTreeCache()
   } finally {
     if (fd !== null) {
       try {

@@ -35,7 +35,7 @@ function cleanTarget(raw: string): string {
 }
 
 function deleteChildren(db: Db, docId: number): void {
-  run(db, 'DELETE FROM docs_fts WHERE doc_id = ?', [docId])
+  run(db, 'DELETE FROM docs_fts WHERE rowid = ?', [docId])
   run(db, 'DELETE FROM links WHERE source_doc_id = ?', [docId])
   run(db, 'DELETE FROM doc_tags WHERE doc_id = ?', [docId])
 }
@@ -43,7 +43,13 @@ function deleteChildren(db: Db, docId: number): void {
 export function replaceDocument(
   db: Db,
   parsed: ParsedMarkdown,
-  options: { mtimeNs: number; size: number; contentHash: string; vaultRoot?: string },
+  options: {
+    mtimeNs: number
+    size: number
+    contentHash: string
+    vaultRoot?: string
+    onDuplicateRemoved?: (path: string) => void
+  },
 ): number {
   const path = parsed.path
   const stemNorm = casefold(parsed.stem)
@@ -66,6 +72,7 @@ export function replaceDocument(
         !existsSync(join(options.vaultRoot, ...duplicate.path.split('/')))
       if (stale) {
         deleteDocument(db, duplicate.path)
+        options.onDuplicateRemoved?.(duplicate.path)
       } else {
         warnings.push({
           code: 'duplicate_note_id',
@@ -156,8 +163,8 @@ export function replaceDocument(
     }
   }
 
-  run(db, 'DELETE FROM docs_fts WHERE doc_id = ?', [docId])
-  run(db, 'INSERT INTO docs_fts(doc_id, title, body) VALUES (?, ?, ?)', [
+  run(db, 'DELETE FROM docs_fts WHERE rowid = ?', [docId])
+  run(db, 'INSERT INTO docs_fts(rowid, title, body) VALUES (?, ?, ?)', [
     docId,
     parsed.title,
     parsed.body_text,
@@ -251,9 +258,14 @@ export function resolveOutgoingLinks(db: Db, docId: number, sourcePath: string):
 }
 
 export function resolveAllUnresolved(db: Db): number {
-  const rows = all<{ id: number; target_raw: string; source_path: string }>(
+  const rows = all<{
+    id: number
+    target_raw: string
+    source_path: string
+    candidates: string | null
+  }>(
     db,
-    `SELECT l.id, l.target_raw, d.path AS source_path
+    `SELECT l.id, l.target_raw, l.candidates, d.path AS source_path
        FROM links l
        JOIN documents d ON d.id = l.source_doc_id
       WHERE l.resolved = 0`,
@@ -261,15 +273,12 @@ export function resolveAllUnresolved(db: Db): number {
   let changed = 0
   for (const row of rows) {
     const { targetId, candidates, resolved } = resolveTarget(db, row.source_path, row.target_raw)
+    const candidatesJson = candidates.length > 1 ? JSON.stringify(candidates) : null
+    if (resolved === 0 && targetId === null && candidatesJson === row.candidates) continue
     run(
       db,
       `UPDATE links SET target_doc_id = ?, resolved = ?, candidates = ? WHERE id = ?`,
-      [
-        targetId,
-        resolved,
-        candidates.length > 1 ? JSON.stringify(candidates) : null,
-        Number(row.id),
-      ],
+      [targetId, resolved, candidatesJson, Number(row.id)],
     )
     changed += 1
   }
@@ -325,11 +334,11 @@ export function searchDocuments(
                               WHEN d.path LIKE ? THEN 2 ELSE 3 END`
     const sql = `
       SELECT d.id, d.title, d.path, d.note_id,
-             snippet(docs_fts, 2, '<em>', '</em>', '…', 12) AS snippet,
+             snippet(docs_fts, 1, '<em>', '</em>', '…', 12) AS snippet,
              bm25(docs_fts) AS rank,
              ${titleRank} AS title_rank
         FROM docs_fts
-        JOIN documents d ON d.id = docs_fts.doc_id
+        JOIN documents d ON d.id = docs_fts.rowid
         ${joins}
         ${match}
        ORDER BY title_rank, rank
@@ -346,7 +355,7 @@ export function searchDocuments(
       const countSql = `
         SELECT COUNT(*) AS total
           FROM docs_fts
-          JOIN documents d ON d.id = docs_fts.doc_id
+          JOIN documents d ON d.id = docs_fts.rowid
           ${joins}
           ${match}`
       const countRow = get<{ total: number }>(db, countSql, [ftsQuery, ...filterParams])

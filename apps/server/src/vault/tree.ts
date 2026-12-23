@@ -9,6 +9,7 @@ import {
   PathError,
   resolveInRoot,
 } from './paths'
+import { getCachedTree, setCachedTree } from './treeCache'
 
 const ALWAYS_IGNORED = new Set(['.notes', 'assets'])
 
@@ -81,9 +82,15 @@ export function buildTree(
 ): Record<string, unknown> {
   const root = resolve(config.vault)
   const ignored = new Set([...config.ignoreDirs, ...ALWAYS_IGNORED])
+  const scopeKey = `${root}\u0000${[...ignored].sort().join(',')}`
 
   if (relativePath === undefined || relativePath === null) {
-    return { root: '', nodes: scanDir(root, root, ignored, true) }
+    const cacheKey = `${scopeKey}\u0000full`
+    const cached = getCachedTree(cacheKey)
+    if (cached) return cached
+    const result = { root: '', nodes: scanDir(root, root, ignored, true) }
+    setCachedTree(cacheKey, result)
+    return result
   }
 
   let rel: string
@@ -113,5 +120,10 @@ export function buildTree(
   if (!stat.isDirectory()) {
     throw new ApiError(400, 'BAD_REQUEST', 'path is not a directory')
   }
-  return { path: rel, nodes: scanDir(directory, root, ignored, false) }
+  const cacheKey = `${scopeKey}\u0000dir:${rel}`
+  const cached = getCachedTree(cacheKey)
+  if (cached) return cached
+  const result = { path: rel, nodes: scanDir(directory, root, ignored, false) }
+  setCachedTree(cacheKey, result)
+  return result
 }

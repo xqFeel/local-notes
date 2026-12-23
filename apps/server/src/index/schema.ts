@@ -1,6 +1,6 @@
 import { all, get, run, type Db, type SqlParam } from './db'
 
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 
 CREATE INDEX IF NOT EXISTS idx_documents_stem_norm ON documents(stem_norm);
-CREATE INDEX IF NOT EXISTS idx_documents_path      ON documents(path);
+CREATE INDEX IF NOT EXISTS idx_documents_path_nocase ON documents(path COLLATE NOCASE);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_note_id
   ON documents(note_id) WHERE note_id IS NOT NULL;
 
@@ -47,6 +47,8 @@ CREATE INDEX IF NOT EXISTS idx_links_source      ON links(source_doc_id);
 CREATE INDEX IF NOT EXISTS idx_links_target      ON links(target_doc_id);
 CREATE INDEX IF NOT EXISTS idx_links_target_norm ON links(target_norm);
 CREATE INDEX IF NOT EXISTS idx_links_unresolved  ON links(resolved, target_norm);
+CREATE INDEX IF NOT EXISTS idx_links_resolved_source ON links(resolved, source_doc_id);
+CREATE INDEX IF NOT EXISTS idx_links_resolved_target ON links(resolved, target_doc_id);
 
 CREATE TABLE IF NOT EXISTS tags (
   id        INTEGER PRIMARY KEY,
@@ -69,7 +71,6 @@ function createFts(db: Db): void {
   try {
     db.exec(`
       CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(
-        doc_id UNINDEXED,
         title,
         body,
         tokenize = 'trigram'
@@ -78,7 +79,6 @@ function createFts(db: Db): void {
   } catch {
     db.exec(`
       CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(
-        doc_id UNINDEXED,
         title,
         body,
         tokenize = 'unicode61'

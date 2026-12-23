@@ -66,39 +66,60 @@ export function referencedAssets(notePath: string, content: string, root?: strin
   return found
 }
 
-export function assetUsedElsewhere(root: string, assetPath: string): boolean {
-  const name = assetPath.split(/[\\/]/).pop() ?? ''
+/** Read every Markdown file once and return which of the given asset names are still referenced. */
+function collectUsedAssetNames(root: string, names: Set<string>): Set<string> {
+  const used = new Set<string>()
+  if (names.size === 0) return used
   const ignored = new Set(['.notes', 'node_modules', '.git', 'assets'])
-  const walk = (directory: string): boolean => {
+  const walk = (directory: string): void => {
+    if (used.size === names.size) return
     let entries
     try {
       entries = readdirSync(directory, { withFileTypes: true })
     } catch {
-      return false
+      return
     }
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue
       const full = join(directory, entry.name)
       if (entry.isDirectory()) {
         if (ignored.has(entry.name)) continue
-        if (walk(full)) return true
+        walk(full)
+        if (used.size === names.size) return
       } else if (entry.isFile() && isMarkdownName(entry.name)) {
+        let text: string
         try {
-          if (readFileSync(full, 'utf8').includes(name)) return true
+          text = readFileSync(full, 'utf8')
         } catch {
-          // Ignore unreadable files.
+          continue
+        }
+        for (const name of names) {
+          if (!used.has(name) && text.includes(name)) {
+            used.add(name)
+            if (used.size === names.size) return
+          }
         }
       }
     }
-    return false
   }
-  return walk(resolve(root))
+  walk(resolve(root))
+  return used
+}
+
+export function assetUsedElsewhere(root: string, assetPath: string): boolean {
+  const name = assetPath.split(/[\\/]/).pop() ?? ''
+  return collectUsedAssetNames(root, new Set([name])).has(name)
 }
 
 export function cleanupNoteAssets(root: string, notePath: string, content: string): void {
   const rootReal = realExisting(root) ?? resolve(root)
-  for (const asset of referencedAssets(notePath, content, rootReal)) {
-    if (!existsSync(asset) || assetUsedElsewhere(rootReal, asset)) continue
+  const assets = referencedAssets(notePath, content, rootReal).filter((asset) =>
+    existsSync(asset),
+  )
+  const names = new Set(assets.map((asset) => asset.split(/[\\/]/).pop() ?? ''))
+  const used = collectUsedAssetNames(rootReal, names)
+  for (const asset of assets) {
+    if (used.has(asset.split(/[\\/]/).pop() ?? '')) continue
     try {
       const check = realExisting(asset)
       if (!check || !isInside(rootReal, check)) continue

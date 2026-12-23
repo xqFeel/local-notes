@@ -98,17 +98,23 @@ export class AppContext {
   }
 
   broadcastChanges(changes: PathChange[], skipSelfWrites: boolean): void {
-    let visible = false
+    const visible: PathChange[] = []
     const vault = resolve(this.config.vault)
     for (const change of changes) {
       if (skipSelfWrites) {
         const target = resolve(vault, ...change.path.split('/'))
         if (isSelfWrite(change.path, target)) continue
       }
-      visible = true
-      this.realtime.publish({ type: 'file.changed', ...change })
+      visible.push(change)
     }
-    if (visible) this.realtime.publish({ type: 'graph.invalidated' })
+    if (visible.length === 0) return
+    if (visible.length === 1) {
+      this.realtime.publish({ type: 'file.changed', ...visible[0] })
+    } else {
+      // Batch imports and bulk external syncs into one event per burst.
+      this.realtime.publish({ type: 'files.changed', changes: visible })
+    }
+    this.realtime.publish({ type: 'graph.invalidated' })
   }
 
   start(server: Server): void {

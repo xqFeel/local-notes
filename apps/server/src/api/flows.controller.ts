@@ -26,6 +26,7 @@ import {
   readText,
   sha256Bytes,
 } from '../vault/writer'
+import { invalidateTreeCache } from '../vault/treeCache'
 import {
   bodyRecord,
   errorMessage,
@@ -139,6 +140,7 @@ export class FlowsController {
     } catch (error) {
       throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
     }
+    invalidateTreeCache()
     return { from: source.rel, to: target.rel }
   }
 
@@ -156,6 +158,7 @@ export class FlowsController {
     } catch (error) {
       throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
     }
+    invalidateTreeCache()
   }
 
   // ---- flow templates ------------------------------------------------

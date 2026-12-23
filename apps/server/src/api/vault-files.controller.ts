@@ -48,6 +48,7 @@ import {
   sha256Bytes,
 } from '../vault/writer'
 import { buildTree } from '../vault/tree'
+import { invalidateTreeCache } from '../vault/treeCache'
 import {
   bodyRecord,
   errorMessage,
@@ -56,14 +57,19 @@ import {
   vaultMarkdownTarget,
 } from './helpers'
 
-function filePayload(rel: string, target: string, text: string): Record<string, unknown> {
+function filePayload(
+  rel: string,
+  target: string,
+  text: string,
+  hash?: string,
+): Record<string, unknown> {
   const data = Buffer.from(text, 'utf8')
   return {
     path: rel,
     content: text,
     mtime_ns: Number(statSync(target, { bigint: true }).mtimeNs),
     size: data.length,
-    hash: sha256Bytes(data),
+    hash: hash ?? sha256Bytes(data),
   }
 }
 
@@ -103,6 +109,7 @@ export class VaultFilesController {
       }
       throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
     }
+    invalidateTreeCache()
     return { path: rel }
   }
 
@@ -128,6 +135,7 @@ export class VaultFilesController {
     } catch (error) {
       throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
     }
+    invalidateTreeCache()
     return { from: source.rel, to: target.rel }
   }
 
@@ -143,6 +151,7 @@ export class VaultFilesController {
       } catch (error) {
         throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
       }
+      invalidateTreeCache()
       return
     }
     const entries = readdirSync(target)
@@ -156,6 +165,7 @@ export class VaultFilesController {
     } catch (error) {
       throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
     }
+    invalidateTreeCache()
   }
 
   private requireFolder(rel: string, target: string): void {
@@ -206,17 +216,18 @@ export class VaultFilesController {
     } catch {
       currentRaw = null
     }
+    const currentHash = currentRaw ? sha256Bytes(currentRaw) : null
     if (baseHash) {
-      if (!currentRaw || sha256Bytes(currentRaw) !== baseHash) {
+      if (!currentRaw || currentHash !== baseHash) {
         throw new ApiError(409, 'CONFLICT', 'file changed on disk since it was opened')
       }
-      if (sha256Bytes(currentRaw) === newHash) return filePayload(rel, target, content)
-    } else if (currentRaw && sha256Bytes(currentRaw) === newHash) {
-      return filePayload(rel, target, content)
+      if (currentHash === newHash) return filePayload(rel, target, content, newHash)
+    } else if (currentHash === newHash) {
+      return filePayload(rel, target, content, newHash)
     }
     atomicWriteText(target, content)
     rememberSelfWrite(rel, newHash)
-    return filePayload(rel, target, content)
+    return filePayload(rel, target, content, newHash)
   }
 
   @Post('files')
@@ -248,6 +259,7 @@ export class VaultFilesController {
     } catch (error) {
       throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
     }
+    invalidateTreeCache()
     let changes: PathChange[] = []
     try {
       changes = await ctx().indexService.indexPaths([source.target, target.target])
@@ -271,6 +283,7 @@ export class VaultFilesController {
       content = ''
     }
     unlinkSync(target)
+    invalidateTreeCache()
     cleanupNoteAssets(ctx().config.vault, target, content)
     let changes: PathChange[] = []
     try {

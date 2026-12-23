@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
+  opendirSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -72,6 +73,12 @@ function pathKey(value: string): string {
 
 export class LinkedGroupsService {
   private readonly config: AppConfig
+  private storeCache: {
+    path: string
+    mtimeMs: number
+    size: number
+    groups: LinkedGroup[]
+  } | null = null
 
   constructor(config: AppConfig) {
     this.config = config
@@ -81,15 +88,7 @@ export class LinkedGroupsService {
     return join(this.config.vault, '.notes', 'linked-groups.json')
   }
 
-  private load(): LinkedGroup[] {
-    const path = this.storePath()
-    if (!existsSync(path)) return []
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(readFileSync(path, 'utf8'))
-    } catch {
-      return []
-    }
+  private parseGroups(parsed: unknown): LinkedGroup[] {
     const raw = Array.isArray(parsed)
       ? parsed
       : parsed && typeof parsed === 'object' && Array.isArray((parsed as { groups?: unknown }).groups)
@@ -113,9 +112,51 @@ export class LinkedGroupsService {
     return groups
   }
 
+  private load(): LinkedGroup[] {
+    const path = this.storePath()
+    let stat
+    try {
+      stat = statSync(path)
+    } catch {
+      this.storeCache = null
+      return []
+    }
+    const cached = this.storeCache
+    if (
+      cached &&
+      cached.path === path &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size
+    ) {
+      return cached.groups.map((group) => ({ ...group }))
+    }
+    let groups: LinkedGroup[]
+    try {
+      groups = this.parseGroups(JSON.parse(readFileSync(path, 'utf8')))
+    } catch {
+      // Do not cache transient read/parse failures; retry on the next call.
+      this.storeCache = null
+      return []
+    }
+    this.storeCache = { path, mtimeMs: stat.mtimeMs, size: stat.size, groups }
+    return groups.map((group) => ({ ...group }))
+  }
+
   private save(groups: LinkedGroup[]): void {
     const file: LinkedStoreFile = { version: 1, groups }
-    atomicWriteText(this.storePath(), JSON.stringify(file, null, 2) + '\n')
+    const path = this.storePath()
+    atomicWriteText(path, JSON.stringify(file, null, 2) + '\n')
+    try {
+      const stat = statSync(path)
+      this.storeCache = {
+        path,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        groups: groups.map((group) => ({ ...group })),
+      }
+    } catch {
+      this.storeCache = null
+    }
   }
 
   private statusOf(group: LinkedGroup): 'ok' | 'missing' | 'unreadable' {
@@ -126,7 +167,10 @@ export class LinkedGroupsService {
       return 'missing'
     }
     try {
-      readdirSync(group.path)
+      // Open the directory handle without enumerating every entry: this still
+      // performs a real readability check on Windows and POSIX.
+      const dir = opendirSync(group.path)
+      dir.closeSync()
       return 'ok'
     } catch {
       return 'unreadable'
@@ -381,7 +425,12 @@ export class LinkedGroupsService {
     return resolved
   }
 
-  private markdownPayload(rel: string, target: string, content: string): Record<string, unknown> {
+  private markdownPayload(
+    rel: string,
+    target: string,
+    content: string,
+    hash?: string,
+  ): Record<string, unknown> {
     const data = Buffer.from(content, 'utf8')
     return {
       kind: 'markdown',
@@ -389,7 +438,7 @@ export class LinkedGroupsService {
       content,
       mtime_ns: Number(statSync(target, { bigint: true }).mtimeNs),
       size: data.length,
-      hash: sha256Bytes(data),
+      hash: hash ?? sha256Bytes(data),
     }
   }
 
@@ -397,13 +446,14 @@ export class LinkedGroupsService {
     rel: string,
     target: string,
     flow: Record<string, unknown>,
+    hash?: string,
   ): Record<string, unknown> {
     const text = JSON.stringify(flow, null, 2) + '\n'
     return {
       kind: 'flow',
       path: rel,
       flow,
-      hash: sha256Bytes(Buffer.from(text, 'utf8')),
+      hash: hash ?? sha256Bytes(Buffer.from(text, 'utf8')),
       mtime_ns: Number(statSync(target, { bigint: true }).mtimeNs),
     }
   }
@@ -484,11 +534,11 @@ export class LinkedGroupsService {
         throw new ApiError(409, 'CONFLICT', 'flow changed on disk since it was opened')
       }
       if (!baseHash && currentHash === newHash) {
-        return this.flowPayload(rel, target, flow)
+        return this.flowPayload(rel, target, flow, newHash)
       }
       atomicWriteText(target, text)
       rememberSelfWrite(`${id}:${rel}`, newHash)
-      return this.flowPayload(rel, target, flow)
+      return this.flowPayload(rel, target, flow, newHash)
     }
 
     if (typeof body.content !== 'string') {
@@ -503,19 +553,20 @@ export class LinkedGroupsService {
     } catch {
       currentRaw = null
     }
+    const currentHash = currentRaw ? sha256Bytes(currentRaw) : null
     if (baseHash) {
-      if (currentRaw === null || sha256Bytes(currentRaw) !== baseHash) {
+      if (currentRaw === null || currentHash !== baseHash) {
         throw new ApiError(409, 'CONFLICT', 'file changed on disk since it was opened')
       }
-      if (sha256Bytes(currentRaw) === newHash) {
-        return this.markdownPayload(rel, target, content)
+      if (currentHash === newHash) {
+        return this.markdownPayload(rel, target, content, newHash)
       }
-    } else if (currentRaw && sha256Bytes(currentRaw) === newHash) {
-      return this.markdownPayload(rel, target, content)
+    } else if (currentHash === newHash) {
+      return this.markdownPayload(rel, target, content, newHash)
     }
     atomicWriteText(target, content)
     rememberSelfWrite(`${id}:${rel}`, newHash)
-    return this.markdownPayload(rel, target, content)
+    return this.markdownPayload(rel, target, content, newHash)
   }
 
   createFile(id: string, body: Record<string, unknown>): Record<string, unknown> {
