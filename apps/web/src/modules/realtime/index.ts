@@ -1,2 +1,2 @@
 export { useEventsStore } from './store/eventsStore'
-export type { ServerEvent } from './store/eventsStore'
+export type { FileChange, ServerEvent } from './store/eventsStore'

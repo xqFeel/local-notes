@@ -27,7 +27,6 @@ function flatten(nodes: TreeNode[]): TreeNode[] {
 export function DashboardContainer() {
   const navigate = useNavigate()
   const version = useEventsStore((state) => state.version)
-  const treeLoaded = useTreeStore((state) => state.loaded)
   const loadTree = useTreeStore((state) => state.load)
 
   const [stats, setStats] = useState<DashboardStats | null>(null)
@@ -43,38 +42,83 @@ export function DashboardContainer() {
   const [inspectionLoading, setInspectionLoading] = useState(false)
   const [inspectionError, setInspectionError] = useState('')
   const inspectTokenRef = useRef(0)
+  const loadTokenRef = useRef(0)
+  const abortRef = useRef<AbortController | null>(null)
+  const hasLoadedRef = useRef(false)
+  const vaultLoadedRef = useRef(false)
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    const [statsResult, tagsResult, vaultResult] = await Promise.allSettled([
-      api.get<DashboardStats>('/stats'),
-      api.get<{ items: DashboardTag[] }>('/tags'),
-      api.get<{ path?: string; default_path?: string }>('/vault'),
-    ])
-    if (statsResult.status === 'fulfilled') setStats(statsResult.value)
-    else setStats(null)
-    if (tagsResult.status === 'fulfilled') setTags(tagsResult.value.items.slice(0, 10))
-    else setTags([])
-    if (vaultResult.status === 'fulfilled') {
-      setDefaultVaultPath(vaultResult.value.default_path ?? '')
-      setCurrentVaultPath(vaultResult.value.path ?? '')
-    }
+  const load = useCallback(
+    async (options: { background?: boolean } = {}) => {
+      const background = Boolean(options.background) && hasLoadedRef.current
+      const token = ++loadTokenRef.current
+      abortRef.current?.abort()
+      const controller = new AbortController()
+      abortRef.current = controller
+      if (!background) setLoading(true)
+      const statsRequest = api.get<DashboardStats>('/stats', {
+        signal: controller.signal,
+      })
+      const tagsRequest = api.get<{ items: DashboardTag[] }>('/tags', {
+        signal: controller.signal,
+      })
+      const vaultRequest = vaultLoadedRef.current
+        ? Promise.resolve(null)
+        : api.get<{ path?: string; default_path?: string }>('/vault', {
+            signal: controller.signal,
+          })
+      const [statsResult, tagsResult, vaultResult] = await Promise.allSettled([
+        statsRequest,
+        tagsRequest,
+        vaultRequest,
+      ])
+      if (token !== loadTokenRef.current) return
+      if (statsResult.status === 'fulfilled') setStats(statsResult.value)
+      else if (!background) setStats(null)
+      if (tagsResult.status === 'fulfilled') {
+        setTags(tagsResult.value.items.slice(0, 10))
+      } else if (!background) {
+        setTags([])
+      }
+      if (vaultResult.status === 'fulfilled' && vaultResult.value) {
+        setDefaultVaultPath(vaultResult.value.default_path ?? '')
+        setCurrentVaultPath(vaultResult.value.path ?? '')
+        vaultLoadedRef.current = true
+      }
 
-    if (!treeLoaded) await loadTree()
-    const nodes = useTreeStore.getState().nodes
-    setRecent(
-      flatten(nodes)
-        .filter((node) => node.type === 'file' && node.is_markdown !== false)
-        .sort((left, right) => (right.mtime_ns ?? 0) - (left.mtime_ns ?? 0))
-        .slice(0, 6),
-    )
-    setLoading(false)
-  }, [treeLoaded, loadTree])
+      if (!useTreeStore.getState().loaded) await loadTree()
+      if (token !== loadTokenRef.current) return
+      const nodes = useTreeStore.getState().nodes
+      setRecent(
+        flatten(nodes)
+          .filter((node) => node.type === 'file' && node.is_markdown !== false)
+          .sort((left, right) => (right.mtime_ns ?? 0) - (left.mtime_ns ?? 0))
+          .slice(0, 6),
+      )
+      hasLoadedRef.current = true
+      setLoading(false)
+    },
+    [loadTree],
+  )
 
   useEffect(() => {
     void load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version])
+    return () => {
+      loadTokenRef.current += 1
+      abortRef.current?.abort()
+    }
+  }, [load])
+
+  const skipVersionRef = useRef(true)
+  useEffect(() => {
+    if (skipVersionRef.current) {
+      skipVersionRef.current = false
+      return
+    }
+    const timer = window.setTimeout(() => {
+      void load({ background: true })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [version, load])
 
   function openDocument(path: string) {
     navigate(docPathToUrl(path))

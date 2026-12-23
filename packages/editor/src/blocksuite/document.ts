@@ -3,7 +3,8 @@ import {
   ViewExtensionManager,
 } from '@blocksuite/affine-ext-loader'
 import { getInternalStoreExtensions } from '@blocksuite/affine/extensions/store'
-import { getInternalViewExtensions } from '@blocksuite/affine/extensions/view'
+import { getBaseViewExtensions } from './view-extensions'
+import { LatexInlinePlaceholderViewExtension } from './latex-inline-placeholder'
 import { ReferenceNodeConfigExtension } from '@blocksuite/affine-inline-reference'
 import { MarkdownAdapter } from '@blocksuite/affine-shared/adapters'
 import { DocModeExtension, EditorSettingExtension } from '@blocksuite/affine-shared/services'
@@ -52,10 +53,54 @@ export interface DocumentSession {
   dispose: () => void
 }
 
-let storeManager: StoreExtensionManager | null = null
-let viewManager: ViewExtensionManager | null = null
+/** Bind the reference index to the document being attached (used on cached-session reuse). */
+export function setDocumentReferenceIndex(references: DocRef[], notePath = ''): void {
+  setReferenceIndex(references, notePath)
+}
 
-function managers() {
+let storeManager: StoreExtensionManager | null = null
+const viewManagers = new Map<string, ViewExtensionManager>()
+
+const EXCLUDED_VIEW_EXTENSIONS = new Set([
+  'affine-surface-ref-block',
+  'affine-frame-block',
+  'affine-brush-gfx',
+  'affine-connector-gfx',
+  'affine-group-gfx',
+  'affine-link-gfx',
+  'affine-mindmap-gfx',
+  'affine-note-gfx',
+  'affine-pointer-gfx',
+  'affine-shape-gfx',
+  'affine-template-view',
+  'affine-text-gfx',
+  'affine-edgeless-auto-connect-widget',
+  'affine-edgeless-dragging-area-widget',
+  'affine-edgeless-selected-rect-widget',
+  'affine-edgeless-toolbar-widget',
+  'affine-edgeless-zoom-toolbar-widget',
+])
+
+type ViewProvider = typeof import('@blocksuite/affine-ext-loader').ViewExtensionProvider
+
+function createViewManager(
+  extraBlockProviders: ViewProvider[] = [],
+  extraInlineProviders: ViewProvider[] = [],
+) {
+  const providers = [
+    ...getBaseViewExtensions(extraBlockProviders, extraInlineProviders),
+    MermaidPreviewProvider,
+    HtmlPreviewProvider,
+  ].filter((Provider) => !EXCLUDED_VIEW_EXTENSIONS.has(new Provider().name))
+  const manager = new ViewExtensionManager(providers)
+  manager.configure(LinkedDocViewExtension, {
+    triggerKeys: ['@'],
+    getMenus: localDocMenus,
+  })
+  return manager
+}
+
+async function managers(includeCodeBlock: boolean, includeInlineLatex: boolean) {
   if (!storeManager) {
     storeManager = new StoreExtensionManager([
       LocalReferenceImportStoreExtension,
@@ -63,40 +108,35 @@ function managers() {
       LocalReferenceExportStoreExtension,
     ])
   }
-  if (!viewManager) {
-    const excluded = new Set([
-      'affine-surface-ref-block',
-      'affine-frame-block',
-      'affine-brush-gfx',
-      'affine-connector-gfx',
-      'affine-group-gfx',
-      'affine-link-gfx',
-      'affine-mindmap-gfx',
-      'affine-note-gfx',
-      'affine-pointer-gfx',
-      'affine-shape-gfx',
-      'affine-template-view',
-      'affine-text-gfx',
-      'affine-edgeless-auto-connect-widget',
-      'affine-edgeless-dragging-area-widget',
-      'affine-edgeless-selected-rect-widget',
-      'affine-edgeless-toolbar-widget',
-      'affine-edgeless-zoom-toolbar-widget',
-    ])
-    const providers = [
-      ...getInternalViewExtensions(),
-      MermaidPreviewProvider,
-      HtmlPreviewProvider,
-    ].filter((Provider) => {
-      return !excluded.has(new Provider().name)
-    })
-    viewManager = new ViewExtensionManager(providers)
-    viewManager.configure(LinkedDocViewExtension, {
-      triggerKeys: ['@'],
-      getMenus: localDocMenus,
-    })
+  const cacheKey = `${includeCodeBlock ? 'c' : ''}${includeInlineLatex ? 'l' : ''}`
+  const existing = viewManagers.get(cacheKey)
+  if (existing) return { storeManager, viewManager: existing }
+
+  const extraBlockProviders: ViewProvider[] = []
+  const extraInlineProviders: ViewProvider[] = []
+  if (includeCodeBlock) {
+    // Shiki/Mermaid live behind the code block view extension; only load it
+    // for documents that actually contain fenced code blocks.
+    const codeBlockModule = await import('@blocksuite/affine-block-code/view')
+    extraBlockProviders.push(codeBlockModule.CodeBlockViewExtension)
   }
+  if (includeInlineLatex) {
+    const inlineLatexModule = await import('@blocksuite/affine-inline-latex/view')
+    extraInlineProviders.push(inlineLatexModule.LatexViewExtension)
+  } else {
+    extraInlineProviders.push(LatexInlinePlaceholderViewExtension)
+  }
+  const viewManager = createViewManager(extraBlockProviders, extraInlineProviders)
+  viewManagers.set(cacheKey, viewManager)
   return { storeManager, viewManager }
+}
+
+function hasCodeBlock(markdown: string): boolean {
+  return /(^|\n)\s*(?:```|~~~)/.test(markdown)
+}
+
+function hasInlineLatex(markdown: string): boolean {
+  return /\$[^$\n]+\$/.test(markdown)
 }
 
 function localLinkPaths(markdown: string): string[] {
@@ -169,7 +209,12 @@ export async function createDocumentSession(
   references: DocRef[] = [],
   options: { assetUrl?: (path: string) => string } = {},
 ): Promise<DocumentSession> {
-  const { storeManager: stores, viewManager: views } = managers()
+  const frontmatter = splitFrontmatter(markdown)
+  const body = frontmatter.body
+  const { storeManager: stores, viewManager: views } = await managers(
+    hasCodeBlock(body),
+    hasInlineLatex(body),
+  )
   setReferenceIndex(references, notePath)
   const workspace = new TestWorkspace({ id: `local-${Date.now()}` })
   ;(workspace as unknown as { storeExtensions: unknown[] }).storeExtensions =
@@ -184,8 +229,6 @@ export async function createDocumentSession(
 
   const transformer = seedStore.getTransformer()
   const adapter = new MarkdownAdapter(transformer, seedStore.provider)
-  const frontmatter = splitFrontmatter(markdown)
-  const body = frontmatter.body
   const imageAssets = await prepareImageAssets(body, notePath, workspace.blobSync, options.assetUrl)
 
   const snapshot = await adapter.toDocSnapshot({

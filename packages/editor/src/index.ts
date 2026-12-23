@@ -2,8 +2,10 @@ export {
   createDocumentSession,
   exportSessionMarkdown,
   roundTripMarkdown,
+  setDocumentReferenceIndex,
 } from './blocksuite/document'
 export type { DocumentSession } from './blocksuite/document'
+export type { DocRef } from './blocksuite/doc-references'
 export {
   joinFrontmatter,
   setFrontmatterTitle,

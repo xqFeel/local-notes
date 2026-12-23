@@ -1,4 +1,4 @@
-import type { OutlineItem } from '@local-notes/editor'
+import type { OutlineItem } from '@local-notes/shared'
 import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, FocusEvent, PointerEvent } from 'react'

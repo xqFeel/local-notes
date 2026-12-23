@@ -11,6 +11,7 @@ import {
   copyDocumentSelection,
   deleteDocumentSelection,
   hasBlockSelection,
+  setDocumentReferenceIndex,
   undoDocumentSession,
   type DocumentSession,
 } from '@local-notes/editor'
@@ -25,6 +26,21 @@ interface Runtime {
   documentModule: DocumentModule
 }
 
+function perfMark(name: string) {
+  if (typeof performance !== 'undefined' && typeof performance.mark === 'function') {
+    performance.mark(name)
+  }
+}
+
+function perfMeasure(name: string, start: string, end: string) {
+  if (typeof performance === 'undefined' || typeof performance.measure !== 'function') return
+  try {
+    performance.measure(name, start, end)
+  } catch {
+    /* ignore missing marks */
+  }
+}
+
 const RUNTIME_KEY = '__localNotesBlockSuiteRuntime'
 type RuntimeWindow = Window & { [RUNTIME_KEY]?: Promise<Runtime> }
 
@@ -34,7 +50,142 @@ interface ReferenceItem {
   title: string
 }
 
-let referencesCache: { loadedAt: number; promise: Promise<ReferenceItem[]> } | null = null
+const REFERENCES_CACHE_TTL_MS = 60_000
+const REFERENCES_STALE_TTL_MS = 5 * 60_000
+let referencesCache: { items: ReferenceItem[]; loadedAt: number } | null = null
+let referencesInflight: Promise<ReferenceItem[]> | null = null
+
+function loadReferences(): Promise<ReferenceItem[]> {
+  const now = Date.now()
+  if (referencesCache && now - referencesCache.loadedAt < REFERENCES_CACHE_TTL_MS) {
+    return Promise.resolve(referencesCache.items)
+  }
+  if (referencesInflight) return referencesInflight
+  const stale =
+    referencesCache && now - referencesCache.loadedAt < REFERENCES_STALE_TTL_MS
+      ? referencesCache.items
+      : null
+  const request: Promise<ReferenceItem[]> = api
+    .get<{ items: ReferenceItem[] }>('/docs/refs')
+    .then((data) => {
+      referencesCache = { items: data.items, loadedAt: Date.now() }
+      return data.items
+    })
+    .catch(() => stale ?? [])
+    .finally(() => {
+      if (referencesInflight === request) referencesInflight = null
+    })
+  referencesInflight = request
+  if (stale) {
+    void request
+    return Promise.resolve(stale)
+  }
+  return request
+}
+
+interface CachedSessionEntry {
+  key: string
+  session: DocumentSession
+  markdown: string
+  path: string
+  title: string
+  readOnly: boolean
+  linkedGroupId?: string
+  at: number
+}
+
+interface SessionMeta {
+  key: string
+  markdown: string
+  path: string
+  title: string
+  readOnly: boolean
+  linkedGroupId?: string
+}
+
+const SESSION_CACHE_LIMIT = 3
+const SESSION_CACHE_TTL_MS = 5 * 60_000
+const sessionCache = new Map<string, CachedSessionEntry>()
+
+function sweepSessionCache(now = Date.now()): void {
+  for (const [key, entry] of sessionCache) {
+    if (now - entry.at > SESSION_CACHE_TTL_MS) {
+      sessionCache.delete(key)
+      entry.session.dispose()
+    }
+  }
+}
+
+function markdownFingerprint(markdown: string): string {
+  let hash = 2166136261
+  for (let index = 0; index < markdown.length; index += 1) {
+    hash ^= markdown.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return `${(hash >>> 0).toString(16)}:${markdown.length}`
+}
+
+function sessionCacheKey(input: {
+  markdown: string
+  path: string
+  title: string
+  readOnly: boolean
+  linkedGroupId?: string
+}): string {
+  return [
+    input.linkedGroupId ?? '__vault__',
+    input.path,
+    input.readOnly ? 'ro' : 'rw',
+    input.title,
+    markdownFingerprint(input.markdown),
+  ].join('\u0000')
+}
+
+function takeCachedSession(key: string): CachedSessionEntry | null {
+  sweepSessionCache()
+  const entry = sessionCache.get(key)
+  if (!entry) return null
+  sessionCache.delete(key)
+  return entry
+}
+
+function putCachedSession(entry: CachedSessionEntry): void {
+  sweepSessionCache()
+  entry.at = Date.now()
+  for (const [key, existing] of sessionCache) {
+    if (
+      key === entry.key ||
+      (existing.path === entry.path && existing.linkedGroupId === entry.linkedGroupId)
+    ) {
+      sessionCache.delete(key)
+      existing.session.dispose()
+    }
+  }
+  sessionCache.set(entry.key, entry)
+  while (sessionCache.size > SESSION_CACHE_LIMIT) {
+    const oldestKey = sessionCache.keys().next().value
+    if (oldestKey === undefined) break
+    const oldest = sessionCache.get(oldestKey)
+    sessionCache.delete(oldestKey)
+    oldest?.session.dispose()
+  }
+}
+
+function resetDisposedHighlighters(session: DocumentSession) {
+  const watchers = (
+    session.std as unknown as {
+      _lifeCycleWatchers?: Iterable<[unknown, { highlighter$?: { value: unknown } }]>
+    }
+  )._lifeCycleWatchers
+  if (!watchers) return
+  try {
+    for (const [, watcher] of watchers) {
+      if (watcher?.highlighter$) watcher.highlighter$.value = null
+    }
+  } catch {
+    /* code block extension is not enabled for this document */
+  }
+}
 
 function loadRuntime(): Promise<Runtime> {
   const target = window as RuntimeWindow
@@ -169,6 +320,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     const mountedRef = useRef(false)
     const buildTokenRef = useRef(0)
     const sessionRef = useRef<DocumentSession | null>(null)
+    const activeMetaRef = useRef<SessionMeta | null>(null)
     const editorElRef = useRef<HTMLElement | null>(null)
     const disposablesRef = useRef<Array<{ dispose: () => void }>>([])
     const draggingBlockRef = useRef(false)
@@ -181,6 +333,12 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     const lastExportedRef = useRef('')
     const lastPathRef = useRef('')
     const lastTitleRef = useRef('')
+    const docVersionRef = useRef(0)
+    const exportedVersionRef = useRef(-1)
+    const exportedMarkdownRef = useRef<string | null>(null)
+    const exportInFlightRef = useRef<{ version: number; promise: Promise<string> } | null>(
+      null,
+    )
 
     const resolvedTitle = resolveTitle(title, path)
     const isEmptyDoc = isEmptyMarkdown(markdown)
@@ -222,18 +380,53 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       scrollCleanupRef.current = null
     }
 
-    function destroySession() {
+    function detachSession(cacheForReuse: boolean) {
       cancelSmoothScroll()
       clearExportTimer()
+      const cleanForCache =
+        docVersionRef.current === exportedVersionRef.current &&
+        exportInFlightRef.current === null
+      exportInFlightRef.current = null
+      exportedVersionRef.current = -1
+      exportedMarkdownRef.current = null
+      docVersionRef.current = 0
       for (const disposable of disposablesRef.current) disposable.dispose()
       disposablesRef.current = []
       hideDragGuide()
+      const active = sessionRef.current
+      const meta = activeMetaRef.current
       editorElRef.current?.remove()
       editorElRef.current = null
       hostRef.current?.replaceChildren()
-      const active = sessionRef.current
       sessionRef.current = null
-      active?.dispose()
+      activeMetaRef.current = null
+      if (!active) return
+      if (cacheForReuse && meta && cleanForCache) {
+        const readOnlyNow = propsRef.current.readOnly
+        const linkedGroupIdNow = propsRef.current.linkedGroupId
+        putCachedSession({
+          key: sessionCacheKey({
+            markdown: meta.markdown,
+            path: meta.path,
+            title: meta.title,
+            readOnly: readOnlyNow,
+            linkedGroupId: linkedGroupIdNow,
+          }),
+          session: active,
+          markdown: meta.markdown,
+          path: meta.path,
+          title: meta.title,
+          readOnly: readOnlyNow,
+          linkedGroupId: linkedGroupIdNow,
+          at: Date.now(),
+        })
+      } else {
+        active.dispose()
+      }
+    }
+
+    function destroySession() {
+      detachSession(false)
     }
 
     function openReferenceCard(pageId: string, event?: MouseEvent) {
@@ -246,10 +439,47 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     async function exportCurrent(): Promise<string> {
       const active = sessionRef.current
       if (!active) return propsRef.current.markdown
-      const runtime = await loadRuntime()
-      const next = await runtime.documentModule.exportSessionMarkdown(active)
-      if (sessionRef.current === active) lastExportedRef.current = next
-      return next
+      while (true) {
+        if (sessionRef.current !== active) return propsRef.current.markdown
+        const version = docVersionRef.current
+        // Reuse the latest preview export when the document has not changed
+        // since it ran (autosave usually fires shortly after the 800ms preview).
+        if (
+          exportedVersionRef.current === version &&
+          exportedMarkdownRef.current !== null
+        ) {
+          return exportedMarkdownRef.current
+        }
+        const inflight = exportInFlightRef.current
+        if (inflight) {
+          if (inflight.version === version) return inflight.promise
+          try {
+            await inflight.promise
+          } catch {
+            // Retry with the latest document version.
+          }
+          continue
+        }
+        const promise = (async () => {
+          const runtime = await loadRuntime()
+          if (sessionRef.current !== active) return propsRef.current.markdown
+          const next = await runtime.documentModule.exportSessionMarkdown(active)
+          if (sessionRef.current === active) {
+            exportedVersionRef.current = version
+            exportedMarkdownRef.current = next
+            lastExportedRef.current = next
+            if (activeMetaRef.current) activeMetaRef.current.markdown = next
+          }
+          return next
+        })()
+        const entry = { version, promise }
+        exportInFlightRef.current = entry
+        try {
+          return await promise
+        } finally {
+          if (exportInFlightRef.current === entry) exportInFlightRef.current = null
+        }
+      }
     }
 
     async function emitExport() {
@@ -274,25 +504,6 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         () => void emitExport(),
         propsRef.current.exportDelay,
       )
-    }
-
-    async function loadReferences(): Promise<ReferenceItem[]> {
-      const now = Date.now()
-      if (!referencesCache || now - referencesCache.loadedAt > 3000) {
-        const promise = api
-          .get<{ items: ReferenceItem[] }>('/docs/refs')
-          .then((data) => data.items)
-          .catch((error: unknown) => {
-            referencesCache = null
-            throw error
-          })
-        referencesCache = { loadedAt: now, promise }
-      }
-      try {
-        return await referencesCache.promise
-      } catch {
-        return []
-      }
     }
 
     function showDragGuide(left: number, top: number, width: number) {
@@ -680,32 +891,232 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       return nextMarkdown !== lastExportedRef.current
     }
 
+    function attachSession(next: DocumentSession, meta: SessionMeta) {
+      sessionRef.current = next
+      activeMetaRef.current = meta
+      lastExportedRef.current = meta.markdown
+      lastPathRef.current = meta.path
+      lastTitleRef.current = meta.title
+      docVersionRef.current = 0
+      exportedVersionRef.current = 0
+      exportedMarkdownRef.current = meta.markdown
+      exportInFlightRef.current = null
+
+      const subscription = next.store.slots.blockUpdated.subscribe(() => {
+        if (!propsRef.current.readOnly) {
+          docVersionRef.current += 1
+          scheduleExport()
+        }
+      })
+      disposablesRef.current.push({ dispose: () => subscription.unsubscribe() })
+
+      // Y.Doc update is the lowest-level change signal: one event per
+      // transaction, covering every block/meta mutation.
+      const handleYUpdate = () => {
+        if (sessionRef.current !== next) return
+        if (propsRef.current.readOnly) return
+        userEditedRef.current = true
+        docVersionRef.current += 1
+        propsRef.current.onChange?.()
+        scheduleExport()
+      }
+      next.doc.spaceDoc.on('update', handleYUpdate)
+      disposablesRef.current.push({
+        dispose: () => next.doc.spaceDoc.off('update', handleYUpdate),
+      })
+
+      next.host.classList.add('bs-editor-instance')
+      next.host.dataset.readonly = propsRef.current.readOnly ? 'true' : 'false'
+      next.store.readonly = propsRef.current.readOnly
+      resetDisposedHighlighters(next)
+      const viewport = document.createElement('div')
+      viewport.className = 'affine-page-viewport'
+      viewport.appendChild(next.host)
+      hostRef.current?.appendChild(viewport)
+      editorElRef.current = next.host
+
+      const refSlots = next.std.getOptional(RefNodeSlotsProvider)
+      if (refSlots) {
+        const refSubscription = refSlots.docLinkClicked.subscribe((payload) => {
+          openReferenceCard(payload.pageId, payload.event)
+        })
+        disposablesRef.current.push({ dispose: () => refSubscription.unsubscribe() })
+      }
+
+      const host = hostRef.current
+      if (host) {
+        const inputHandler = () => {
+          if (propsRef.current.readOnly) return
+          userEditedRef.current = true
+        }
+        const editHandler = () => {
+          userEditedRef.current = true
+          setEmptyGuideHidden(true)
+          propsRef.current.onEdit?.()
+        }
+        const beforeInputHandler = (event: Event) => {
+          if (propsRef.current.readOnly) {
+            event.preventDefault()
+            event.stopPropagation()
+            return
+          }
+          editHandler()
+        }
+        const cutHandler = (event: Event) => {
+          if (propsRef.current.readOnly) {
+            event.preventDefault()
+            event.stopPropagation()
+          }
+        }
+        const pasteHandler = (event: Event) => handlePaste(event as ClipboardEvent)
+        const dropHandler = (event: Event) => handleDrop(event as DragEvent)
+        const dragOverHandler = (event: Event) => handleDragOver(event as DragEvent)
+        const blockDragStart = (event: Event) => handleBlockDragStart(event as DragEvent)
+        const blockDragOver = (event: Event) => handleBlockDragOver(event as DragEvent)
+        const blockDragLeave = (event: Event) => handleBlockDragLeave(event as DragEvent)
+        const blockDrop = () => endBlockDrag()
+        const readonlyKeyHandler = (event: Event) => {
+          if (!propsRef.current.readOnly) return
+          const keyEvent = event as KeyboardEvent
+          const mod = keyEvent.ctrlKey || keyEvent.metaKey
+          const key = keyEvent.key.toLowerCase()
+          const allowMod = mod && !keyEvent.altKey && ['c', 'a', 'f'].includes(key)
+          const allowPlain = [
+            'ArrowUp',
+            'ArrowDown',
+            'ArrowLeft',
+            'ArrowRight',
+            'PageUp',
+            'PageDown',
+            'Home',
+            'End',
+            'Tab',
+            'Escape',
+            'Shift',
+            'Control',
+            'Alt',
+            'Meta',
+          ].includes(keyEvent.key)
+          if (allowMod || allowPlain) return
+          keyEvent.preventDefault()
+          keyEvent.stopPropagation()
+          keyEvent.stopImmediatePropagation()
+        }
+        const readonlyClickHandler = (event: Event) => {
+          if (!propsRef.current.readOnly) return
+          const target = event.target
+          if (target instanceof Element && target.closest('input, textarea, select')) {
+            event.preventDefault()
+            event.stopPropagation()
+            event.stopImmediatePropagation()
+          }
+        }
+
+        host.addEventListener('pointerdown', inputHandler, true)
+        host.addEventListener('keydown', inputHandler, true)
+        host.addEventListener('keydown', readonlyKeyHandler, true)
+        host.addEventListener('click', readonlyClickHandler, true)
+        host.addEventListener('beforeinput', beforeInputHandler, true)
+        host.addEventListener('cut', cutHandler, true)
+        host.addEventListener('paste', pasteHandler, true)
+        host.addEventListener('drop', dropHandler, true)
+        host.addEventListener('dragover', dragOverHandler, true)
+        host.addEventListener('dragstart', blockDragStart, true)
+        host.addEventListener('dragover', blockDragOver, true)
+        host.addEventListener('dragleave', blockDragLeave, true)
+        host.addEventListener('drop', blockDrop, true)
+        document.addEventListener('dragover', blockDragOver, true)
+        document.addEventListener('dragend', blockDrop, true)
+        disposablesRef.current.push({
+          dispose: () => {
+            host.removeEventListener('pointerdown', inputHandler, true)
+            host.removeEventListener('keydown', inputHandler, true)
+            host.removeEventListener('keydown', readonlyKeyHandler, true)
+            host.removeEventListener('click', readonlyClickHandler, true)
+            host.removeEventListener('beforeinput', beforeInputHandler, true)
+            host.removeEventListener('cut', cutHandler, true)
+            host.removeEventListener('paste', pasteHandler, true)
+            host.removeEventListener('drop', dropHandler, true)
+            host.removeEventListener('dragover', dragOverHandler, true)
+            host.removeEventListener('dragstart', blockDragStart, true)
+            host.removeEventListener('dragover', blockDragOver, true)
+            host.removeEventListener('dragleave', blockDragLeave, true)
+            host.removeEventListener('drop', blockDrop, true)
+            document.removeEventListener('dragover', blockDragOver, true)
+            document.removeEventListener('dragend', blockDrop, true)
+          },
+        })
+      }
+
+      setStatus('ready')
+      perfMark('editor:session-ready')
+      propsRef.current.onReady?.()
+      window.setTimeout(updateGuidePosition, 0)
+      if (
+        propsRef.current.autofocus &&
+        isEmptyDocRef.current &&
+        !propsRef.current.readOnly
+      ) {
+        window.setTimeout(() => focusEditorStart(false), 0)
+      }
+    }
+
     async function rebuild(nextMarkdown: string) {
       const token = ++buildTokenRef.current
+      perfMark('editor:rebuild-start')
       destroySession()
       userEditedRef.current = false
       setEmptyGuideHidden(false)
-      setStatus('loading')
       setErrorMessage('')
 
+      const notePath = propsRef.current.path
+      const displayTitle = resolvedTitleRef.current
+      const readOnly = propsRef.current.readOnly
+      const linkedGroupId = propsRef.current.linkedGroupId
+      const meta: SessionMeta = {
+        key: '',
+        markdown: nextMarkdown,
+        path: notePath,
+        title: displayTitle,
+        readOnly,
+        linkedGroupId,
+      }
+      meta.key = sessionCacheKey(meta)
+      const needsReferences = nextMarkdown.toLowerCase().includes('.md')
+      const cached = takeCachedSession(meta.key)
+      if (cached) {
+        setStatus('loading')
+        const references = needsReferences ? await loadReferences() : []
+        if (token !== buildTokenRef.current) {
+          putCachedSession(cached)
+          return
+        }
+        // Cached sessions skip createDocumentSession; rebind the module-level
+        // reference index so relative link export uses this document's path.
+        setDocumentReferenceIndex(references, notePath)
+        perfMark('editor:cache-hit')
+        attachSession(cached.session, meta)
+        perfMeasure('editor:session', 'editor:rebuild-start', 'editor:session-ready')
+        return
+      }
+
+      setStatus('loading')
       try {
         const runtimePromise = loadRuntime()
-        const referencesPromise = loadReferences()
+        const referencesPromise = needsReferences ? loadReferences() : Promise.resolve([])
         const runtime = await runtimePromise
         if (token !== buildTokenRef.current) return
-
         const references = await referencesPromise
-        const { path: notePath } = propsRef.current
-        const displayTitle = resolvedTitleRef.current
+        if (token !== buildTokenRef.current) return
         const next = await runtime.documentModule.createDocumentSession(
           nextMarkdown,
           notePath,
           displayTitle,
           references,
-          propsRef.current.linkedGroupId
+          linkedGroupId
             ? {
                 assetUrl: (assetPath: string) =>
-                  `/api/linked-groups/${encodeURIComponent(propsRef.current.linkedGroupId!)}/asset?path=${encodeURIComponent(assetPath)}`,
+                  `/api/linked-groups/${encodeURIComponent(linkedGroupId)}/asset?path=${encodeURIComponent(assetPath)}`,
               }
             : undefined,
         )
@@ -713,163 +1124,8 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
           next.dispose()
           return
         }
-
-        sessionRef.current = next
-        lastExportedRef.current = nextMarkdown
-        lastPathRef.current = notePath
-        lastTitleRef.current = displayTitle
-
-        const subscription = next.store.slots.blockUpdated.subscribe(() => {
-          if (!propsRef.current.readOnly) scheduleExport()
-        })
-        disposablesRef.current.push({ dispose: () => subscription.unsubscribe() })
-
-        // Y.Doc update is the lowest-level change signal: one event per
-        // transaction, covering every block/meta mutation.
-        const handleYUpdate = () => {
-          if (sessionRef.current !== next) return
-          if (propsRef.current.readOnly) return
-          userEditedRef.current = true
-          propsRef.current.onChange?.()
-          scheduleExport()
-        }
-        next.doc.spaceDoc.on('update', handleYUpdate)
-        disposablesRef.current.push({
-          dispose: () => next.doc.spaceDoc.off('update', handleYUpdate),
-        })
-
-        next.host.classList.add('bs-editor-instance')
-        next.host.dataset.readonly = propsRef.current.readOnly ? 'true' : 'false'
-        next.store.readonly = propsRef.current.readOnly
-        const viewport = document.createElement('div')
-        viewport.className = 'affine-page-viewport'
-        viewport.appendChild(next.host)
-        hostRef.current?.appendChild(viewport)
-        editorElRef.current = next.host
-
-        const refSlots = next.std.getOptional(RefNodeSlotsProvider)
-        if (refSlots) {
-          const refSubscription = refSlots.docLinkClicked.subscribe((payload) => {
-            openReferenceCard(payload.pageId, payload.event)
-          })
-          disposablesRef.current.push({ dispose: () => refSubscription.unsubscribe() })
-        }
-
-        const host = hostRef.current
-        if (host) {
-          const inputHandler = () => {
-            if (propsRef.current.readOnly) return
-            userEditedRef.current = true
-          }
-          const editHandler = () => {
-            userEditedRef.current = true
-            setEmptyGuideHidden(true)
-            propsRef.current.onEdit?.()
-          }
-          const beforeInputHandler = (event: Event) => {
-            if (propsRef.current.readOnly) {
-              event.preventDefault()
-              event.stopPropagation()
-              return
-            }
-            editHandler()
-          }
-          const cutHandler = (event: Event) => {
-            if (propsRef.current.readOnly) {
-              event.preventDefault()
-              event.stopPropagation()
-            }
-          }
-          const pasteHandler = (event: Event) => handlePaste(event as ClipboardEvent)
-          const dropHandler = (event: Event) => handleDrop(event as DragEvent)
-          const dragOverHandler = (event: Event) => handleDragOver(event as DragEvent)
-          const blockDragStart = (event: Event) => handleBlockDragStart(event as DragEvent)
-          const blockDragOver = (event: Event) => handleBlockDragOver(event as DragEvent)
-          const blockDragLeave = (event: Event) => handleBlockDragLeave(event as DragEvent)
-          const blockDrop = () => endBlockDrag()
-          const readonlyKeyHandler = (event: Event) => {
-            if (!propsRef.current.readOnly) return
-            const keyEvent = event as KeyboardEvent
-            const mod = keyEvent.ctrlKey || keyEvent.metaKey
-            const key = keyEvent.key.toLowerCase()
-            const allowMod = mod && !keyEvent.altKey && ['c', 'a', 'f'].includes(key)
-            const allowPlain = [
-              'ArrowUp',
-              'ArrowDown',
-              'ArrowLeft',
-              'ArrowRight',
-              'PageUp',
-              'PageDown',
-              'Home',
-              'End',
-              'Tab',
-              'Escape',
-              'Shift',
-              'Control',
-              'Alt',
-              'Meta',
-            ].includes(keyEvent.key)
-            if (allowMod || allowPlain) return
-            keyEvent.preventDefault()
-            keyEvent.stopPropagation()
-            keyEvent.stopImmediatePropagation()
-          }
-          const readonlyClickHandler = (event: Event) => {
-            if (!propsRef.current.readOnly) return
-            const target = event.target
-            if (target instanceof Element && target.closest('input, textarea, select')) {
-              event.preventDefault()
-              event.stopPropagation()
-              event.stopImmediatePropagation()
-            }
-          }
-
-          host.addEventListener('pointerdown', inputHandler, true)
-          host.addEventListener('keydown', inputHandler, true)
-          host.addEventListener('keydown', readonlyKeyHandler, true)
-          host.addEventListener('click', readonlyClickHandler, true)
-          host.addEventListener('beforeinput', beforeInputHandler, true)
-          host.addEventListener('cut', cutHandler, true)
-          host.addEventListener('paste', pasteHandler, true)
-          host.addEventListener('drop', dropHandler, true)
-          host.addEventListener('dragover', dragOverHandler, true)
-          host.addEventListener('dragstart', blockDragStart, true)
-          host.addEventListener('dragover', blockDragOver, true)
-          host.addEventListener('dragleave', blockDragLeave, true)
-          host.addEventListener('drop', blockDrop, true)
-          document.addEventListener('dragover', blockDragOver, true)
-          document.addEventListener('dragend', blockDrop, true)
-          disposablesRef.current.push({
-            dispose: () => {
-              host.removeEventListener('pointerdown', inputHandler, true)
-              host.removeEventListener('keydown', inputHandler, true)
-              host.removeEventListener('keydown', readonlyKeyHandler, true)
-              host.removeEventListener('click', readonlyClickHandler, true)
-              host.removeEventListener('beforeinput', beforeInputHandler, true)
-              host.removeEventListener('cut', cutHandler, true)
-              host.removeEventListener('paste', pasteHandler, true)
-              host.removeEventListener('drop', dropHandler, true)
-              host.removeEventListener('dragover', dragOverHandler, true)
-              host.removeEventListener('dragstart', blockDragStart, true)
-              host.removeEventListener('dragover', blockDragOver, true)
-              host.removeEventListener('dragleave', blockDragLeave, true)
-              host.removeEventListener('drop', blockDrop, true)
-              document.removeEventListener('dragover', blockDragOver, true)
-              document.removeEventListener('dragend', blockDrop, true)
-            },
-          })
-        }
-
-        setStatus('ready')
-        propsRef.current.onReady?.()
-        window.setTimeout(updateGuidePosition, 0)
-        if (
-          propsRef.current.autofocus &&
-          isEmptyDocRef.current &&
-          !propsRef.current.readOnly
-        ) {
-          window.setTimeout(() => focusEditorStart(false), 0)
-        }
+        attachSession(next, meta)
+        perfMeasure('editor:session', 'editor:rebuild-start', 'editor:session-ready')
       } catch (error) {
         if (token !== buildTokenRef.current) return
         destroySession()
@@ -950,7 +1206,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       return () => {
         mountedRef.current = false
         buildTokenRef.current += 1
-        destroySession()
+        detachSession(true)
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])

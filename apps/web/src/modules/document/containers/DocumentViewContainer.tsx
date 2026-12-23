@@ -2,17 +2,21 @@ import {
   api,
   docDisplayName,
   docPathToUrl,
+  extractOutline,
+  loadCachedDocContent,
   normalizeEntryName,
+  peekCachedDocContent,
   routePathFromParam,
+  setCachedDocContent,
 } from '@local-notes/shared'
+import type { OutlineItem } from '@local-notes/shared'
 import type { EditorHandle, OutlinePosition } from '@/modules/editor'
-import type { OutlineItem } from '@local-notes/editor'
-import { extractOutline } from '@local-notes/editor'
 import { DocumentSkeleton, PromptDialog } from '@local-notes/ui'
 import {
   lazy,
   Suspense,
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -47,6 +51,25 @@ const BlockSuiteEditorContainer = lazy(() =>
 const GraphCanvasContainer = lazy(() =>
   import('@/modules/graph').then((module) => ({ default: module.GraphCanvasContainer })),
 )
+
+function perfMark(name: string) {
+  if (typeof performance !== 'undefined' && typeof performance.mark === 'function') {
+    performance.mark(name)
+  }
+}
+
+function perfMeasure(name: string, start: string, end: string) {
+  if (typeof performance === 'undefined' || typeof performance.measure !== 'function') return
+  try {
+    performance.measure(name, start, end)
+  } catch {
+    /* ignore missing marks */
+  }
+}
+
+function docIdentityKey(groupId: string | undefined, path: string): string {
+  return `${groupId ?? '__vault__'}\u0000${path}`
+}
 
 interface FileContent {
   path: string
@@ -94,6 +117,7 @@ export function DocumentViewContainer() {
   const [content, setContentState] = useState('')
   const [savedContent, setSavedContent] = useState('')
   const [loading, setLoading] = useState(false)
+  const [loadedContentKey, setLoadedContentKey] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [warnings, setWarnings] = useState<DocWarning[]>([])
@@ -127,8 +151,8 @@ export function DocumentViewContainer() {
   const editSeqRef = useRef(0)
   const loadingRef = useRef(loading)
   const pendingLineRef = useRef<number | null>(null)
-  const savingRef = useRef(false)
-  const savePromiseRef = useRef<Promise<AutosaveOutcome> | null>(null)
+  const saveChainsRef = useRef(new Map<string, Promise<AutosaveOutcome>>())
+  const docBaseHashesRef = useRef(new Map<string, string>())
   const dirtyRef = useRef(false)
   const saveRef = useRef<
     (force?: boolean, silent?: boolean, useContent?: boolean) => Promise<AutosaveOutcome>
@@ -158,14 +182,19 @@ export function DocumentViewContainer() {
   dirtyRef.current = dirty
 
   const metaTimerRef = useRef<number | undefined>(undefined)
+  const attachmentsTimerRef = useRef<number | undefined>(undefined)
+  const attachmentsCacheRef = useRef<
+    Map<string, { items: AttachmentItem[]; assetsPath: string; at: number }>
+  >(new Map())
   const loadTokenRef = useRef(0)
   const loadDelayRef = useRef<number | undefined>(undefined)
   const lastPathChangeRef = useRef(0)
   const lineEffectMountedRef = useRef(false)
 
+  const deferredContent = useDeferredValue(content)
   const outline = useMemo<OutlineItem[]>(
-    () => extractOutline(content).filter((item) => item.level <= 3),
-    [content],
+    () => extractOutline(deferredContent).filter((item) => item.level <= 3),
+    [deferredContent],
   )
   const outlineRef = useRef(outline)
   outlineRef.current = outline
@@ -188,47 +217,111 @@ export function DocumentViewContainer() {
   // The file name is the document title; there is no separate title field.
   const displayTitle = docDisplayName(title)
 
-  async function loadDocumentMeta(targetPath = path) {
-    if (!targetPath) {
+  async function loadDocumentWarnings(targetPath = path) {
+    if (!targetPath || isLinked) {
       setWarnings([])
-      setAttachments([])
-      setAssetsPath('')
       return
     }
-    if (isLinked) {
-      setWarnings([])
-      setAttachments([])
-      setAssetsPath('')
-      return
-    }
-    const [metaResult, attachmentsResult] = await Promise.allSettled([
-      api.get<{ warnings?: DocWarning[] }>(
+    try {
+      const meta = await api.get<{ warnings?: DocWarning[] }>(
         `/docs/by-path?path=${encodeURIComponent(targetPath)}`,
-      ),
-      api.get<{
+      )
+      if (pathRef.current !== targetPath) return
+      setWarnings(meta.warnings ?? [])
+    } catch {
+      if (pathRef.current === targetPath) setWarnings([])
+    }
+  }
+
+  function getCachedAttachments(targetPath: string, maxAgeMs: number) {
+    const cache = attachmentsCacheRef.current
+    const cached = cache.get(targetPath)
+    if (!cached) return null
+    if (Date.now() - cached.at > maxAgeMs) {
+      cache.delete(targetPath)
+      return null
+    }
+    cache.delete(targetPath)
+    cache.set(targetPath, cached)
+    return cached
+  }
+
+  function setCachedAttachments(
+    targetPath: string,
+    value: { items: AttachmentItem[]; assetsPath: string; at: number },
+  ) {
+    const cache = attachmentsCacheRef.current
+    cache.delete(targetPath)
+    cache.set(targetPath, value)
+    while (cache.size > 8) {
+      const oldest = cache.keys().next().value
+      if (oldest === undefined) break
+      cache.delete(oldest)
+    }
+  }
+
+  async function loadAttachments(targetPath = path, force = false) {
+    if (!targetPath || isLinked) {
+      setAttachments([])
+      setAssetsPath('')
+      return
+    }
+    const cached = !force ? getCachedAttachments(targetPath, 10_000) : null
+    if (cached) {
+      if (pathRef.current === targetPath) {
+        setAttachments(cached.items)
+        setAssetsPath(cached.assetsPath)
+      }
+      return
+    }
+    try {
+      const result = await api.get<{
         assets_path: string
         items: AttachmentItem[]
-      }>(`/docs/attachments?path=${encodeURIComponent(targetPath)}`),
-    ])
-    if (pathRef.current !== targetPath) return
-    if (metaResult.status === 'fulfilled') {
-      setWarnings(metaResult.value.warnings ?? [])
-    } else {
-      setWarnings([])
+      }>(`/docs/attachments?path=${encodeURIComponent(targetPath)}`)
+      setCachedAttachments(targetPath, {
+        items: result.items,
+        assetsPath: result.assets_path,
+        at: Date.now(),
+      })
+      if (pathRef.current === targetPath) {
+        setAttachments(result.items)
+        setAssetsPath(result.assets_path)
+      }
+    } catch {
+      if (pathRef.current === targetPath) {
+        setAttachments([])
+        setAssetsPath('')
+      }
     }
-    if (attachmentsResult.status === 'fulfilled') {
-      setAttachments(attachmentsResult.value.items)
-      setAssetsPath(attachmentsResult.value.assets_path)
-    } else {
-      setAttachments([])
-      setAssetsPath('')
+  }
+
+  function scheduleAttachments(targetPath = path) {
+    window.clearTimeout(attachmentsTimerRef.current)
+    attachmentsTimerRef.current = window.setTimeout(() => {
+      void loadAttachments(targetPath)
+    }, 900)
+  }
+
+  function openAttachments() {
+    if (!path || isLinked) return
+    setAttachmentsOpen(true)
+    const cached = getCachedAttachments(path, 3000)
+    if (cached) {
+      setAttachments(cached.items)
+      setAssetsPath(cached.assetsPath)
+      return
     }
+    void loadAttachments(path, true)
   }
 
   function scheduleMetaRefresh() {
     window.clearTimeout(metaTimerRef.current)
     metaTimerRef.current = window.setTimeout(() => {
-      void loadDocumentMeta(pathRef.current)
+      const target = pathRef.current
+      if (!target) return
+      void loadDocumentWarnings(target)
+      void loadAttachments(target)
     }, 600)
   }
 
@@ -335,7 +428,10 @@ export function DocumentViewContainer() {
     setError(`未定位到第 ${lineNumber} 行对应的块`)
   }
 
-  async function loadDoc(targetPath = path) {
+  async function loadDoc(
+    targetPath = path,
+    options: { forceNetwork?: boolean } = {},
+  ) {
     outlineLockIdRef.current = null
     const previousPath = loadedPathRef.current
     const scopeChanged =
@@ -343,13 +439,20 @@ export function DocumentViewContainer() {
     if (previousPath && (previousPath !== targetPath || scopeChanged)) {
       autosaveRef.current?.pause()
       if (dirtyRef.current && !conflictRef.current) {
-        // Flush the previous document against its own scope (group/vault)
-        // before switching to another path or reference group.
-        await saveRef.current(false, true, true)
+        // Flush the previous document in the background so the next document
+        // can render without waiting for its write to finish.
+        void saveRef
+          .current(false, true, true)
+          .then((outcome) => {
+            if (outcome === 'conflict') {
+              toast.error('上一篇文档存在保存冲突，修改未保存。')
+            } else if (outcome === 'error') {
+              toast.error('上一篇文档保存失败，修改可能未保存。')
+            }
+          })
+          .catch(() => toast.error('上一篇文档保存失败，修改可能未保存。'))
       }
       autosaveRef.current?.clear()
-      loadedPathRef.current = ''
-      editSeqRef.current = 0
     }
     if (!targetPath) {
       autosaveRef.current?.clear()
@@ -365,6 +468,10 @@ export function DocumentViewContainer() {
       setSavedContent('')
       setError('')
       setHasSaved(false)
+      setLoadedContentKey('')
+      setWarnings([])
+      setAttachments([])
+      setAssetsPath('')
       editingRef.current = false
       setEditing(false)
       dirtyRef.current = false
@@ -373,6 +480,7 @@ export function DocumentViewContainer() {
     }
 
     const token = ++loadTokenRef.current
+    perfMark('doc:load-start')
     updatePendingLine(lineParam)
     setLoading(true)
     setError('')
@@ -381,28 +489,51 @@ export function DocumentViewContainer() {
     setConflict(false)
     editingRef.current = false
     setEditing(false)
-    let success = false
-    try {
-      let data: FileContent
+    setWarnings([])
+    setAttachments([])
+    setAssetsPath('')
+    setAttachmentsOpen(false)
+    window.clearTimeout(attachmentsTimerRef.current)
+
+    const useCache = !options.forceNetwork && !scopeChanged
+    const cached = useCache ? peekCachedDocContent(targetPath, groupId) : null
+    const loadContent = async (): Promise<FileContent> => {
       if (isLinked && groupId) {
         const linked = await linkedGroupsApi.readFile(groupId, targetPath)
         if (linked.kind !== 'markdown') throw new Error('文件不是 Markdown 文档')
-        data = {
+        return {
           path: linked.path,
           content: linked.content,
           mtime_ns: linked.mtime_ns,
           size: linked.size,
           hash: linked.hash,
         }
-      } else {
-        data = await api.get<FileContent>(
-          `/files/content?path=${encodeURIComponent(targetPath)}`,
-        )
       }
+      return api.get<FileContent>(
+        `/files/content?path=${encodeURIComponent(targetPath)}`,
+      )
+    }
+    const dataPromise: Promise<FileContent> = cached
+      ? Promise.resolve(cached)
+      : loadCachedDocContent(
+          targetPath,
+          isLinked ? groupId : undefined,
+          loadContent,
+          { force: options.forceNetwork },
+        )
+
+    let success = false
+    try {
+      const data = await dataPromise
       if (token !== loadTokenRef.current) return
+      if (previousPath && (previousPath !== targetPath || scopeChanged)) {
+        loadedPathRef.current = ''
+        editSeqRef.current = 0
+      }
       contentRef.current = data.content
       savedContentRef.current = data.content
       baseHashRef.current = data.hash
+      docBaseHashesRef.current.set(docIdentityKey(groupId, targetPath), data.hash)
       loadedPathRef.current = targetPath
       loadedIsLinkedRef.current = isLinked
       loadedGroupIdRef.current = groupId
@@ -413,10 +544,17 @@ export function DocumentViewContainer() {
       setContentState(data.content)
       setSavedContent(data.content)
       setHasSaved(false)
+      setLoadedContentKey(`${groupId ?? ''}:${targetPath}`)
+      perfMark('doc:content-ready')
       success = true
-      void loadDocumentMeta(targetPath)
+      void loadDocumentWarnings(targetPath)
+      scheduleAttachments(targetPath)
     } catch (err) {
       if (token !== loadTokenRef.current) return
+      if (previousPath && (previousPath !== targetPath || scopeChanged)) {
+        loadedPathRef.current = ''
+        editSeqRef.current = 0
+      }
       setError(err instanceof Error ? err.message : '读取文件失败')
       contentRef.current = ''
       savedContentRef.current = ''
@@ -431,6 +569,7 @@ export function DocumentViewContainer() {
       setContentState('')
       setSavedContent('')
       setHasSaved(false)
+      setLoadedContentKey(`${groupId ?? ''}:${targetPath}`)
     } finally {
       if (token === loadTokenRef.current) setLoading(false)
     }
@@ -446,25 +585,34 @@ export function DocumentViewContainer() {
     silent = false,
     useContent = false,
   ): Promise<AutosaveOutcome> {
-    if (savingRef.current && savePromiseRef.current) {
-      await savePromiseRef.current
-    }
-    if (loadedReadOnlyRef.current) return 'skipped'
+    // Capture the document identity/state synchronously. A background flush for
+    // an old document must not read refs after the next document has loaded.
+    const startReadOnly = loadedReadOnlyRef.current
     const startIsLinked = loadedIsLinkedRef.current
     const startGroupId = loadedGroupIdRef.current
     const currentPath = loadedPathRef.current
+    const startConflict = conflictRef.current
+    const startBaseHash = baseHashRef.current
+    const seqAtStart = editSeqRef.current
+    const editingAtStart = editingRef.current
+    const savedContentAtStart = savedContentRef.current
+    if (startReadOnly) return 'skipped'
     if (!currentPath) return 'skipped'
-    if (conflictRef.current && !force) {
+    if (startConflict && !force) {
       if (!silent) setError('磁盘内容已被外部修改，自动保存已暂停。')
       return 'conflict'
     }
 
-    const seqAtStart = editSeqRef.current
     let contentToSave = contentRef.current
     if (!useContent && viewRef.current === 'document' && editorRef.current) {
       try {
-        const exported = await editorRef.current.exportMarkdown()
-        if (loadedPathRef.current !== currentPath) return 'skipped'
+        const editor = editorRef.current
+        const exported = await editor.exportMarkdown()
+        const sameDocument =
+          loadedIsLinkedRef.current === startIsLinked &&
+          loadedGroupIdRef.current === startGroupId &&
+          loadedPathRef.current === currentPath
+        if (!sameDocument) return 'skipped'
         if (exported !== contentRef.current) updateContent(exported)
         contentToSave = exported
       } catch (err) {
@@ -473,11 +621,33 @@ export function DocumentViewContainer() {
       }
     }
 
-    if (!force && contentToSave === savedContentRef.current && !editingRef.current) {
+    if (!force && contentToSave === savedContentAtStart && !editingAtStart) {
       return 'skipped'
     }
 
-    savingRef.current = true
+    const documentKey = docIdentityKey(startGroupId, currentPath)
+    const previous = saveChainsRef.current.get(documentKey)
+    if (previous) {
+      try {
+        await previous
+      } catch {
+        // The previous attempt surfaces its own outcome; continue with this one.
+      }
+    }
+    const sameDocumentNow =
+      loadedIsLinkedRef.current === startIsLinked &&
+      loadedGroupIdRef.current === startGroupId &&
+      loadedPathRef.current === currentPath
+    if (
+      !force &&
+      sameDocumentNow &&
+      contentToSave === savedContentRef.current &&
+      !editingRef.current
+    ) {
+      return 'skipped'
+    }
+
+    const baseHash = docBaseHashesRef.current.get(documentKey) ?? startBaseHash
     if (!silent) {
       setSaving(true)
       setError('')
@@ -486,8 +656,8 @@ export function DocumentViewContainer() {
       path: currentPath,
       content: contentToSave,
     }
-    if (!force && baseHashRef.current) {
-      payload.base_hash = baseHashRef.current
+    if (!force && baseHash) {
+      payload.base_hash = baseHash
     }
 
     const task = (async (): Promise<AutosaveOutcome> => {
@@ -506,13 +676,22 @@ export function DocumentViewContainer() {
         } else {
           data = await api.put<FileContent>('/files/content', payload)
         }
-        ignoreSelfSaveUntilRef.current = Date.now() + 2000
+        docBaseHashesRef.current.set(documentKey, data.hash)
+        setCachedDocContent(currentPath, startGroupId, {
+          path: data.path,
+          content: contentToSave,
+          mtime_ns: data.mtime_ns,
+          size: data.size,
+          hash: data.hash,
+        })
+        attachmentsCacheRef.current.delete(currentPath)
         const active =
           loadedPathRef.current === currentPath &&
           pathRef.current === currentPath &&
           loadedGroupIdRef.current === startGroupId &&
           loadedIsLinkedRef.current === startIsLinked
         if (active) {
+          ignoreSelfSaveUntilRef.current = Date.now() + 2000
           const stillDirty =
             editSeqRef.current !== seqAtStart || contentRef.current !== contentToSave
           savedContentRef.current = contentToSave
@@ -536,11 +715,16 @@ export function DocumentViewContainer() {
             autosaveRef.current?.resume()
           }
           dirtyRef.current = stillDirty || editingRef.current
-          if (!silent) {
-            window.setTimeout(() => {
-              void loadDocumentMeta(pathRef.current)
-            }, 600)
-          }
+          window.setTimeout(() => {
+            if (
+              pathRef.current !== currentPath ||
+              loadedPathRef.current !== currentPath
+            ) {
+              return
+            }
+            void loadDocumentWarnings(currentPath)
+            scheduleAttachments(currentPath)
+          }, 600)
         }
         return 'saved'
       } catch (err) {
@@ -563,15 +747,16 @@ export function DocumentViewContainer() {
         if (active && !silent) setError(message)
         return 'error'
       } finally {
-        savingRef.current = false
         if (!silent) setSaving(false)
       }
     })()
-    savePromiseRef.current = task
+    saveChainsRef.current.set(documentKey, task)
     try {
       return await task
     } finally {
-      if (savePromiseRef.current === task) savePromiseRef.current = null
+      if (saveChainsRef.current.get(documentKey) === task) {
+        saveChainsRef.current.delete(documentKey)
+      }
     }
   }
   saveRef.current = save
@@ -579,7 +764,7 @@ export function DocumentViewContainer() {
   function reloadFromConflict() {
     conflictRef.current = false
     setConflict(false)
-    void loadDoc(path)
+    void loadDoc(path, { forceNetwork: true })
   }
 
   function onBlockSuiteUpdate(markdown: string) {
@@ -718,6 +903,9 @@ export function DocumentViewContainer() {
   function openEditorReady() {
     outlineLockIdRef.current = null
     setupOutlineTracking()
+    perfMark('doc:editor-ready')
+    perfMeasure('doc:switch', 'doc:load-start', 'doc:editor-ready')
+    perfMeasure('doc:content-load', 'doc:load-start', 'doc:content-ready')
   }
 
   // Path changes reload the document. Rapid clicks in the tree are coalesced
@@ -769,15 +957,22 @@ export function DocumentViewContainer() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineParam])
 
-  const version = useEventsStore((state) => state.version)
-  const lastEvent = useEventsStore((state) => state.lastEvent)
+  const lastFileChanges = useEventsStore((state) => state.lastFileChanges)
+  const processedFileChangesRef = useRef<unknown[] | null>(null)
   useEffect(() => {
-    if (isLinked) return
-    if (!lastEvent || lastEvent.type !== 'file.changed' || lastEvent.path !== path) return
+    if (isLinked || lastFileChanges.length === 0) return
+    if (processedFileChangesRef.current === lastFileChanges) return
+    processedFileChangesRef.current = lastFileChanges
+    const currentPath = pathRef.current
+    let currentChange: { path: string; change: string } | null = null
+    for (const change of lastFileChanges) {
+      if (change.path === currentPath) currentChange = change
+    }
+    if (!currentChange || !currentPath) return
     // Our own save also triggers the watcher; never reload the editor for it.
     if (Date.now() < ignoreSelfSaveUntilRef.current) return
     if (conflictRef.current) return
-    if (lastEvent.change === 'deleted') {
+    if (currentChange.change === 'deleted') {
       navigate('/doc')
       return
     }
@@ -785,10 +980,10 @@ export function DocumentViewContainer() {
       setExternalChange(true)
       autosaveRef.current?.pause()
     } else {
-      void loadDoc(path)
+      void loadDoc(currentPath, { forceNetwork: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version, lastEvent, path])
+  }, [lastFileChanges, isLinked, navigate])
 
   useEffect(() => {
     const items = outline
@@ -847,6 +1042,7 @@ export function DocumentViewContainer() {
     () => () => {
       autosaveRef.current?.dispose()
       window.clearTimeout(metaTimerRef.current)
+      window.clearTimeout(attachmentsTimerRef.current)
       window.clearTimeout(loadDelayRef.current)
       stopOutlineTracking()
     },
@@ -915,7 +1111,7 @@ export function DocumentViewContainer() {
             onChangeView={changeView}
             onEditName={() => setRenameOpen(true)}
             onRename={() => setRenameOpen(true)}
-            onAttachments={() => setAttachmentsOpen(true)}
+            onAttachments={openAttachments}
             onDelete={() => void deleteCurrent()}
           />
         }
@@ -923,7 +1119,7 @@ export function DocumentViewContainer() {
         warnings={warnings}
         externalChange={externalChange}
         conflict={conflict}
-        loading={loading}
+        loading={loading || (Boolean(path) && loadedContentKey !== `${groupId ?? ''}:${path}`)}
         view={view}
         body={body}
         outline={

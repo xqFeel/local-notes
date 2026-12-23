@@ -12,6 +12,8 @@ export {
 } from './utils/docPath'
 export { normalizeEntryName } from './utils/names'
 export type { EntryKind, NameResult } from './utils/names'
+export { extractOutline } from './utils/outline'
+export type { OutlineItem } from './utils/outline'
 export {
   assetUrl,
   decodeUri,
@@ -22,4 +24,12 @@ export {
   vaultRootRelative,
 } from './utils/paths'
 export { readRecentDocs, rememberRecentDoc } from './utils/recent'
+export {
+  docContentCacheKey,
+  invalidateCachedDocContent,
+  loadCachedDocContent,
+  peekCachedDocContent,
+  setCachedDocContent,
+} from './utils/docContentCache'
+export type { CachedDocContent } from './utils/docContentCache'
 export { markWorkspaceReady, readWorkspaceReady } from './utils/workspace'
