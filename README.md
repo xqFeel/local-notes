@@ -81,4 +81,4 @@ vault/          Markdown Vault（不入库）
 
 ## 许可证
 
-本项目基于 [MIT License](LICENSE) 开源。不在 MIT 许可范围内， 仅供个人学习使用，谨慎商用。
+本项目基于 [MIT License](LICENSE) 开源。仅供个人学习使用，谨慎商用。
