@@ -604,9 +604,30 @@ function ActivityCanvasInner({
     })
   }, [])
 
+  const setResizeGuides = useCallback(
+    (flowLinesX: number[], flowLinesY: number[]) => {
+      const viewport = getViewport()
+      const nextX = flowLinesX.map((line) => viewport.x + line * viewport.zoom)
+      const nextY = flowLinesY.map((line) => viewport.y + line * viewport.zoom)
+      setGuideLinesX((previous) =>
+        previous.length === nextX.length &&
+        previous.every((line, index) => Math.abs(line - nextX[index]) < 0.5)
+          ? previous
+          : nextX,
+      )
+      setGuideLinesY((previous) =>
+        previous.length === nextY.length &&
+        previous.every((line, index) => Math.abs(line - nextY[index]) < 0.5)
+          ? previous
+          : nextY,
+      )
+    },
+    [getViewport],
+  )
+
   const interaction = useMemo(
-    () => ({ beginGesture, endGesture, previewFrameResize }),
-    [beginGesture, endGesture, previewFrameResize],
+    () => ({ beginGesture, endGesture, previewFrameResize, setResizeGuides }),
+    [beginGesture, endGesture, previewFrameResize, setResizeGuides],
   )
 
   useEffect(() => {

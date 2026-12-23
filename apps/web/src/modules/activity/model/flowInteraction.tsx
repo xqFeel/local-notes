@@ -8,6 +8,8 @@ export interface FlowInteractionContextValue {
   endGesture: () => void
   /** Preview neighbor frame movement while the selected frame is being resized. */
   previewFrameResize: (frameId: string, rect: FrameRect) => void
+  /** Show alignment guide lines (flow coordinates) during resize. */
+  setResizeGuides: (linesX: number[], linesY: number[]) => void
 }
 
 export const FlowInteractionContext =
