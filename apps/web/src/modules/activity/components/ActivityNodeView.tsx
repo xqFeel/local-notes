@@ -90,11 +90,14 @@ export function ActivityNodeView({
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') setOpenTabId(null)
     }
+    const closeOnViewportChange = () => setOpenTabId(null)
     window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('flow-viewport-change', closeOnViewportChange)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('flow-viewport-change', closeOnViewportChange)
     }
   }, [openTabId, data.id])
 

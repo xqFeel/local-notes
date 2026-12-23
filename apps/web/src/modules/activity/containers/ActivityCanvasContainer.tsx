@@ -44,6 +44,13 @@ import { ActivityFrameNodeContainer } from './ActivityFrameNodeContainer'
 import { ActivityNodeContainer } from './ActivityNodeContainer'
 import { EDGE_STYLES } from '../lib/edgeTheme'
 import {
+  buildClipboardPayload,
+  getClipboardBounds,
+  readClipboardData,
+  writeClipboardData,
+  type FlowClipboardData,
+} from '../lib/flowClipboard'
+import {
   nodeAbsoluteBox,
   resolveEdgeHandles,
   sourceHandleOf,
@@ -194,6 +201,7 @@ function toFlowEdge(
     labelBgStyle: EDGE_LABEL_BG_STYLE,
     style: selected ? visual.selectedStyle : visual.defaultStyle,
     markerEnd: visual.markerEnd,
+    interactionWidth: 28,
   }
 }
 
@@ -267,7 +275,6 @@ function buildFlowNodes(
   const activityNodes = nodes.map((node): ActivityGraphNode => {
     const old = previousById.get(node.id)
     const size = activityNodeSize(node)
-    const extent = node.parentId ? 'parent' : undefined
     if (
       old &&
       old.type === 'activity' &&
@@ -275,7 +282,7 @@ function buildFlowNodes(
       old.position.x === node.x &&
       old.position.y === node.y &&
       old.parentId === node.parentId &&
-      old.extent === extent &&
+      old.extent === undefined &&
       old.width === size.width &&
       old.height === size.height &&
       old.draggable === !readOnly &&
@@ -289,7 +296,6 @@ function buildFlowNodes(
       position: { x: node.x, y: node.y },
       data: node as ActivityNodeData,
       parentId: node.parentId,
-      extent,
       draggable: !readOnly,
       selectable: true,
       deletable: !readOnly,
@@ -307,6 +313,30 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max)
 }
 
+function findFrameAtPoint(
+  frames: ActivityFrame[],
+  point: { x: number; y: number },
+): ActivityFrame | undefined {
+  let best: ActivityFrame | undefined
+  let bestArea = Number.POSITIVE_INFINITY
+  for (const frame of frames) {
+    if (
+      point.x < frame.x ||
+      point.x > frame.x + frame.width ||
+      point.y < frame.y ||
+      point.y > frame.y + frame.height
+    ) {
+      continue
+    }
+    const area = frame.width * frame.height
+    if (area < bestArea) {
+      best = frame
+      bestArea = area
+    }
+  }
+  return best
+}
+
 interface ActivityCanvasInnerProps extends ActivityCanvasContainerProps {
   handleRef: ForwardedRef<ActivityCanvasHandle>
 }
@@ -320,8 +350,15 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   const setEdgeType = useActivityStore((state) => state.setEdgeType)
   const setEdgeRoute = useActivityStore((state) => state.setEdgeRoute)
 
-  const { fitView, screenToFlowPosition, getViewport, zoomIn, zoomOut, zoomTo } =
-    useReactFlow<ActivityGraphNode>()
+  const {
+    fitView,
+    screenToFlowPosition,
+    getViewport,
+    zoomIn,
+    zoomOut,
+    zoomTo,
+    setViewport,
+  } = useReactFlow<ActivityGraphNode>()
   const nodesInitialized = useNodesInitialized()
 
   const canvasRef = useRef<HTMLDivElement>(null)
@@ -345,6 +382,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   const snapDiffRef = useRef({ x: 0, y: 0 })
   const dragRafRef = useRef<number | null>(null)
   const latestDragNodeRef = useRef<ActivityGraphNode | null>(null)
+  const selectionStartRef = useRef<{ x: number; y: number } | null>(null)
   const autoFitDoneRef = useRef(false)
   const gestureCountRef = useRef(0)
   const pendingKeyboardMovesRef = useRef(new Map<string, { x: number; y: number }>())
@@ -358,6 +396,21 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   const [guideLinesY, setGuideLinesY] = useState<number[]>([])
   const [connecting, setConnecting] = useState(false)
   const [connectTargetId, setConnectTargetId] = useState<string | null>(null)
+  const [dragTargetFrameId, setDragTargetFrameId] = useState<string | null>(null)
+  const [dropPreview, setDropPreview] = useState<{
+    clientX: number
+    clientY: number
+    flowX: number
+    flowY: number
+    kind: 'shape' | 'term'
+    shape?: ActivityShape
+    frameId?: string
+  } | null>(null)
+  const clipboardRef = useRef<FlowClipboardData | null>(null)
+  const pendingSelectionRef = useRef<Set<string> | null>(null)
+  const lastPointerClientRef = useRef<{ x: number; y: number } | null>(null)
+  const lastDraggedShapeRef = useRef<ActivityShape>('rect')
+  const farLodRef = useRef(false)
   const selectedNodeIds = useActivityUiStore((state) => state.selectedNodeIds)
 
   const [edgeMenu, setEdgeMenu] = useState<{ edgeId: string; x: number; y: number } | null>(
@@ -367,6 +420,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     null,
   )
   const [edgeLabelDraft, setEdgeLabelDraft] = useState('')
+  const [edgeLabelFocus, setEdgeLabelFocus] = useState(false)
   const [selectionMode, setSelectionMode] = useState(false)
   const [frameDrawMode, setFrameDrawMode] = useState(false)
   const [drawRect, setDrawRect] = useState<{
@@ -382,6 +436,24 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     if (active) canvas.dataset.interacting = 'true'
     else delete canvas.dataset.interacting
   }, [])
+
+  const setZoomVars = useCallback((zoom: number) => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const safeZoom = zoom > 0 ? zoom : 1
+    canvas.style.setProperty('--flow-zoom', String(safeZoom))
+    canvas.style.setProperty('--flow-zoom-inv', String(1 / safeZoom))
+    const far = farLodRef.current ? safeZoom <= 0.62 : safeZoom <= 0.55
+    if (far !== farLodRef.current) {
+      farLodRef.current = far
+      if (far) canvas.dataset.lod = 'far'
+      else delete canvas.dataset.lod
+    }
+  }, [])
+
+  useEffect(() => {
+    setZoomVars(getViewport().zoom)
+  }, [setZoomVars, getViewport])
 
   const beginGesture = useCallback(() => {
     gestureCountRef.current += 1
@@ -420,7 +492,10 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   )
 
   const commitGraphPositions = useCallback(
-    (entries: Map<string, { x: number; y: number }>, snap?: { x: number; y: number }) => {
+    (
+      entries: Map<string, { x: number; y: number; parentId?: string | null }>,
+      snap?: { x: number; y: number },
+    ) => {
       if (!entries.size) return
       const store = useActivityStore.getState()
       const frameMap = getFrameMap(store)
@@ -429,7 +504,12 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
         if (frameMap.has(id)) draggedFrameIds.add(id)
       }
       const nextFrames: Array<{ id: string; x: number; y: number }> = []
-      const nextNodes: Array<{ id: string; x: number; y: number }> = []
+      const nextNodes: Array<{
+        id: string
+        x: number
+        y: number
+        parentId?: string | null
+      }> = []
       const snapX = snap?.x ?? 0
       const snapY = snap?.y ?? 0
       for (const [id, position] of entries) {
@@ -442,7 +522,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
         const node = getNodeById(store, id)
         if (!node) continue
         if (node.parentId && draggedFrameIds.has(node.parentId)) continue
-        nextNodes.push({ id, x, y })
+        nextNodes.push({ id, x, y, parentId: position.parentId })
       }
       if (!nextFrames.length && !nextNodes.length) return
       store.moveEntities({ frames: nextFrames, nodes: nextNodes })
@@ -543,8 +623,10 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   useEffect(() => {
     if (!nodesInitialized || autoFitDoneRef.current) return
     autoFitDoneRef.current = true
-    void fitView({ padding: 0.14, duration: 0, minZoom: 0.35, maxZoom: 1.6 })
-  }, [nodesInitialized, fitView])
+    void fitView({ padding: 0.14, duration: 0, minZoom: 0.35, maxZoom: 1.6 }).then(() => {
+      setZoomVars(getViewport().zoom)
+    })
+  }, [nodesInitialized, fitView, getViewport, setZoomVars])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -618,6 +700,48 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   }, [connectTargetId])
 
   useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas || !dragTargetFrameId) return
+    const element = canvas.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${dragTargetFrameId}"]`,
+    )
+    element?.classList.add('drop-target')
+    return () => element?.classList.remove('drop-target')
+  }, [dragTargetFrameId])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const frameId = dropPreview?.frameId
+    if (!canvas || !frameId) return
+    const element = canvas.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${frameId}"]`,
+    )
+    element?.classList.add('drop-target')
+    return () => element?.classList.remove('drop-target')
+  }, [dropPreview?.frameId])
+
+  useEffect(() => {
+    const pending = pendingSelectionRef.current
+    if (!pending || !pending.size) return
+    const existing = new Set(nodesRef.current.map((node) => node.id))
+    if (![...pending].some((id) => existing.has(id))) return
+    pendingSelectionRef.current = null
+    setNodes((previous) =>
+      previous.map((node) => ({ ...node, selected: pending.has(node.id) })),
+    )
+    setFlowEdges((previous) => {
+      let changed = false
+      const next = previous.map((edge) => {
+        if (!edge.selected) return edge
+        changed = true
+        return applyEdgeSelectionStyle({ ...edge, selected: false })
+      })
+      return changed ? next : previous
+    })
+    useActivityUiStore.getState().setSelection(pending, [])
+  }, [nodes, flowEdges])
+
+  useEffect(() => {
     if (!nodeMenu) return
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target
@@ -627,6 +751,18 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     window.addEventListener('pointerdown', onPointerDown, true)
     return () => window.removeEventListener('pointerdown', onPointerDown, true)
   }, [nodeMenu])
+
+  useEffect(() => {
+    if (!edgeMenu) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Element && target.closest('.edge-popover')) return
+      setEdgeMenu(null)
+      setEdgeLabelFocus(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => window.removeEventListener('pointerdown', onPointerDown, true)
+  }, [edgeMenu])
 
   const menuEdge = edgeMenu
     ? getEdgeById({ edges: storeEdges }, edgeMenu.edgeId)
@@ -750,6 +886,39 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
 
   function closeEdgeMenu() {
     setEdgeMenu(null)
+    setEdgeLabelFocus(false)
+  }
+
+  function openEdgeMenu(
+    edge: Edge,
+    clientX: number,
+    clientY: number,
+    focusLabel = false,
+  ) {
+    if (readOnly) return
+    setNodeMenu(null)
+    const rect = canvasRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const width = 190
+    const height = 430
+    setEdgeMenu({
+      edgeId: edge.id,
+      x: Math.max(8, Math.min(clientX - rect.left, rect.width - width - 8)),
+      y: Math.max(8, Math.min(clientY - rect.top, rect.height - height - 8)),
+    })
+    setEdgeLabelDraft(
+      getEdgeById(useActivityStore.getState(), edge.id)?.label ?? '',
+    )
+    setEdgeLabelFocus(focusLabel)
+  }
+
+  function insertNodeOnMenuEdge() {
+    if (!edgeMenu) return
+    const newNodeId = useActivityStore.getState().splitEdgeWithNode(edgeMenu.edgeId)
+    closeEdgeMenu()
+    if (newNodeId) {
+      pendingSelectionRef.current = new Set([newNodeId])
+    }
   }
 
   const handleNodeClick: NodeMouseHandler<ActivityGraphNode> = (event, node) => {
@@ -784,20 +953,11 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   }
 
   function onEdgeClick(event: ReactMouseEvent, edge: Edge) {
-    if (readOnly) return
-    setNodeMenu(null)
-    const rect = canvasRef.current?.getBoundingClientRect()
-    if (!rect) return
-    const width = 190
-    const height = 390
-    setEdgeMenu({
-      edgeId: edge.id,
-      x: Math.max(8, Math.min(event.clientX - rect.left, rect.width - width - 8)),
-      y: Math.max(8, Math.min(event.clientY - rect.top, rect.height - height - 8)),
-    })
-    setEdgeLabelDraft(
-      getEdgeById(useActivityStore.getState(), edge.id)?.label ?? '',
-    )
+    openEdgeMenu(edge, event.clientX, event.clientY, false)
+  }
+
+  function onEdgeDoubleClick(event: ReactMouseEvent, edge: Edge) {
+    openEdgeMenu(edge, event.clientX, event.clientY, true)
   }
 
   function saveEdgeLabel() {
@@ -809,25 +969,15 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   function applyEdgeType(type: ActivityEdgeType) {
     if (!edgeMenu) return
     setEdgeType(edgeMenu.edgeId, type)
-    closeEdgeMenu()
   }
 
   function applyEdgeRoute(route: ActivityEdgeRoute) {
     if (!edgeMenu) return
     setEdgeRoute(edgeMenu.edgeId, route)
-    closeEdgeMenu()
   }
 
   function frameAtPoint(point: { x: number; y: number }) {
-    return useActivityStore
-      .getState()
-      .frames.find(
-        (frame) =>
-          point.x >= frame.x &&
-          point.x <= frame.x + frame.width &&
-          point.y >= frame.y &&
-          point.y <= frame.y + frame.height,
-      )
+    return findFrameAtPoint(useActivityStore.getState().frames, point)
   }
 
   function addShapeAt(
@@ -860,12 +1010,13 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
 
   function onShapeDragStart(event: DragEvent<HTMLButtonElement>, shape: ActivityShape) {
     if (!event.dataTransfer) return
+    lastDraggedShapeRef.current = shape
     event.dataTransfer.effectAllowed = 'copy'
     event.dataTransfer.setData(SHAPE_MIME, shape)
     event.dataTransfer.setData('text/plain', shape)
   }
 
-  function dragType(event: DragEvent<HTMLDivElement>) {
+  function dragType(event: DragEvent<HTMLDivElement>): 'shape' | 'term' | null {
     const types = event.dataTransfer?.types ?? []
     if (types.includes(SHAPE_MIME)) return 'shape'
     if (types.includes(TERM_MIME)) return 'term'
@@ -874,9 +1025,39 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
 
   function handleDragOver(event: DragEvent<HTMLDivElement>) {
     if (readOnly) return
-    if (!dragType(event)) return
+    const type = dragType(event)
+    if (!type) return
     event.preventDefault()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+    const rect = canvasRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const flow = screenToFlowPosition({ x: event.clientX, y: event.clientY })
+    const frame = frameAtPoint(flow)
+    const next = {
+      clientX: Math.round(event.clientX - rect.left),
+      clientY: Math.round(event.clientY - rect.top),
+      flowX: flow.x,
+      flowY: flow.y,
+      kind: type,
+      shape: type === 'shape' ? lastDraggedShapeRef.current : undefined,
+      frameId: frame?.id,
+    }
+    setDropPreview((previous) =>
+      previous &&
+      previous.clientX === next.clientX &&
+      previous.clientY === next.clientY &&
+      previous.kind === next.kind &&
+      previous.shape === next.shape &&
+      previous.frameId === next.frameId
+        ? previous
+        : next,
+    )
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    const related = event.relatedTarget as Node | null
+    if (related && event.currentTarget.contains(related)) return
+    setDropPreview(null)
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
@@ -884,6 +1065,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     const type = dragType(event)
     if (!type) return
     event.preventDefault()
+    setDropPreview(null)
     const point = screenToFlowPosition({ x: event.clientX, y: event.clientY })
 
     if (type === 'shape') {
@@ -1046,6 +1228,14 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       w: node.measured?.width ?? node.width ?? size.width,
       h: node.measured?.height ?? node.height ?? size.height,
     }
+    const targetFrame = findFrameAtPoint(store.frames, {
+      x: box.x + box.w / 2,
+      y: box.y + box.h / 2,
+    })
+    const nextTargetId = targetFrame?.id ?? null
+    setDragTargetFrameId((previousId) =>
+      previousId === nextTargetId ? previousId : nextTargetId,
+    )
     applyAlignmentSnap(node.id, box, session.nodeTargets)
   }
 
@@ -1055,6 +1245,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     setNodeMenu(null)
     setGuideLinesX([])
     setGuideLinesY([])
+    setDragTargetFrameId(null)
     snapDiffRef.current = { x: 0, y: 0 }
     latestDragNodeRef.current = null
     if (dragRafRef.current !== null) {
@@ -1168,11 +1359,58 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     latestDragNodeRef.current = null
     const session = dragSessionRef.current
     computeDragSnap(node)
+    const store = useActivityStore.getState()
+    const frameMap = getFrameMap(store)
     const dragged = draggedNodes?.length ? draggedNodes : [node]
-    const entries = new Map<string, { x: number; y: number }>()
+    const entries = new Map<
+      string,
+      { x: number; y: number; parentId?: string | null }
+    >()
     for (const item of dragged) {
       if (session?.skipNodeIds.has(item.id)) continue
-      entries.set(item.id, { x: item.position.x, y: item.position.y })
+      if (item.type === 'frame') {
+        entries.set(item.id, { x: item.position.x, y: item.position.y })
+        continue
+      }
+      const stored = getNodeById(store, item.id)
+      if (!stored) continue
+      const sourceFrame = stored.parentId ? frameMap.get(stored.parentId) : undefined
+      const absX = (sourceFrame?.x ?? 0) + item.position.x
+      const absY = (sourceFrame?.y ?? 0) + item.position.y
+      const size = activityNodeSize(stored)
+      const targetFrame = findFrameAtPoint(store.frames, {
+        x: absX + size.width / 2,
+        y: absY + size.height / 2,
+      })
+      if (!targetFrame) {
+        entries.set(item.id, { x: absX, y: absY, parentId: null })
+        continue
+      }
+      if (targetFrame.id === stored.parentId) {
+        entries.set(item.id, {
+          x: item.position.x,
+          y: item.position.y,
+          parentId: targetFrame.id,
+        })
+        continue
+      }
+      const relativeX = absX - targetFrame.x
+      const relativeY = absY - targetFrame.y
+      const maxX = targetFrame.width - size.width - 16
+      const maxY = targetFrame.height - size.height - 10
+      const nextX =
+        maxX >= 16
+          ? clamp(relativeX, 16, maxX)
+          : Math.max(0, Math.min(relativeX, targetFrame.width - size.width))
+      const nextY =
+        maxY >= 56
+          ? clamp(relativeY, 56, maxY)
+          : Math.max(0, Math.min(relativeY, targetFrame.height - size.height))
+      entries.set(item.id, {
+        x: nextX,
+        y: nextY,
+        parentId: targetFrame.id,
+      })
     }
     if (!entries.size) {
       entries.set(node.id, { x: node.position.x, y: node.position.y })
@@ -1198,12 +1436,118 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     snapDiffRef.current = { x: 0, y: 0 }
     setGuideLinesX([])
     setGuideLinesY([])
+    setDragTargetFrameId(null)
     endGesture()
   }
 
+  const buildSelectionClipboard = useCallback((): FlowClipboardData | null => {
+    const store = useActivityStore.getState()
+    const selectedIds = new Set(
+      nodesRef.current
+        .filter((node) => node.selected)
+        .map((node) => node.id),
+    )
+    if (!selectedIds.size) return null
+    return buildClipboardPayload(
+      store.frames,
+      store.nodes,
+      store.edges,
+      selectedIds,
+    )
+  }, [])
+
+  const getPasteCenter = useCallback((): { x: number; y: number } => {
+    const canvas = canvasRef.current
+    const rect = canvas?.getBoundingClientRect()
+    if (!canvas || !rect) return { x: 0, y: 0 }
+    const pointer = lastPointerClientRef.current
+    if (
+      pointer &&
+      pointer.x >= rect.left &&
+      pointer.x <= rect.right &&
+      pointer.y >= rect.top &&
+      pointer.y <= rect.bottom
+    ) {
+      return screenToFlowPosition({ x: pointer.x, y: pointer.y })
+    }
+    return screenToFlowPosition({
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    })
+  }, [screenToFlowPosition])
+
+  const pasteClipboardData = useCallback(
+    (data: FlowClipboardData, center: { x: number; y: number }) => {
+      if (readOnly) return
+      const result = useActivityStore.getState().pasteClipboard(
+        { frames: data.frames, nodes: data.nodes, edges: data.edges },
+        center,
+      )
+      const ids = new Set([...result.frameIds, ...result.nodeIds])
+      if (!ids.size) return
+      pendingSelectionRef.current = ids
+      setNodeMenu(null)
+      setEdgeMenu(null)
+    },
+    [readOnly],
+  )
+
+  const copySelection = useCallback(() => {
+    if (readOnly) return
+    const data = buildSelectionClipboard()
+    if (!data) return
+    clipboardRef.current = data
+    void writeClipboardData(data)
+  }, [buildSelectionClipboard, readOnly])
+
+  const cutSelection = useCallback(() => {
+    if (readOnly) return
+    const data = buildSelectionClipboard()
+    if (!data) return
+    clipboardRef.current = data
+    void writeClipboardData(data)
+    const selectedNodeIds = nodesRef.current
+      .filter((node) => node.selected)
+      .map((node) => node.id)
+    const copiedNodeIds = data.nodes.map((node) => node.id)
+    const selectedEdgeIds = flowEdgesRef.current
+      .filter((edge) => edge.selected)
+      .map((edge) => edge.id)
+    const nodeIds = [...new Set([...selectedNodeIds, ...copiedNodeIds])]
+    useActivityStore.getState().removeEntities({
+      nodeIds,
+      edgeIds: selectedEdgeIds,
+      keepFrameChildren: false,
+    })
+  }, [buildSelectionClipboard, readOnly])
+
+  const duplicateSelection = useCallback(() => {
+    if (readOnly) return
+    const data = buildSelectionClipboard()
+    if (!data) return
+    const bounds = getClipboardBounds(data)
+    pasteClipboardData(data, {
+      x: bounds.centerX + bounds.width + 24,
+      y: bounds.centerY,
+    })
+  }, [buildSelectionClipboard, pasteClipboardData, readOnly])
+
+  const pasteFromClipboard = useCallback(async () => {
+    if (readOnly) return
+    let data = clipboardRef.current
+    if (!data) {
+      data = await readClipboardData()
+      if (data) clipboardRef.current = data
+    }
+    if (!data) return
+    pasteClipboardData(data, getPasteCenter())
+  }, [getPasteCenter, pasteClipboardData, readOnly])
+
   const fitAll = useCallback(() => {
-    void fitView({ padding: 0.14, duration: 300, minZoom: 0.35, maxZoom: 1.6 })
-  }, [fitView])
+    void fitView({ padding: 0.14, duration: 300, minZoom: 0.35, maxZoom: 1.6 }).then(() => {
+      setZoomVars(getViewport().zoom)
+    })
+  }, [fitView, getViewport, setZoomVars])
 
   const fitSelection = useCallback(() => {
     if (!selectedNodeIds.size) return
@@ -1345,6 +1689,30 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
         selectAll()
         return
       }
+      if (mod && lower === 'c') {
+        if (readOnly || !nodesRef.current.some((node) => node.selected)) return
+        event.preventDefault()
+        copySelection()
+        return
+      }
+      if (mod && lower === 'x') {
+        if (readOnly || !nodesRef.current.some((node) => node.selected)) return
+        event.preventDefault()
+        cutSelection()
+        return
+      }
+      if (mod && lower === 'v') {
+        if (readOnly) return
+        event.preventDefault()
+        void pasteFromClipboard()
+        return
+      }
+      if (mod && lower === 'd') {
+        if (readOnly || !nodesRef.current.some((node) => node.selected)) return
+        event.preventDefault()
+        duplicateSelection()
+        return
+      }
       if (key === 'Escape') {
         if (edgeMenu || nodeMenu) {
           event.preventDefault()
@@ -1421,14 +1789,22 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     selectionMode,
     frameDrawMode,
     commitGraphPositions,
+    copySelection,
+    cutSelection,
+    duplicateSelection,
+    pasteFromClipboard,
   ])
 
   useImperativeHandle(handleRef, () => ({ fitAll }), [fitAll])
 
   useEffect(() => {
     if (!frameDrawMode || readOnly) return
-    let start: { clientX: number; clientY: number } | null = null
+    let startFlow: { x: number; y: number } | null = null
+    let lastFlow: { x: number; y: number } | null = null
+    let lastClient: { clientX: number; clientY: number } | null = null
     let gestureActive = false
+    let rafId: number | null = null
+    let lastPanAt = 0
 
     const startGesture = () => {
       if (gestureActive) return
@@ -1440,14 +1816,63 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       gestureActive = false
       endGesture()
     }
+    const cancelPanLoop = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
+    }
 
-    const localPoint = (event: PointerEvent) => {
+    const setOverlay = () => {
+      if (!startFlow || !lastFlow) return
+      const viewport = getViewport()
+      const left = Math.min(startFlow.x, lastFlow.x)
+      const top = Math.min(startFlow.y, lastFlow.y)
+      const right = Math.max(startFlow.x, lastFlow.x)
+      const bottom = Math.max(startFlow.y, lastFlow.y)
+      setDrawRect({
+        x: viewport.x + left * viewport.zoom,
+        y: viewport.y + top * viewport.zoom,
+        width: (right - left) * viewport.zoom,
+        height: (bottom - top) * viewport.zoom,
+      })
+    }
+
+    const panTick = (time: number) => {
+      rafId = null
+      if (!startFlow || !lastClient) return
       const bounds = canvasRef.current?.getBoundingClientRect()
-      if (!bounds) return null
-      return {
-        x: Math.min(Math.max(event.clientX - bounds.left, 0), bounds.width),
-        y: Math.min(Math.max(event.clientY - bounds.top, 0), bounds.height),
-        bounds,
+      if (!bounds) return
+      const edge = 20
+      const maxStep = 30
+      let dx = 0
+      let dy = 0
+      if (lastClient.clientX < bounds.left + edge) {
+        dx = -Math.min(maxStep, bounds.left + edge - lastClient.clientX)
+      } else if (lastClient.clientX > bounds.right - edge) {
+        dx = Math.min(maxStep, lastClient.clientX - (bounds.right - edge))
+      }
+      if (lastClient.clientY < bounds.top + edge) {
+        dy = -Math.min(maxStep, bounds.top + edge - lastClient.clientY)
+      } else if (lastClient.clientY > bounds.bottom - edge) {
+        dy = Math.min(maxStep, lastClient.clientY - (bounds.bottom - edge))
+      }
+      if (dx !== 0 || dy !== 0) {
+        if (time - lastPanAt >= 30) {
+          lastPanAt = time
+          const viewport = getViewport()
+          const zoom = viewport.zoom || 1
+          void setViewport({
+            x: viewport.x + dx,
+            y: viewport.y + dy,
+            zoom: viewport.zoom,
+          })
+          if (lastFlow) {
+            lastFlow = { x: lastFlow.x - dx / zoom, y: lastFlow.y - dy / zoom }
+            setOverlay()
+          }
+        }
+        rafId = requestAnimationFrame(panTick)
       }
     }
 
@@ -1457,79 +1882,100 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       if (!(target instanceof Element) || !target.closest('.react-flow__pane')) return
       event.preventDefault()
       event.stopPropagation()
-      const point = localPoint(event)
-      if (!point) return
-      start = { clientX: event.clientX, clientY: event.clientY }
-      setDrawRect({ x: point.x, y: point.y, width: 0, height: 0 })
+      const bounds = canvasRef.current?.getBoundingClientRect()
+      if (!bounds) return
+      const flow = screenToFlowPosition({ x: event.clientX, y: event.clientY })
+      startFlow = flow
+      lastFlow = { ...flow }
+      lastClient = { clientX: event.clientX, clientY: event.clientY }
+      setDrawRect({
+        x: event.clientX - bounds.left,
+        y: event.clientY - bounds.top,
+        width: 0,
+        height: 0,
+      })
       startGesture()
     }
 
     const onPointerMove = (event: PointerEvent) => {
-      if (!start) return
-      const point = localPoint(event)
-      if (!point) return
-      const sx = start.clientX - point.bounds.left
-      const sy = start.clientY - point.bounds.top
-      setDrawRect({
-        x: Math.min(sx, point.x),
-        y: Math.min(sy, point.y),
-        width: Math.abs(point.x - sx),
-        height: Math.abs(point.y - sy),
+      if (!startFlow) return
+      lastClient = { clientX: event.clientX, clientY: event.clientY }
+      lastFlow = screenToFlowPosition({
+        x: event.clientX,
+        y: event.clientY,
       })
+      setOverlay()
+      if (rafId === null) rafId = requestAnimationFrame(panTick)
     }
 
     const onPointerUp = (event: PointerEvent) => {
-      if (!start) return
-      const point = localPoint(event)
-      const origin = start
-      start = null
+      if (!startFlow) return
+      const origin = startFlow
+      const end = screenToFlowPosition({
+        x: event.clientX,
+        y: event.clientY,
+      })
+      startFlow = null
+      lastFlow = null
+      lastClient = null
+      cancelPanLoop()
       setDrawRect(null)
       setFrameDrawMode(false)
       stopGesture()
-      if (!point) return
-      const sx = origin.clientX - point.bounds.left
-      const sy = origin.clientY - point.bounds.top
-      const left = Math.min(sx, point.x)
-      const top = Math.min(sy, point.y)
-      const right = Math.max(sx, point.x)
-      const bottom = Math.max(sy, point.y)
-      if (right - left < 16 || bottom - top < 16) return
-
-      const first = screenToFlowPosition({
-        x: point.bounds.left + left,
-        y: point.bounds.top + top,
-      })
-      const second = screenToFlowPosition({
-        x: point.bounds.left + right,
-        y: point.bounds.top + bottom,
-      })
+      const left = Math.min(origin.x, end.x)
+      const top = Math.min(origin.y, end.y)
+      const right = Math.max(origin.x, end.x)
+      const bottom = Math.max(origin.y, end.y)
+      const zoom = getViewport().zoom || 1
+      if ((right - left) * zoom < 16 || (bottom - top) * zoom < 16) return
       useActivityStore.getState().addFrame({
-        x: Math.round(first.x),
-        y: Math.round(first.y),
-        width: Math.round(second.x - first.x),
-        height: Math.round(second.y - first.y),
+        x: Math.round(left),
+        y: Math.round(top),
+        width: Math.round(right - left),
+        height: Math.round(bottom - top),
       })
     }
 
     const onPointerCancel = () => {
-      start = null
+      startFlow = null
+      lastFlow = null
+      lastClient = null
+      cancelPanLoop()
       setDrawRect(null)
       setFrameDrawMode(false)
       stopGesture()
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      onPointerCancel()
     }
 
     window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('pointermove', onPointerMove, true)
     window.addEventListener('pointerup', onPointerUp, true)
     window.addEventListener('pointercancel', onPointerCancel, true)
+    window.addEventListener('keydown', onKeyDown, true)
     return () => {
+      cancelPanLoop()
       window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('pointermove', onPointerMove, true)
       window.removeEventListener('pointerup', onPointerUp, true)
       window.removeEventListener('pointercancel', onPointerCancel, true)
+      window.removeEventListener('keydown', onKeyDown, true)
       stopGesture()
     }
-  }, [frameDrawMode, screenToFlowPosition, readOnly, beginGesture, endGesture])
+  }, [
+    frameDrawMode,
+    screenToFlowPosition,
+    getViewport,
+    setViewport,
+    readOnly,
+    beginGesture,
+    endGesture,
+  ])
 
   return (
     <div
@@ -1541,7 +1987,14 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
         readOnly && 'is-readonly',
       )}
       onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
       onDrop={handleDrop}
+      onPointerMove={(event) => {
+        lastPointerClientRef.current = {
+          x: event.clientX,
+          y: event.clientY,
+        }
+      }}
     >
       <FlowReadOnlyContext.Provider value={readOnly}>
         <FlowInteractionContext.Provider value={interaction}>
@@ -1566,8 +2019,45 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
             panOnDrag={!selectionMode && !frameDrawMode}
             nodesDraggable={!readOnly && !selectionMode && !frameDrawMode}
             selectionMode={SelectionMode.Partial}
-            onSelectionEnd={() => {
-              if (!readOnly) setSelectionMode(false)
+            onSelectionStart={(event) => {
+              selectionStartRef.current = { x: event.clientX, y: event.clientY }
+            }}
+            onlyRenderVisibleElements={
+              frames.length + storeNodes.length + storeEdges.length > 120
+            }
+            elevateEdgesOnSelect
+            onSelectionEnd={(event) => {
+              const start = selectionStartRef.current
+              selectionStartRef.current = null
+              if (readOnly) return
+              if (selectionMode) setSelectionMode(false)
+              if (!start) return
+              const a = screenToFlowPosition({ x: start.x, y: start.y })
+              const b = screenToFlowPosition({ x: event.clientX, y: event.clientY })
+              const left = Math.min(a.x, b.x)
+              const top = Math.min(a.y, b.y)
+              const right = Math.max(a.x, b.x)
+              const bottom = Math.max(a.y, b.y)
+              const toDeselect = new Set<string>()
+              for (const node of nodesRef.current) {
+                if (node.type !== 'frame' || !node.selected) continue
+                const width = node.width ?? node.measured?.width ?? 0
+                const height = node.height ?? node.measured?.height ?? 0
+                const x = node.position.x
+                const y = node.position.y
+                const contained =
+                  x >= left - 1 &&
+                  y >= top - 1 &&
+                  x + width <= right + 1 &&
+                  y + height <= bottom + 1
+                if (!contained) toDeselect.add(node.id)
+              }
+              if (!toDeselect.size) return
+              setNodes((previous) =>
+                previous.map((node) =>
+                  toDeselect.has(node.id) ? { ...node, selected: false } : node,
+                ),
+              )
             }}
             minZoom={0.2}
             maxZoom={2}
@@ -1589,6 +2079,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
                   }
             }
             onEdgeClick={readOnly ? undefined : onEdgeClick}
+            onEdgeDoubleClick={readOnly ? undefined : onEdgeDoubleClick}
             onPaneClick={() => {
               closeEdgeMenu()
               setNodeMenu(null)
@@ -1602,6 +2093,10 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
               closeEdgeMenu()
               setNodeMenu(null)
               beginGesture()
+            }}
+            onMove={(_event, viewport) => {
+              setZoomVars(viewport.zoom)
+              window.dispatchEvent(new Event('flow-viewport-change'))
             }}
             onMoveEnd={() => endGesture()}
             onNodeDragStart={readOnly ? undefined : onNodeDragStart}
@@ -1638,6 +2133,18 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
         />
       ))}
 
+      {dropPreview ? (
+        <div
+          className="drop-ghost"
+          style={{
+            left: `${dropPreview.clientX + 12}px`,
+            top: `${dropPreview.clientY + 12}px`,
+          }}
+        >
+          {dropPreview.kind === 'term' ? '术语节点' : '新节点'}
+        </div>
+      ) : null}
+
       {edgeMenu && menuEdge ? (
         <ActivityEdgePopover
           x={edgeMenu.x}
@@ -1649,6 +2156,8 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
           onSaveLabel={saveEdgeLabel}
           onSetType={applyEdgeType}
           onSetRoute={applyEdgeRoute}
+          autoFocusLabel={edgeLabelFocus}
+          onInsertNode={insertNodeOnMenuEdge}
         />
       ) : null}
 

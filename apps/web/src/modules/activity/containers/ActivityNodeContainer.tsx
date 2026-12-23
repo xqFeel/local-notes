@@ -35,11 +35,14 @@ export function ActivityNodeContainer(props: NodeProps<ActivityFlowNode>) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setTermOpen(false)
     }
+    const closeOnViewportChange = () => setTermOpen(false)
     window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('flow-viewport-change', closeOnViewportChange)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('flow-viewport-change', closeOnViewportChange)
     }
   }, [termOpen, id])
 
@@ -66,6 +69,7 @@ export function ActivityNodeContainer(props: NodeProps<ActivityFlowNode>) {
           <NodeResizer
             minWidth={minWidth}
             minHeight={minHeight}
+            keepAspectRatio={shape === 'circle' || shape === 'diamond'}
             isVisible={Boolean(props.selected)}
             color="#94a3b8"
             onResizeStart={() => interaction?.beginGesture()}

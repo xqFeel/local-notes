@@ -1429,3 +1429,133 @@
   border-color: var(--accent);
   background: var(--accent);
 }
+
+/* Screen-space frame titles and resize affordances. The canvas sets
+   --flow-zoom / --flow-zoom-inv from the React Flow viewport so these
+   elements keep a constant screen size when the canvas is zoomed. */
+.frame-handle {
+  top: calc(-26px * var(--flow-zoom-inv, 1));
+  height: calc(24px * var(--flow-zoom-inv, 1));
+  max-width: calc(100% - 16px * var(--flow-zoom-inv, 1));
+}
+
+.frame-title {
+  font-size: calc(0.72rem * var(--flow-zoom-inv, 1));
+  line-height: 1;
+}
+
+.frame-title-input {
+  box-sizing: border-box;
+  width: calc(150px * var(--flow-zoom-inv, 1));
+  height: calc(24px * var(--flow-zoom-inv, 1));
+  padding: 0 calc(6px * var(--flow-zoom-inv, 1));
+  border-width: calc(1px * var(--flow-zoom-inv, 1));
+  border-radius: calc(var(--radius-sm) * 1);
+  font-size: calc(0.72rem * var(--flow-zoom-inv, 1));
+  box-shadow: 0 0 0 calc(3px * var(--flow-zoom-inv, 1)) var(--accent-soft);
+}
+
+.activity-canvas .react-flow__node .react-flow__resize-control.handle {
+  width: calc(18px * var(--flow-zoom-inv, 1));
+  height: calc(18px * var(--flow-zoom-inv, 1));
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.activity-canvas .react-flow__node .react-flow__resize-control.handle::after {
+  position: absolute;
+  inset: calc(4px * var(--flow-zoom-inv, 1));
+  border: calc(2px * var(--flow-zoom-inv, 1)) solid var(--accent);
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  box-shadow: 0 0 0 calc(1px * var(--flow-zoom-inv, 1))
+    color-mix(in srgb, var(--accent) 20%, transparent);
+  content: '';
+}
+
+.activity-canvas .react-flow__node .react-flow__resize-control.line.left,
+.activity-canvas .react-flow__node .react-flow__resize-control.line.right {
+  width: calc(16px * var(--flow-zoom-inv, 1));
+}
+
+.activity-canvas .react-flow__node .react-flow__resize-control.line.top,
+.activity-canvas .react-flow__node .react-flow__resize-control.line.bottom {
+  height: calc(16px * var(--flow-zoom-inv, 1));
+}
+
+.activity-canvas .react-flow__node .react-flow__resize-control.line.left::after,
+.activity-canvas .react-flow__node .react-flow__resize-control.line.right::after {
+  width: calc(2px * var(--flow-zoom-inv, 1));
+  height: calc(30px * var(--flow-zoom-inv, 1));
+}
+
+.activity-canvas .react-flow__node .react-flow__resize-control.line.top::after,
+.activity-canvas .react-flow__node .react-flow__resize-control.line.bottom::after {
+  width: calc(30px * var(--flow-zoom-inv, 1));
+  height: calc(2px * var(--flow-zoom-inv, 1));
+}
+
+.activity-canvas.is-readonly .react-flow__node-frame.selected .frame-node {
+  cursor: default;
+  pointer-events: none;
+}
+
+.react-flow__node.drop-target .frame-node {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.edge-insert-button {
+  height: 1.8rem;
+  margin-top: 0.15rem;
+  padding: 0 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.66rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.edge-insert-button:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* Drop preview ghost while dragging a shape or term onto the canvas */
+.drop-ghost {
+  position: absolute;
+  z-index: 9;
+  display: inline-flex;
+  height: 1.9rem;
+  align-items: center;
+  padding: 0 0.65rem;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  box-shadow: var(--shadow-md);
+  color: var(--accent);
+  font-size: 0.68rem;
+  font-weight: 600;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Low-zoom LOD: keep labels and structure readable while hiding details */
+.activity-canvas[data-lod='far'] .node-desc-tabs,
+.activity-canvas[data-lod='far'] .term-ref-toggle,
+.activity-canvas[data-lod='far'] .diamond-outline {
+  display: none;
+}
+
+.activity-canvas[data-lod='far'] .node-card,
+.activity-canvas[data-lod='far'] .frame-node {
+  box-shadow: var(--shadow-xs);
+}
+
+.activity-canvas[data-lod='far'] .react-flow__edge.selected .react-flow__edge-path {
+  filter: none;
+}

@@ -12,6 +12,8 @@ export interface ActivityEdgePopoverProps {
   onSaveLabel: () => void
   onSetType: (type: ActivityEdgeType) => void
   onSetRoute: (route: ActivityEdgeRoute) => void
+  autoFocusLabel?: boolean
+  onInsertNode?: () => void
 }
 
 /** Presentational edge popover: label, edge type and route. */
@@ -25,6 +27,8 @@ export function ActivityEdgePopover({
   onSaveLabel,
   onSetType,
   onSetRoute,
+  autoFocusLabel = false,
+  onInsertNode,
 }: ActivityEdgePopoverProps) {
   return (
     <div
@@ -39,6 +43,10 @@ export function ActivityEdgePopover({
           className="edge-label-input"
           value={labelDraft}
           placeholder="添加文字"
+          autoFocus={autoFocusLabel}
+          onFocus={(event) => {
+            if (autoFocusLabel) event.currentTarget.select()
+          }}
           onChange={(event) => onLabelChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
@@ -87,6 +95,11 @@ export function ActivityEdgePopover({
         })}
       </div>
 
+      {onInsertNode ? (
+        <button type="button" className="edge-insert-button" onClick={onInsertNode}>
+          在连线中间插入节点
+        </button>
+      ) : null}
       <div className="edge-popover-subhead">走向类型</div>
       <div className="edge-route-list">
         {EDGE_ROUTE_OPTIONS.map((option) => (

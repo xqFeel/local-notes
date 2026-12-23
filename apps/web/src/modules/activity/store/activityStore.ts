@@ -174,13 +174,23 @@ interface ActivityState {
   removeNode: (id: string) => void
   moveEntities: (input: {
     frames?: Array<{ id: string; x: number; y: number }>
-    nodes?: Array<{ id: string; x: number; y: number }>
+    nodes?: Array<{ id: string; x: number; y: number; parentId?: string | null }>
   }) => void
   removeEntities: (input: {
     nodeIds?: string[]
     edgeIds?: string[]
     frameIds?: string[]
+    keepFrameChildren?: boolean
   }) => void
+  pasteClipboard: (
+    payload: {
+      frames: ActivityFrame[]
+      nodes: ActivityNode[]
+      edges: ActivityEdge[]
+    },
+    center: { x: number; y: number },
+  ) => { frameIds: string[]; nodeIds: string[]; edgeIds: string[] }
+  splitEdgeWithNode: (edgeId: string, point?: { x: number; y: number }) => string | undefined
   addEdge: (
     source: string,
     target: string,
@@ -220,6 +230,207 @@ function snapshotOf(state: SnapshotSource): FlowSnapshot {
     nodes: state.nodes,
     edges: state.edges,
     sequence: state.sequence,
+  }
+}
+
+function maxNumericSuffix(ids: Iterable<string>): number {
+  let max = 0
+  for (const id of ids) {
+    const match = /(\d+)$/.exec(id)
+    if (!match) continue
+    const value = Number(match[1])
+    if (Number.isFinite(value) && value > max) max = value
+  }
+  return max
+}
+
+/**
+ * Repair imported/legacy Flow snapshots before they reach the store:
+ * unique ids, valid references, finite geometry and a sequence large enough
+ * for future generated ids. Pure and idempotent.
+ */
+function sanitizeSnapshot(raw: FlowSnapshot): {
+  snapshot: FlowSnapshot
+  repaired: boolean
+} {
+  let repaired = false
+  const frameIds = new Map<string, string>()
+  const usedFrameIds = new Set<string>()
+  const sanitizedFrames: ActivityFrame[] = []
+  let generated = 0
+  for (const frame of raw.frames ?? []) {
+    if (!frame || typeof frame !== 'object') {
+      repaired = true
+      continue
+    }
+    let id = typeof frame.id === 'string' && frame.id ? frame.id : ''
+    if (!id || usedFrameIds.has(id)) {
+      do {
+        generated += 1
+        id = `frame-recovered-${generated}`
+      } while (usedFrameIds.has(id))
+      repaired = true
+    }
+    usedFrameIds.add(id)
+    if (typeof frame.id === 'string') frameIds.set(frame.id, id)
+    const x = Number.isFinite(frame.x) ? frame.x : 0
+    const y = Number.isFinite(frame.y) ? frame.y : 0
+    const width =
+      Number.isFinite(frame.width) && frame.width > 0 ? frame.width : 380
+    const height =
+      Number.isFinite(frame.height) && frame.height > 0 ? frame.height : 220
+    if (
+      x !== frame.x ||
+      y !== frame.y ||
+      width !== frame.width ||
+      height !== frame.height ||
+      id !== frame.id
+    ) {
+      repaired = true
+    }
+    sanitizedFrames.push({
+      ...frame,
+      id,
+      title: typeof frame.title === 'string' ? frame.title : '',
+      description: typeof frame.description === 'string' ? frame.description : '',
+      x,
+      y,
+      width,
+      height,
+    })
+  }
+
+  const usedNodeIds = new Set<string>()
+  const nodeIds = new Map<string, string>()
+  sanitizedFrames.forEach((frame) => usedNodeIds.add(frame.id))
+  const sanitizedNodes: ActivityNode[] = []
+  for (const node of raw.nodes ?? []) {
+    if (!node || typeof node !== 'object') {
+      repaired = true
+      continue
+    }
+    let id = typeof node.id === 'string' && node.id ? node.id : ''
+    if (!id || usedNodeIds.has(id)) {
+      do {
+        generated += 1
+        id = `activity-recovered-${generated}`
+      } while (usedNodeIds.has(id))
+      repaired = true
+    }
+    usedNodeIds.add(id)
+    if (typeof node.id === 'string') nodeIds.set(node.id, id)
+
+    let parentId: string | undefined
+    if (node.parentId !== undefined) {
+      const mapped = frameIds.get(node.parentId)
+      if (mapped) parentId = mapped
+      else repaired = true
+    }
+    const x = Number.isFinite(node.x) ? node.x : 0
+    const y = Number.isFinite(node.y) ? node.y : 0
+    let width = node.width
+    let height = node.height
+    if (width !== undefined && (!Number.isFinite(width) || width <= 0)) {
+      width = undefined
+      repaired = true
+    }
+    if (height !== undefined && (!Number.isFinite(height) || height <= 0)) {
+      height = undefined
+      repaired = true
+    }
+    let tabs = node.tabs
+    if (Array.isArray(tabs)) {
+      const usedTabIds = new Set<string>()
+      let tabCounter = 0
+      tabs = tabs.map((tab) => {
+        let tabId = typeof tab?.id === 'string' && tab.id ? tab.id : ''
+        if (!tabId || usedTabIds.has(tabId)) {
+          do {
+            tabCounter += 1
+            tabId = `tab-recovered-${tabCounter}`
+          } while (usedTabIds.has(tabId))
+          repaired = true
+        }
+        usedTabIds.add(tabId)
+        return {
+          ...tab,
+          id: tabId,
+          title: typeof tab?.title === 'string' ? tab.title : '说明',
+          content: typeof tab?.content === 'string' ? tab.content : '',
+        }
+      })
+    } else if (tabs !== undefined) {
+      tabs = undefined
+      repaired = true
+    }
+    if (
+      x !== node.x ||
+      y !== node.y ||
+      id !== node.id ||
+      parentId !== node.parentId ||
+      width !== node.width ||
+      height !== node.height
+    ) {
+      repaired = true
+    }
+    sanitizedNodes.push({
+      ...node,
+      id,
+      label: typeof node.label === 'string' ? node.label : '',
+      x,
+      y,
+      parentId,
+      width,
+      height,
+      tabs,
+    })
+  }
+
+  const usedEdgeIds = new Set<string>()
+  const sanitizedEdges: ActivityEdge[] = []
+  for (const edge of raw.edges ?? []) {
+    if (!edge || typeof edge !== 'object') {
+      repaired = true
+      continue
+    }
+    const source = nodeIds.get(edge.source)
+    const target = nodeIds.get(edge.target)
+    if (!source || !target || source === target) {
+      repaired = true
+      continue
+    }
+    let id = typeof edge.id === 'string' && edge.id ? edge.id : ''
+    if (!id || usedEdgeIds.has(id)) {
+      do {
+        generated += 1
+        id = `activity-edge-recovered-${generated}`
+      } while (usedEdgeIds.has(id))
+      repaired = true
+    }
+    usedEdgeIds.add(id)
+    if (id !== edge.id || source !== edge.source || target !== edge.target) {
+      repaired = true
+    }
+    sanitizedEdges.push({ ...edge, id, source, target })
+  }
+
+  const maxSuffix = Math.max(
+    maxNumericSuffix(sanitizedFrames.map((frame) => frame.id)),
+    maxNumericSuffix(sanitizedNodes.map((node) => node.id)),
+    maxNumericSuffix(sanitizedEdges.map((edge) => edge.id)),
+  )
+  const rawSequence = Number.isInteger(raw.sequence) && raw.sequence >= 0 ? raw.sequence : 0
+  const sequence = Math.max(rawSequence, maxSuffix)
+  if (sequence !== raw.sequence) repaired = true
+
+  return {
+    snapshot: {
+      frames: sanitizedFrames,
+      nodes: sanitizedNodes,
+      edges: sanitizedEdges,
+      sequence,
+    },
+    repaired,
   }
 }
 
@@ -529,23 +740,25 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   future: [],
 
   hydrate: (snapshot) => {
-    const layout = normalizeFrameLayout(snapshot.frames)
+    const sanitized = sanitizeSnapshot(snapshot)
+    const clean = sanitized.snapshot
+    const layout = normalizeFrameLayout(clean.frames)
     historySuppressed = true
     set((state) => ({
       frames: layout.frames.map((frame) => ({ ...frame })),
-      nodes: snapshot.nodes.map((node) => ({
+      nodes: clean.nodes.map((node) => ({
         ...node,
         tabs: node.tabs?.map((tab) => ({ ...tab })),
         termRef: node.termRef ? { ...node.termRef } : undefined,
       })),
-      edges: snapshot.edges.map((edge) => ({ ...edge })),
-      sequence: snapshot.sequence,
+      edges: clean.edges.map((edge) => ({ ...edge })),
+      sequence: clean.sequence,
       past: [],
       future: [],
       version: state.version + 1,
     }))
     historySuppressed = false
-    return layout.changed
+    return layout.changed || sanitized.repaired
   },
 
   undo: () => {
@@ -605,8 +818,29 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       { x: draft.x, y: draft.y },
     )
     const frame: ActivityFrame = { ...draft, ...resolved }
+    const nodes = state.nodes.map((node) => {
+      if (node.parentId) return node
+      const size = activityNodeSize(node)
+      const centerX = node.x + size.width / 2
+      const centerY = node.y + size.height / 2
+      if (
+        centerX >= frame.x &&
+        centerX <= frame.x + frame.width &&
+        centerY >= frame.y &&
+        centerY <= frame.y + frame.height
+      ) {
+        return {
+          ...node,
+          parentId: frame.id,
+          x: node.x - frame.x,
+          y: node.y - frame.y,
+        }
+      }
+      return node
+    })
     set({
       frames: [...state.frames, frame],
+      nodes,
       sequence,
       version: state.version + 1,
     })
@@ -662,8 +896,14 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     set((state) => {
       const target = state.nodes.find((node) => node.id === id)
       if (!target) return state
-      const width = Math.max(80, Math.round(next.width))
-      const height = Math.max(36, Math.round(next.height))
+      let width = Math.max(80, Math.round(next.width))
+      let height = Math.max(36, Math.round(next.height))
+      const shape = target.shape ?? defaultActivityShape(target.kind)
+      if (shape === 'circle') {
+        const side = Math.max(width, height, 90)
+        width = side
+        height = side
+      }
       const x = next.x === undefined ? target.x : Math.round(next.x)
       const y = next.y === undefined ? target.y : Math.round(next.y)
       if (
@@ -688,9 +928,11 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     const target = state.nodes.find((node) => node.id === id)
     if (!target || target.termRef) return undefined
     const tabs = target.tabs ?? []
-    let index = 1
-    while (tabs.some((tab) => tab.id === `tab-${index}`)) index += 1
-    const tabId = `tab-${index}`
+    const baseId =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    const tabId = `tab-${baseId}`
     let titleIndex = 1
     let title = '说明'
     while (tabs.some((tab) => tab.title === title)) {
@@ -799,9 +1041,21 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
           const update = requested.get(node.id)
           if (!update) return node
           if (!Number.isFinite(update.x) || !Number.isFinite(update.y)) return node
-          if (node.x === update.x && node.y === update.y) return node
+          const hasParentUpdate = update.parentId !== undefined
+          const nextParentId = hasParentUpdate
+            ? (update.parentId ?? undefined)
+            : node.parentId
+          if (
+            node.x === update.x &&
+            node.y === update.y &&
+            node.parentId === nextParentId
+          ) {
+            return node
+          }
           changed = true
-          return { ...node, x: update.x, y: update.y }
+          return hasParentUpdate
+            ? { ...node, x: update.x, y: update.y, parentId: nextParentId }
+            : { ...node, x: update.x, y: update.y }
         })
       }
 
@@ -810,7 +1064,12 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     })
   },
 
-  removeEntities: ({ nodeIds = [], edgeIds = [], frameIds = [] }) => {
+  removeEntities: ({
+    nodeIds = [],
+    edgeIds = [],
+    frameIds = [],
+    keepFrameChildren = true,
+  }) => {
     set((state) => {
       const requestedFrameIds = new Set(frameIds)
       const requestedNodeIds = new Set<string>()
@@ -828,9 +1087,11 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
 
       // Children of a removed frame are preserved and become top-level nodes.
       const protectedNodeIds = new Set<string>()
-      for (const node of state.nodes) {
-        if (node.parentId && framesById.has(node.parentId)) {
-          protectedNodeIds.add(node.id)
+      if (keepFrameChildren) {
+        for (const node of state.nodes) {
+          if (node.parentId && framesById.has(node.parentId)) {
+            protectedNodeIds.add(node.id)
+          }
         }
       }
 
@@ -985,6 +1246,197 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
         version: state.version + 1,
       }
     })
+  },
+
+  pasteClipboard: (payload, center) => {
+    const empty = { frameIds: [], nodeIds: [], edgeIds: [] }
+    if (
+      !payload ||
+      !Array.isArray(payload.frames) ||
+      !Array.isArray(payload.nodes) ||
+      !Array.isArray(payload.edges)
+    ) {
+      return empty
+    }
+    if (!payload.frames.length && !payload.nodes.length) return empty
+    const state = get()
+    const frameIdMap = new Map<string, string>()
+    const nodeIdMap = new Map<string, string>()
+    const oldFramesById = new Map(payload.frames.map((frame) => [frame.id, frame]))
+
+    let minX = Number.POSITIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
+    for (const frame of payload.frames) {
+      minX = Math.min(minX, frame.x)
+      minY = Math.min(minY, frame.y)
+      maxX = Math.max(maxX, frame.x + frame.width)
+      maxY = Math.max(maxY, frame.y + frame.height)
+    }
+    for (const node of payload.nodes) {
+      const parent = node.parentId ? oldFramesById.get(node.parentId) : undefined
+      const absX = (parent?.x ?? 0) + node.x
+      const absY = (parent?.y ?? 0) + node.y
+      const size = activityNodeSize(node)
+      minX = Math.min(minX, absX)
+      minY = Math.min(minY, absY)
+      maxX = Math.max(maxX, absX + size.width)
+      maxY = Math.max(maxY, absY + size.height)
+    }
+    if (!Number.isFinite(minX)) return empty
+    const offsetX = center.x - (minX + maxX) / 2
+    const offsetY = center.y - (minY + maxY) / 2
+
+    let sequence = state.sequence
+    const nextFrames = [...state.frames]
+    const createdFrameIds: string[] = []
+    for (const frame of payload.frames) {
+      sequence += 1
+      const id = `frame-paste-${sequence}`
+      frameIdMap.set(frame.id, id)
+      createdFrameIds.push(id)
+      const draft: ActivityFrame = {
+        ...frame,
+        id,
+        x: Math.round(frame.x + offsetX),
+        y: Math.round(frame.y + offsetY),
+        title: frame.title || '粘贴的 Frame',
+      }
+      const resolved = resolveFramePosition(nextFrames, id, {
+        x: draft.x,
+        y: draft.y,
+      })
+      nextFrames.push({ ...draft, ...resolved })
+    }
+
+    const nextNodes = [...state.nodes]
+    const createdNodeIds: string[] = []
+    for (const node of payload.nodes) {
+      sequence += 1
+      const id = `activity-${sequence}`
+      nodeIdMap.set(node.id, id)
+      createdNodeIds.push(id)
+      const mappedParent = node.parentId ? frameIdMap.get(node.parentId) : undefined
+      const x = mappedParent ? node.x : Math.round(node.x + offsetX)
+      const y = mappedParent ? node.y : Math.round(node.y + offsetY)
+      nextNodes.push({
+        ...node,
+        id,
+        parentId: mappedParent,
+        x,
+        y,
+        tabs: node.tabs?.map((tab) => ({ ...tab, id: `tab-${sequence}-${tab.id}` })),
+        termRef: node.termRef ? { ...node.termRef } : undefined,
+      })
+    }
+
+    const createdEdgeIds: string[] = []
+    const nextEdges = [...state.edges]
+    for (const edge of payload.edges) {
+      const source = nodeIdMap.get(edge.source)
+      const target = nodeIdMap.get(edge.target)
+      if (!source || !target || source === target) continue
+      sequence += 1
+      const id = `activity-edge-${sequence}`
+      createdEdgeIds.push(id)
+      nextEdges.push({
+        ...edge,
+        id,
+        source,
+        target,
+      })
+    }
+
+    set({
+      frames: nextFrames,
+      nodes: nextNodes,
+      edges: nextEdges,
+      sequence,
+      version: state.version + 1,
+    })
+    return {
+      frameIds: createdFrameIds,
+      nodeIds: createdNodeIds,
+      edgeIds: createdEdgeIds,
+    }
+  },
+
+  splitEdgeWithNode: (edgeId, point) => {
+    const state = get()
+    const edge = state.edges.find((item) => item.id === edgeId)
+    if (!edge) return undefined
+    const sourceNode = state.nodes.find((node) => node.id === edge.source)
+    const targetNode = state.nodes.find((node) => node.id === edge.target)
+    if (!sourceNode || !targetNode) return undefined
+    const frameMap = new Map(state.frames.map((frame) => [frame.id, frame]))
+    const sourceFrame = sourceNode.parentId ? frameMap.get(sourceNode.parentId) : undefined
+    const targetFrame = targetNode.parentId ? frameMap.get(targetNode.parentId) : undefined
+    const sourceSize = activityNodeSize(sourceNode)
+    const targetSize = activityNodeSize(targetNode)
+    const sourceAbsX = (sourceFrame?.x ?? 0) + sourceNode.x
+    const sourceAbsY = (sourceFrame?.y ?? 0) + sourceNode.y
+    const targetAbsX = (targetFrame?.x ?? 0) + targetNode.x
+    const targetAbsY = (targetFrame?.y ?? 0) + targetNode.y
+    const newNodeSize = activityNodeSize({ kind: 'action', shape: 'rect' })
+    const midpoint = point ?? {
+      x:
+        (sourceAbsX + sourceSize.width / 2 + targetAbsX + targetSize.width / 2) / 2 -
+        newNodeSize.width / 2,
+      y:
+        (sourceAbsY + sourceSize.height / 2 + targetAbsY + targetSize.height / 2) / 2 -
+        newNodeSize.height / 2,
+    }
+    const sharedParent =
+      sourceNode.parentId && sourceNode.parentId === targetNode.parentId
+        ? frameMap.get(sourceNode.parentId)
+        : undefined
+    const parentId = sharedParent?.id
+    let x = sharedParent ? midpoint.x - sharedParent.x : midpoint.x
+    let y = sharedParent ? midpoint.y - sharedParent.y : midpoint.y
+    if (sharedParent) {
+      const maxX = sharedParent.width - newNodeSize.width - 16
+      const maxY = sharedParent.height - newNodeSize.height - 10
+      x = maxX >= 16 ? Math.min(Math.max(x, 16), maxX) : Math.max(0, x)
+      y = maxY >= 56 ? Math.min(Math.max(y, 56), maxY) : Math.max(0, y)
+    }
+    let sequence = state.sequence + 1
+    const nodeId = `activity-${sequence}`
+    const newNode: ActivityNode = {
+      id: nodeId,
+      kind: 'action',
+      label: '新节点',
+      x: Math.round(x),
+      y: Math.round(y),
+      parentId,
+      shape: 'rect',
+    }
+    sequence += 1
+    const secondEdgeId = `activity-edge-${sequence}`
+    const nextEdges = state.edges.map((item) =>
+      item.id === edgeId
+        ? {
+            ...item,
+            target: nodeId,
+            targetHandle: undefined,
+          }
+        : item,
+    )
+    nextEdges.push({
+      id: secondEdgeId,
+      source: nodeId,
+      target: edge.target,
+      type: 'flow',
+      sourceHandle: undefined,
+      targetHandle: edge.targetHandle,
+    })
+    set({
+      nodes: [...state.nodes, newNode],
+      edges: nextEdges,
+      sequence,
+      version: state.version + 1,
+    })
+    return nodeId
   },
 
   reconnectEdge: (id, next) => {
