@@ -33,3 +33,5 @@ export {
 } from './utils/docContentCache'
 export type { CachedDocContent } from './utils/docContentCache'
 export { markWorkspaceReady, readWorkspaceReady } from './utils/workspace'
+export { AutosaveController } from './utils/autosave'
+export type { AutosaveControllerOptions, AutosaveOutcome } from './utils/autosave'

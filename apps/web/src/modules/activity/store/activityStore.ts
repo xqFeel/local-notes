@@ -168,6 +168,15 @@ interface ActivityState {
   removeNodeTab: (nodeId: string, tabId: string) => void
   setNodePosition: (id: string, x: number, y: number) => void
   removeNode: (id: string) => void
+  moveEntities: (input: {
+    frames?: Array<{ id: string; x: number; y: number }>
+    nodes?: Array<{ id: string; x: number; y: number }>
+  }) => void
+  removeEntities: (input: {
+    nodeIds?: string[]
+    edgeIds?: string[]
+    frameIds?: string[]
+  }) => void
   addEdge: (
     source: string,
     target: string,
@@ -190,6 +199,25 @@ function framesTooClose(a: FrameRect, b: FrameRect): boolean {
     a.x + a.width + FRAME_GAP > b.x &&
     a.y < b.y + b.height + FRAME_GAP &&
     a.y + a.height + FRAME_GAP > b.y
+  )
+}
+
+/** Whether moving/resizing a frame to `next` keeps FRAME_GAP from every other frame. */
+export function isFramePositionValid(
+  frames: ActivityFrame[],
+  id: string,
+  next: { x: number; y: number; width?: number; height?: number },
+): boolean {
+  const frame = frames.find((item) => item.id === id)
+  if (!frame) return true
+  const rect: FrameRect = {
+    x: next.x,
+    y: next.y,
+    width: next.width ?? frame.width,
+    height: next.height ?? frame.height,
+  }
+  return !frames.some(
+    (other) => other.id !== id && framesTooClose(rect, other),
   )
 }
 
@@ -360,6 +388,63 @@ function shiftFramesOnResize(
   return shifted
 }
 
+/**
+ * Compute the next frames and node positions for a frame resize without
+ * mutating state. Used both for live resize preview and for the committed
+ * store action so the two never drift apart.
+ */
+export function planFrameResize(
+  frames: ActivityFrame[],
+  nodes: ActivityNode[],
+  id: string,
+  next: FrameRect,
+): { frames: ActivityFrame[]; nodes: ActivityNode[]; changed: boolean } | null {
+  const frame = frames.find((item) => item.id === id)
+  if (!frame) return null
+  const resolvedNext: FrameRect = {
+    x: Number.isFinite(next.x) ? next.x : frame.x,
+    y: Number.isFinite(next.y) ? next.y : frame.y,
+    width: Number.isFinite(next.width) ? next.width : frame.width,
+    height: Number.isFinite(next.height) ? next.height : frame.height,
+  }
+  const dx = resolvedNext.x - frame.x
+  const dy = resolvedNext.y - frame.y
+  const nextFrames = shiftFramesOnResize(frames, frame, resolvedNext)
+  const framesChanged =
+    nextFrames.length !== frames.length ||
+    nextFrames.some((item, index) => {
+      const previous = frames[index]
+      return (
+        !previous ||
+        previous.id !== item.id ||
+        previous.x !== item.x ||
+        previous.y !== item.y ||
+        previous.width !== item.width ||
+        previous.height !== item.height
+      )
+    })
+  let changed =
+    dx !== 0 ||
+    dy !== 0 ||
+    resolvedNext.width !== frame.width ||
+    resolvedNext.height !== frame.height ||
+    framesChanged
+  if (!changed) {
+    return { frames, nodes, changed: false }
+  }
+  let nextNodes = nodes
+  if (dx !== 0 || dy !== 0) {
+    let nodesChanged = false
+    nextNodes = nodes.map((node) => {
+      if (node.parentId !== id) return node
+      nodesChanged = true
+      return { ...node, x: node.x - dx, y: node.y - dy }
+    })
+    changed = changed || nodesChanged
+  }
+  return { frames: nextFrames, nodes: nextNodes, changed }
+}
+
 export const useActivityStore = create<ActivityState>((set, get) => ({
   frames: [],
   nodes: [],
@@ -415,24 +500,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   removeFrame: (id) => {
-    set((state) => {
-      const frame = state.frames.find((item) => item.id === id)
-      if (!frame) return state
-      return {
-        frames: state.frames.filter((item) => item.id !== id),
-        nodes: state.nodes.map((node) =>
-          node.parentId === id
-            ? {
-                ...node,
-                parentId: undefined,
-                x: node.x + frame.x,
-                y: node.y + frame.y,
-              }
-            : node,
-        ),
-        version: state.version + 1,
-      }
-    })
+    get().removeEntities({ frameIds: [id] })
   },
 
   addNode: (kind, label, parentId, x, y, shape, termRef) => {
@@ -574,13 +642,131 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   removeNode: (id) => {
-    set((state) => ({
-      nodes: state.nodes.filter((node) => node.id !== id),
-      edges: state.edges.filter(
-        (edge) => edge.source !== id && edge.target !== id,
-      ),
-      version: state.version + 1,
-    }))
+    get().removeEntities({ nodeIds: [id] })
+  },
+
+  moveEntities: ({ frames: frameUpdates = [], nodes: nodeUpdates = [] }) => {
+    if (!frameUpdates.length && !nodeUpdates.length) return
+    set((state) => {
+      let frames = state.frames
+      let changed = false
+
+      if (frameUpdates.length) {
+        const requested = new Map(frameUpdates.map((update) => [update.id, update]))
+        let nextFrames = state.frames.map((frame) => {
+          const update = requested.get(frame.id)
+          if (!update) return frame
+          if (!Number.isFinite(update.x) || !Number.isFinite(update.y)) return frame
+          if (frame.x === update.x && frame.y === update.y) return frame
+          changed = true
+          return { ...frame, x: update.x, y: update.y }
+        })
+        for (const update of frameUpdates) {
+          if (!Number.isFinite(update.x) || !Number.isFinite(update.y)) continue
+          const current = nextFrames.find((frame) => frame.id === update.id)
+          if (!current) continue
+          const resolved = resolveFramePosition(nextFrames, update.id, {
+            x: current.x,
+            y: current.y,
+          })
+          if (resolved.x === current.x && resolved.y === current.y) continue
+          changed = true
+          nextFrames = nextFrames.map((frame) =>
+            frame.id === update.id ? { ...frame, ...resolved } : frame,
+          )
+        }
+        frames = nextFrames
+      }
+
+      let nodes = state.nodes
+      if (nodeUpdates.length) {
+        const requested = new Map(nodeUpdates.map((update) => [update.id, update]))
+        nodes = state.nodes.map((node) => {
+          const update = requested.get(node.id)
+          if (!update) return node
+          if (!Number.isFinite(update.x) || !Number.isFinite(update.y)) return node
+          if (node.x === update.x && node.y === update.y) return node
+          changed = true
+          return { ...node, x: update.x, y: update.y }
+        })
+      }
+
+      if (!changed) return state
+      return { frames, nodes, version: state.version + 1 }
+    })
+  },
+
+  removeEntities: ({ nodeIds = [], edgeIds = [], frameIds = [] }) => {
+    set((state) => {
+      const requestedFrameIds = new Set(frameIds)
+      const requestedNodeIds = new Set<string>()
+      const requestedEdgeIds = new Set(edgeIds)
+
+      for (const id of nodeIds) {
+        if (state.frames.some((frame) => frame.id === id)) requestedFrameIds.add(id)
+        else requestedNodeIds.add(id)
+      }
+
+      const framesToRemove = state.frames.filter((frame) =>
+        requestedFrameIds.has(frame.id),
+      )
+      const framesById = new Map(framesToRemove.map((frame) => [frame.id, frame]))
+
+      // Children of a removed frame are preserved and become top-level nodes.
+      const protectedNodeIds = new Set<string>()
+      for (const node of state.nodes) {
+        if (node.parentId && framesById.has(node.parentId)) {
+          protectedNodeIds.add(node.id)
+        }
+      }
+
+      const nodesToRemove = new Set<string>()
+      for (const id of requestedNodeIds) {
+        if (protectedNodeIds.has(id)) continue
+        if (state.nodes.some((node) => node.id === id)) nodesToRemove.add(id)
+      }
+
+      for (const edge of state.edges) {
+        if (nodesToRemove.has(edge.source) || nodesToRemove.has(edge.target)) {
+          requestedEdgeIds.add(edge.id)
+        }
+      }
+
+      if (
+        !framesToRemove.length &&
+        !nodesToRemove.size &&
+        !requestedEdgeIds.size
+      ) {
+        return state
+      }
+
+      const nextFrames = framesToRemove.length
+        ? state.frames.filter((frame) => !framesById.has(frame.id))
+        : state.frames
+
+      const nextNodes = state.nodes
+        .filter((node) => !nodesToRemove.has(node.id))
+        .map((node) => {
+          if (!node.parentId) return node
+          const frame = framesById.get(node.parentId)
+          if (!frame) return node
+          return {
+            ...node,
+            parentId: undefined,
+            x: node.x + frame.x,
+            y: node.y + frame.y,
+          }
+        })
+
+      const nextEdges = state.edges.filter((edge) => !requestedEdgeIds.has(edge.id))
+
+      return {
+        frames: nextFrames,
+        nodes: nextNodes,
+        edges: nextEdges,
+        version: state.version + 1,
+      }
+    })
   },
 
   addEdge: (source, target, type, sourceHandle, targetHandle) => {
@@ -604,10 +790,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   removeEdge: (id) => {
-    set((state) => ({
-      edges: state.edges.filter((edge) => edge.id !== id),
-      version: state.version + 1,
-    }))
+    get().removeEntities({ edgeIds: [id] })
   },
 
   setEdgeType: (id, type) => {
@@ -667,10 +850,11 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
 
   resizeFrame: (id, next) => {
     set((state) => {
-      const frame = state.frames.find((item) => item.id === id)
-      if (!frame) return state
+      const plan = planFrameResize(state.frames, state.nodes, id, next)
+      if (!plan || !plan.changed) return state
       return {
-        frames: shiftFramesOnResize(state.frames, frame, next),
+        frames: plan.frames,
+        nodes: plan.nodes,
         version: state.version + 1,
       }
     })

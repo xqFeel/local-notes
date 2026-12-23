@@ -33,9 +33,9 @@ import {
   FLOW_KIND,
   FLOW_SCHEMA_VERSION,
   renameFlowFile,
-  saveFlowFile,
   type FlowDocument,
 } from '../api/flows'
+import { FlowSaveSession, type FlowSaveStatus } from '../model/flowSaveSession'
 import { useActivityStore } from '../store/activityStore'
 import { ActivityCanvasContainer, type ActivityCanvasHandle } from './ActivityCanvasContainer'
 import '../activity.css'
@@ -49,8 +49,9 @@ function notifyTreeRefresh() {
   window.dispatchEvent(new CustomEvent(APP_EVENT.treeRefresh))
 }
 
-function currentDocument(): FlowDocument {
-  const state = useActivityStore.getState()
+type ActivitySnapshot = ReturnType<typeof useActivityStore.getState>
+
+function snapshotDocument(state: ActivitySnapshot = useActivityStore.getState()): FlowDocument {
   return {
     kind: FLOW_KIND,
     schemaVersion: FLOW_SCHEMA_VERSION,
@@ -87,117 +88,52 @@ export function FlowPageContainer() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
+  const [conflict, setConflict] = useState(false)
   const [hasSaved, setHasSaved] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
 
-  const pathRef = useRef(path)
   const readOnlyRef = useRef(readOnly)
   const loadedIsLinkedRef = useRef(false)
   const loadedGroupIdRef = useRef<string | undefined>(undefined)
   const loadedReadOnlyRef = useRef(false)
   const canManageFilesRef = useRef(canManageFiles)
-  const baseHashRef = useRef('')
-  const dirtyRef = useRef(false)
   const loadedRef = useRef(false)
-  const savingRef = useRef(false)
-  const saveTimerRef = useRef<number | undefined>(undefined)
-  const saveFlowRef = useRef<(force?: boolean) => Promise<boolean>>(async () => false)
+  const activeSessionRef = useRef<FlowSaveSession | null>(null)
   const fitTimerRef = useRef<number | undefined>(undefined)
 
-  pathRef.current = path
   readOnlyRef.current = readOnly
-  if (loadedIsLinkedRef.current === isLinked && loadedGroupIdRef.current === groupId) {
-    loadedReadOnlyRef.current = readOnly
-  }
   canManageFilesRef.current = canManageFiles
+
+  useEffect(() => {
+    if (
+      loadedRef.current &&
+      loadedIsLinkedRef.current === isLinked &&
+      loadedGroupIdRef.current === groupId
+    ) {
+      loadedReadOnlyRef.current = readOnly
+      activeSessionRef.current?.setReadOnly(readOnly)
+    }
+  }, [readOnly, isLinked, groupId])
 
   useEffect(() => {
     let disposed = false
     let unsubscribe: (() => void) | undefined
+    let session: FlowSaveSession | undefined
     const loadToken = Symbol(path)
     let activeToken = loadToken
 
     setLoading(true)
     setLoaded(false)
     setError('')
+    setConflict(false)
     setHasSaved(false)
     setDirty(false)
-    dirtyRef.current = false
+    setSaving(false)
     loadedRef.current = false
     loadedIsLinkedRef.current = false
     loadedGroupIdRef.current = undefined
     loadedReadOnlyRef.current = false
-    baseHashRef.current = ''
-
-    const scheduleSave = () => {
-      window.clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = window.setTimeout(() => {
-        void saveFlowRef.current()
-      }, 1000)
-    }
-
-    const saveNow = async (force = false): Promise<boolean> => {
-      if (!loadedRef.current || activeToken !== loadToken) return true
-      if (loadedReadOnlyRef.current) {
-        dirtyRef.current = false
-        setDirty(false)
-        return true
-      }
-      if (!force && !dirtyRef.current) return true
-      if (savingRef.current) return false
-      const targetPath = path
-      const startIsLinked = loadedIsLinkedRef.current
-      const startGroupId = loadedGroupIdRef.current
-      const snapshot = currentDocument()
-      dirtyRef.current = false
-      setDirty(false)
-      savingRef.current = true
-      setSaving(true)
-      try {
-        let hash: string
-        if (startIsLinked && startGroupId) {
-          const response = await linkedGroupsApi.writeContent(startGroupId, {
-            path: targetPath,
-            flow: snapshot,
-            base_hash: baseHashRef.current,
-          })
-          if (response.kind !== 'flow') throw new Error('文件不是有效的 Flow 文档')
-          hash = response.hash
-        } else {
-          const response = await saveFlowFile(targetPath, snapshot, baseHashRef.current)
-          hash = response.hash
-        }
-        const active =
-          pathRef.current === targetPath &&
-          loadedIsLinkedRef.current === startIsLinked &&
-          loadedGroupIdRef.current === startGroupId
-        if (active) {
-          baseHashRef.current = hash
-          setHasSaved(true)
-          setError('')
-        }
-        savingRef.current = false
-        setSaving(false)
-        if (dirtyRef.current && active) {
-          scheduleSave()
-        }
-        return true
-      } catch (err) {
-        savingRef.current = false
-        setSaving(false)
-        if (
-          pathRef.current === targetPath &&
-          loadedIsLinkedRef.current === startIsLinked &&
-          loadedGroupIdRef.current === startGroupId
-        ) {
-          dirtyRef.current = true
-          setDirty(true)
-          setError(err instanceof Error ? err.message : '保存 Flow 失败')
-        }
-        return false
-      }
-    }
-    saveFlowRef.current = saveNow
+    activeSessionRef.current = null
 
     async function load() {
       if (!path) {
@@ -225,7 +161,6 @@ export function FlowPageContainer() {
         if (flow.schemaVersion !== FLOW_SCHEMA_VERSION) {
           throw new Error(`不支持的 Flow 版本：${flow.schemaVersion}`)
         }
-        baseHashRef.current = response.hash
         loadedIsLinkedRef.current = isLinked
         loadedGroupIdRef.current = groupId
         loadedReadOnlyRef.current = readOnlyRef.current
@@ -242,18 +177,32 @@ export function FlowPageContainer() {
         fitTimerRef.current = window.setTimeout(() => {
           canvasRef.current?.fitAll()
         }, 120)
+
+        const nextSession = new FlowSaveSession({
+          path,
+          isLinked,
+          groupId,
+          baseHash: response.hash,
+          readOnly: loadedReadOnlyRef.current,
+          onStatus: (status: FlowSaveStatus) => {
+            if (disposed) return
+            setSaving(status.saving)
+            setDirty(status.dirty)
+            setConflict(status.conflict)
+            setHasSaved(status.hasSaved)
+            setError(status.error ?? '')
+          },
+        })
+        session = nextSession
+        activeSessionRef.current = nextSession
         unsubscribe = useActivityStore.subscribe((state, previous) => {
           if (disposed || !loadedRef.current) return
           if (state.version === previous.version) return
           if (loadedReadOnlyRef.current) return
-          dirtyRef.current = true
-          setDirty(true)
-          scheduleSave()
+          nextSession.markDirty(snapshotDocument(state))
         })
         if (repaired && !loadedReadOnlyRef.current) {
-          dirtyRef.current = true
-          setDirty(true)
-          scheduleSave()
+          nextSession.markDirty(snapshotDocument(useActivityStore.getState()))
         }
       } catch (err) {
         if (disposed || activeToken !== loadToken) return
@@ -272,18 +221,56 @@ export function FlowPageContainer() {
     void load()
 
     return () => {
-      window.clearTimeout(saveTimerRef.current)
       window.clearTimeout(fitTimerRef.current)
       unsubscribe?.()
-      if (loadedRef.current && dirtyRef.current) {
-        // Capture and save the previous document before the next file loads.
-        void saveNow(true)
-      }
-      loadedRef.current = false
       disposed = true
+      loadedRef.current = false
+      activeSessionRef.current = null
+      if (session) {
+        const previousSession = session
+        void previousSession.flushAll().finally(() => previousSession.dispose())
+      }
       activeToken = Symbol()
     }
   }, [path, groupId, isLinked])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return
+      const session = activeSessionRef.current
+      if (!session) return
+      event.preventDefault()
+      void session.flushAll()
+    }
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!activeSessionRef.current?.hasUnsavedChanges()) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    const flushAutosave = () => {
+      void activeSessionRef.current?.flushAll()
+    }
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') flushAutosave()
+    }
+    const handleOnline = () => {
+      activeSessionRef.current?.retryNow()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    window.addEventListener('pagehide', flushAutosave)
+    window.addEventListener('blur', flushAutosave)
+    window.addEventListener('online', handleOnline)
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      window.removeEventListener('pagehide', flushAutosave)
+      window.removeEventListener('blur', flushAutosave)
+      window.removeEventListener('online', handleOnline)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [])
 
   async function confirmRename(value: string) {
     if (!canManageFilesRef.current) return
@@ -297,18 +284,25 @@ export function FlowPageContainer() {
       ? `${parentPath(path)}/${normalized.name}`
       : normalized.name
     if (target === path) return
-    const saved = await saveFlowRef.current(true)
-    if (!saved) return
+    const session = activeSessionRef.current
+    if (!session) return
+    const saved = await session.flushAll()
+    if (!saved) {
+      notice.error('当前修改尚未保存，暂时无法重命名，请先处理保存错误')
+      return
+    }
     try {
       if (isLinked && groupId) {
         await linkedGroupsApi.renameFile(groupId, path, target)
         await useLinkedGroupsStore.getState().refreshGroup(groupId)
-        dirtyRef.current = false
+        session.cancel()
+        activeSessionRef.current = null
         loadedRef.current = false
         navigate(linkedFlowUrl(groupId, target))
       } else {
         await renameFlowFile(path, target)
-        dirtyRef.current = false
+        session.cancel()
+        activeSessionRef.current = null
         loadedRef.current = false
         notifyTreeRefresh()
         navigate(flowPathToUrl(target))
@@ -327,6 +321,8 @@ export function FlowPageContainer() {
       danger: true,
     })
     if (!confirmed) return
+    const session = activeSessionRef.current
+    if (session) await session.pauseAndWait()
     try {
       if (isLinked && groupId) {
         await linkedGroupsApi.deleteFile(groupId, path)
@@ -335,19 +331,42 @@ export function FlowPageContainer() {
         await deleteFlowFile(path)
         notifyTreeRefresh()
       }
-      dirtyRef.current = false
+      session?.cancel()
+      activeSessionRef.current = null
       loadedRef.current = false
-      window.clearTimeout(saveTimerRef.current)
       navigate('/doc')
     } catch (err) {
+      session?.resume()
       notice.error(err instanceof Error ? err.message : '删除失败')
     }
+  }
+
+  function reloadConflictFromDisk() {
+    activeSessionRef.current?.cancel()
+    window.location.reload()
+  }
+
+  async function overwriteConflictWithLocal() {
+    const session = activeSessionRef.current
+    if (!session) return
+    const confirmed = await confirmAction({
+      title: '以本地版本覆盖？',
+      message: '磁盘上的文件已被修改。继续将使用当前页面内容覆盖磁盘版本。',
+      confirmText: '覆盖',
+      danger: true,
+    })
+    if (!confirmed) return
+    const ok = await session.overwriteWithLocal()
+    if (!ok) notice.error('覆盖失败，请检查文件权限或稍后重试')
   }
 
   const title = flowDisplayName(path.split('/').pop() ?? '') || '流程'
   let tone: StatusTone = 'success'
   let statusLabel = hasSaved ? '已保存' : '未修改'
-  if (error) {
+  if (conflict) {
+    tone = 'danger'
+    statusLabel = '保存冲突'
+  } else if (error) {
     tone = 'danger'
     statusLabel = '保存失败'
   } else if (saving) {
@@ -426,7 +445,29 @@ export function FlowPageContainer() {
         </div>
       </header>
 
-      {error ? <p className="doc-error">{error}</p> : null}
+      {conflict ? (
+        <div className="doc-notice flow-conflict-bar" role="alert">
+          <span>文件已在磁盘上被修改，本地修改尚未保存。</span>
+          <div className="flow-conflict-actions">
+            <button
+              type="button"
+              className="flow-conflict-button"
+              onClick={reloadConflictFromDisk}
+            >
+              重新加载磁盘版本
+            </button>
+            <button
+              type="button"
+              className="flow-conflict-button is-primary"
+              onClick={() => void overwriteConflictWithLocal()}
+            >
+              以本地版本覆盖
+            </button>
+          </div>
+        </div>
+      ) : error ? (
+        <p className="doc-error">{error}</p>
+      ) : null}
 
       {loading ? (
         <div className="doc-empty">

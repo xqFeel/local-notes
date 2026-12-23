@@ -5,7 +5,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
 import { nodeThemeById } from '../lib/nodeTheme'
 import {
-  activityNodeSize,
   defaultActivityShape,
   type ActivityNode,
   type ActivityShape,
@@ -51,7 +50,6 @@ export function ActivityNodeView({
   const isDecision = data.kind === 'decision'
   const isTermNode = Boolean(data.termRef)
   const shape: ActivityShape = data.shape ?? defaultActivityShape(data.kind)
-  const baseSize = activityNodeSize({ kind: data.kind, shape })
   const editable = !readOnly && !isTermNode
   const theme = nodeThemeById(data.theme)
   const tabs = useMemo(() => data.tabs ?? [], [data.tabs])
@@ -59,12 +57,6 @@ export function ActivityNodeView({
   const nodeStyle = {
     ...(theme ? { '--node-tone': theme.color } : {}),
   } as CSSProperties
-  const horizontalHandleStyle: CSSProperties = {
-    left: `min(50%, ${baseSize.width / 2}px)`,
-  }
-  const verticalHandleStyle: CSSProperties = {
-    top: `min(50%, ${baseSize.height / 2}px)`,
-  }
 
   useEffect(() => {
     if (!editing) return
@@ -166,28 +158,24 @@ export function ActivityNodeView({
         type="source"
         position={Position.Top}
         className="connect-handle"
-        style={horizontalHandleStyle}
       />
       <Handle
         id="connect-right"
         type="source"
         position={Position.Right}
         className="connect-handle"
-        style={verticalHandleStyle}
       />
       <Handle
         id="connect-bottom"
         type="source"
         position={Position.Bottom}
         className="connect-handle"
-        style={horizontalHandleStyle}
       />
       <Handle
         id="connect-left"
         type="source"
         position={Position.Left}
         className="connect-handle"
-        style={verticalHandleStyle}
       />
 
       <div className={clsx('node-card', data.kind, `shape-${shape}`)}>

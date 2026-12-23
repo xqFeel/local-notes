@@ -1286,3 +1286,86 @@
 .flow-page .linked-permission-badge {
   margin-left: 0.1rem;
 }
+
+/* Gesture mode: drop expensive shadows, filters and transitions while dragging,
+   resizing, panning or zooming so hover/drag feedback stays responsive. */
+.activity-canvas[data-interacting='true'] .node-card,
+.activity-canvas[data-interacting='true'] .frame-node,
+.activity-canvas[data-interacting='true'] .react-flow__edge-path {
+  transition: none !important;
+}
+
+.activity-canvas[data-interacting='true'] .activity-node.selected .node-card {
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--node-tone, var(--accent)) 55%, transparent);
+}
+
+.activity-canvas[data-interacting='true'] .activity-node.selected .node-card.shape-diamond {
+  filter: none;
+}
+
+.activity-canvas[data-interacting='true'] .react-flow__node-frame.selected .frame-node {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.activity-canvas[data-interacting='true'] .react-flow__edge.selected .react-flow__edge-path {
+  filter: none;
+  stroke-width: 2.4px;
+}
+
+.activity-canvas[data-interacting='true'] .activity-dock,
+.activity-canvas[data-interacting='true'] .edge-popover,
+.activity-canvas[data-interacting='true'] .node-popover {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.activity-canvas[data-interacting='true'] .activity-dock {
+  background: var(--bg-elevated);
+}
+
+.activity-view:has(.activity-canvas[data-interacting='true']) .drawer-toggle {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Autosave conflict banner */
+.flow-conflict-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
+.flow-conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.flow-conflict-button {
+  height: 1.7rem;
+  padding: 0 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.flow-conflict-button:hover {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+
+.flow-conflict-button.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.flow-conflict-button.is-primary:hover {
+  filter: brightness(1.06);
+}

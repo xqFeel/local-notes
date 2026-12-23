@@ -12,6 +12,7 @@ import {
   type Connection,
   type Edge,
   type NodeTypes,
+  type OnBeforeDelete,
   type OnEdgesChange,
   type OnNodeDrag,
   type OnNodesChange,
@@ -24,6 +25,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -41,6 +43,8 @@ import {
   ACTIVITY_SHAPES,
   activityNodeSize,
   defaultActivityShape,
+  isFramePositionValid,
+  planFrameResize,
   useActivityStore,
   type ActivityEdge,
   type ActivityEdgeRoute,
@@ -55,6 +59,7 @@ import type {
   ActivityNodeData,
   FrameNodeData,
 } from '../model/flowTypes'
+import { FlowInteractionContext } from '../model/flowInteraction'
 import { FlowReadOnlyContext } from '../model/flowReadOnly'
 import '../activity.css'
 
@@ -76,6 +81,14 @@ interface AlignBox {
   y: number
   w: number
   h: number
+}
+
+interface DragSession {
+  primaryId: string
+  frameIds: Set<string>
+  nodeIds: Set<string>
+  /** Dragged activity nodes whose parent frame is also being dragged. */
+  skipNodeIds: Set<string>
 }
 
 export interface ActivityCanvasHandle {
@@ -209,8 +222,6 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   const storeNodes = useActivityStore((state) => state.nodes)
   const storeEdges = useActivityStore((state) => state.edges)
   const addEdge = useActivityStore((state) => state.addEdge)
-  const removeNode = useActivityStore((state) => state.removeNode)
-  const removeEdge = useActivityStore((state) => state.removeEdge)
   const setEdgeLabel = useActivityStore((state) => state.setEdgeLabel)
   const setEdgeType = useActivityStore((state) => state.setEdgeType)
   const setEdgeRoute = useActivityStore((state) => state.setEdgeRoute)
@@ -226,7 +237,16 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   )
 
   const draggingNodeIdRef = useRef<string | null>(null)
+  const dragSessionRef = useRef<DragSession | null>(null)
   const snapDiffRef = useRef({ x: 0, y: 0 })
+  const gestureCountRef = useRef(0)
+  const pendingKeyboardMovesRef = useRef(new Map<string, { x: number; y: number }>())
+  const keyboardMoveTimerRef = useRef<number | undefined>(undefined)
+  const pendingRemovalRef = useRef({
+    nodeIds: new Set<string>(),
+    edgeIds: new Set<string>(),
+    scheduled: false,
+  })
   const [guideLinesX, setGuideLinesX] = useState<number[]>([])
   const [guideLinesY, setGuideLinesY] = useState<number[]>([])
 
@@ -245,6 +265,121 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     width: number
     height: number
   } | null>(null)
+
+  const setInteractingAttribute = useCallback((active: boolean) => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    if (active) canvas.dataset.interacting = 'true'
+    else delete canvas.dataset.interacting
+  }, [])
+
+  const beginGesture = useCallback(() => {
+    gestureCountRef.current += 1
+    if (gestureCountRef.current === 1) setInteractingAttribute(true)
+  }, [setInteractingAttribute])
+
+  const endGesture = useCallback(() => {
+    gestureCountRef.current = Math.max(0, gestureCountRef.current - 1)
+    if (gestureCountRef.current === 0) setInteractingAttribute(false)
+  }, [setInteractingAttribute])
+
+  const flushPendingRemovals = useCallback(() => {
+    const pending = pendingRemovalRef.current
+    pending.scheduled = false
+    if (!pending.nodeIds.size && !pending.edgeIds.size) return
+    const nodeIds = [...pending.nodeIds]
+    const edgeIds = [...pending.edgeIds]
+    pending.nodeIds.clear()
+    pending.edgeIds.clear()
+    useActivityStore.getState().removeEntities({ nodeIds, edgeIds })
+  }, [])
+
+  const queueRemoval = useCallback(
+    (kind: 'node' | 'edge', ids: string[]) => {
+      if (!ids.length) return
+      const pending = pendingRemovalRef.current
+      for (const id of ids) {
+        if (kind === 'node') pending.nodeIds.add(id)
+        else pending.edgeIds.add(id)
+      }
+      if (pending.scheduled) return
+      pending.scheduled = true
+      queueMicrotask(flushPendingRemovals)
+    },
+    [flushPendingRemovals],
+  )
+
+  const commitGraphPositions = useCallback(
+    (entries: Map<string, { x: number; y: number }>, snap?: { x: number; y: number }) => {
+      if (!entries.size) return
+      const store = useActivityStore.getState()
+      const frameIds = new Set(store.frames.map((frame) => frame.id))
+      const draggedFrameIds = new Set<string>()
+      for (const id of entries.keys()) {
+        if (frameIds.has(id)) draggedFrameIds.add(id)
+      }
+      const nextFrames: Array<{ id: string; x: number; y: number }> = []
+      const nextNodes: Array<{ id: string; x: number; y: number }> = []
+      const snapX = snap?.x ?? 0
+      const snapY = snap?.y ?? 0
+      for (const [id, position] of entries) {
+        const x = position.x + snapX
+        const y = position.y + snapY
+        if (frameIds.has(id)) {
+          nextFrames.push({ id, x, y })
+          continue
+        }
+        const node = store.nodes.find((item) => item.id === id)
+        if (!node) continue
+        if (node.parentId && draggedFrameIds.has(node.parentId)) continue
+        nextNodes.push({ id, x, y })
+      }
+      if (!nextFrames.length && !nextNodes.length) return
+      store.moveEntities({ frames: nextFrames, nodes: nextNodes })
+    },
+    [],
+  )
+
+  const flushKeyboardMoves = useCallback(() => {
+    window.clearTimeout(keyboardMoveTimerRef.current)
+    keyboardMoveTimerRef.current = undefined
+    const pending = pendingKeyboardMovesRef.current
+    if (!pending.size) return
+    const entries = new Map(pending)
+    pending.clear()
+    commitGraphPositions(entries)
+  }, [commitGraphPositions])
+
+  const previewFrameResize = useCallback((frameId: string, rect: { x: number; y: number; width: number; height: number }) => {
+    const store = useActivityStore.getState()
+    const plan = planFrameResize(store.frames, store.nodes, frameId, rect)
+    if (!plan) return
+    const plannedFrames = new Map(plan.frames.map((frame) => [frame.id, frame]))
+    setNodes((previous) => {
+      let changed = false
+      const next = previous.map((node) => {
+        if (node.type !== 'frame' || node.id === frameId) return node
+        const planned = plannedFrames.get(node.id)
+        if (!planned) return node
+        if (node.position.x === planned.x && node.position.y === planned.y) return node
+        changed = true
+        return { ...node, position: { x: planned.x, y: planned.y } }
+      })
+      return changed ? next : previous
+    })
+  }, [])
+
+  const interaction = useMemo(
+    () => ({ beginGesture, endGesture, previewFrameResize }),
+    [beginGesture, endGesture, previewFrameResize],
+  )
+
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(keyboardMoveTimerRef.current)
+      setInteractingAttribute(false)
+    }
+  }, [setInteractingAttribute])
 
   // Store is the canonical model; mirror it into React Flow's controlled state
   // while preserving selection and measured dimensions owned by the canvas.
@@ -288,23 +423,26 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       return
     }
     const removed: string[] = []
+    const positionUpdates: Array<{ id: string; x: number; y: number }> = []
     for (const change of changes) {
       if (change.type === 'remove') removed.push(change.id)
+      else if (change.type === 'position' && change.position) {
+        positionUpdates.push({
+          id: change.id,
+          x: change.position.x,
+          y: change.position.y,
+        })
+      }
     }
     setNodes((previous) => applyNodeChanges(changes, previous))
-    if (!removed.length) return
-    const store = useActivityStore.getState()
-    const removedFrames = new Set(
-      removed.filter((id) => store.frames.some((frame) => frame.id === id)),
-    )
-    for (const id of removedFrames) store.removeFrame(id)
-    for (const id of removed) {
-      if (removedFrames.has(id)) continue
-      const node = store.nodes.find((item) => item.id === id)
-      // Deleting a frame keeps its child content, even if the marquee also
-      // selected the children together with the frame.
-      if (node?.parentId && removedFrames.has(node.parentId)) continue
-      removeNode(id)
+    if (removed.length) queueRemoval('node', removed)
+    if (positionUpdates.length && gestureCountRef.current === 0) {
+      const pending = pendingKeyboardMovesRef.current
+      for (const update of positionUpdates) {
+        pending.set(update.id, { x: update.x, y: update.y })
+      }
+      window.clearTimeout(keyboardMoveTimerRef.current)
+      keyboardMoveTimerRef.current = window.setTimeout(flushKeyboardMoves, 120)
     }
   }
 
@@ -325,16 +463,63 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     setFlowEdges((previous) =>
       applyEdgeChanges(changes, previous).map(applyEdgeSelectionStyle),
     )
-    for (const id of removed) removeEdge(id)
+    if (removed.length) queueRemoval('edge', removed)
   }
+
+  const handleBeforeDelete: OnBeforeDelete<ActivityGraphNode, ActivityFlowEdge> =
+    useCallback(
+      async ({ nodes: nodesToDelete, edges: edgesToDelete }) => {
+        if (readOnly) return false
+        const store = useActivityStore.getState()
+        const frameIds = new Set(
+          nodesToDelete
+            .filter((node) => store.frames.some((frame) => frame.id === node.id))
+            .map((node) => node.id),
+        )
+        if (!frameIds.size) return { nodes: nodesToDelete, edges: edgesToDelete }
+        const protectedNodeIds = new Set(
+          store.nodes
+            .filter((node) => node.parentId && frameIds.has(node.parentId))
+            .map((node) => node.id),
+        )
+        if (!protectedNodeIds.size) {
+          return { nodes: nodesToDelete, edges: edgesToDelete }
+        }
+        const allowedNodes = nodesToDelete.filter(
+          (node) => !protectedNodeIds.has(node.id),
+        )
+        const deletedNodeIds = new Set(allowedNodes.map((node) => node.id))
+        const allowedEdges = edgesToDelete.filter((edge) => {
+          if (deletedNodeIds.has(edge.source) || deletedNodeIds.has(edge.target)) {
+            return true
+          }
+          if (
+            protectedNodeIds.has(edge.source) ||
+            protectedNodeIds.has(edge.target)
+          ) {
+            return false
+          }
+          return true
+        })
+        return { nodes: allowedNodes, edges: allowedEdges }
+      },
+      [readOnly],
+    )
 
   function onConnect(connection: Connection) {
     if (readOnly) return
     if (!connection.source || !connection.target) return
     if (connection.source === connection.target) return
     const handle = connection.sourceHandle ?? undefined
-    const type: ActivityEdgeType =
+    const sourceNode = useActivityStore
+      .getState()
+      .nodes.find((node) => node.id === connection.source)
+    let type: ActivityEdgeType =
       handle === 'yes' ? 'yes' : handle === 'no' ? 'no' : 'flow'
+    if (sourceNode?.kind === 'decision') {
+      if (handle === 'connect-bottom' || handle === 'yes') type = 'yes'
+      else if (handle === 'connect-right' || handle === 'no') type = 'no'
+    }
     addEdge(
       connection.source,
       connection.target,
@@ -524,7 +709,12 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     element.style.setProperty('--snap-dy', `${dy}px`)
   }
 
-  function applyAlignmentSnap(nodeId: string, box: AlignBox, targets: AlignBox[]) {
+  function applyAlignmentSnap(
+    nodeId: string,
+    box: AlignBox,
+    targets: AlignBox[],
+    isValid?: (dx: number, dy: number) => boolean,
+  ) {
     const viewport = getViewport()
     const threshold = SNAP_THRESHOLD / (viewport.zoom || 1)
     let bestX: { diff: number; line: number } | null = null
@@ -555,10 +745,27 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       }
     }
 
-    snapDiffRef.current = { x: bestX?.diff ?? 0, y: bestY?.diff ?? 0 }
-    setSnapOffset(nodeId, snapDiffRef.current.x, snapDiffRef.current.y)
-    const nextGuideX = [...linesX].map((line) => viewport.x + line * viewport.zoom)
-    const nextGuideY = [...linesY].map((line) => viewport.y + line * viewport.zoom)
+    const candidates = [
+      { dx: bestX?.diff ?? 0, dy: bestY?.diff ?? 0, useX: Boolean(bestX), useY: Boolean(bestY) },
+      ...(bestX ? [{ dx: bestX.diff, dy: 0, useX: true, useY: false }] : []),
+      ...(bestY ? [{ dx: 0, dy: bestY.diff, useX: false, useY: true }] : []),
+    ]
+    const chosen =
+      candidates.find((candidate) => !isValid || isValid(candidate.dx, candidate.dy)) ?? {
+        dx: 0,
+        dy: 0,
+        useX: false,
+        useY: false,
+      }
+
+    snapDiffRef.current = { x: chosen.dx, y: chosen.dy }
+    setSnapOffset(nodeId, chosen.dx, chosen.dy)
+    const nextGuideX = chosen.useX
+      ? [...linesX].map((line) => viewport.x + line * viewport.zoom)
+      : []
+    const nextGuideY = chosen.useY
+      ? [...linesY].map((line) => viewport.y + line * viewport.zoom)
+      : []
     setGuideLinesX((previous) =>
       previous.length === nextGuideX.length &&
       previous.every((line, index) => Math.abs(line - nextGuideX[index]) < 0.5)
@@ -598,12 +805,34 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     }
   }
 
-  const onNodeDragStart: OnNodeDrag<ActivityGraphNode> = (_event, node) => {
+  const onNodeDragStart: OnNodeDrag<ActivityGraphNode> = (_event, node, draggedNodes) => {
     if (readOnly) return
+    beginGesture()
     setNodeMenu(null)
     setGuideLinesX([])
     setGuideLinesY([])
     snapDiffRef.current = { x: 0, y: 0 }
+
+    const dragged = draggedNodes?.length ? draggedNodes : [node]
+    const frameIds = new Set<string>()
+    const nodeIds = new Set<string>()
+    for (const item of dragged) {
+      if (item.type === 'frame') frameIds.add(item.id)
+      else if (item.type === 'activity') nodeIds.add(item.id)
+    }
+    const skipNodeIds = new Set<string>()
+    for (const item of dragged) {
+      if (item.type === 'activity' && item.parentId && frameIds.has(item.parentId)) {
+        skipNodeIds.add(item.id)
+      }
+    }
+    dragSessionRef.current = {
+      primaryId: node.id,
+      frameIds,
+      nodeIds,
+      skipNodeIds,
+    }
+
     if (node.type === 'frame') {
       draggingNodeIdRef.current = null
       setSnapOffset(node.id, 0, 0)
@@ -620,16 +849,34 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   const onNodeDrag: OnNodeDrag<ActivityGraphNode> = (_event, node) => {
     if (readOnly) return
     const store = useActivityStore.getState()
+    const session = dragSessionRef.current
     if (node.type === 'frame') {
       const frame = store.frames.find((item) => item.id === node.id)
       if (!frame) return
-      const targets = store.frames
-        .filter((item) => item.id !== node.id)
-        .map((item) => ({ x: item.x, y: item.y, w: item.width, h: item.height }))
+      const draggedFrameIds = session?.frameIds ?? new Set([node.id])
+      const otherFrames = store.frames.filter(
+        (item) => item.id !== node.id && !draggedFrameIds.has(item.id),
+      )
+      const validationFrames = store.frames.filter(
+        (item) => !draggedFrameIds.has(item.id) || item.id === node.id,
+      )
+      const targets = otherFrames.map((item) => ({
+        x: item.x,
+        y: item.y,
+        w: item.width,
+        h: item.height,
+      }))
       applyAlignmentSnap(
         node.id,
         { x: node.position.x, y: node.position.y, w: frame.width, h: frame.height },
         targets,
+        (dx, dy) =>
+          isFramePositionValid(validationFrames, node.id, {
+            x: node.position.x + dx,
+            y: node.position.y + dy,
+            width: frame.width,
+            height: frame.height,
+          }),
       )
       return
     }
@@ -647,49 +894,56 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       h: node.measured?.height ?? node.height ?? activityNodeSize(stored).height,
     }
     const targets: AlignBox[] = []
+    const draggedNodeIds = session?.nodeIds ?? new Set([node.id])
     const flowNodesById = new Map(getNodes().map((item) => [item.id, item]))
     for (const sibling of store.nodes) {
-      if (sibling.id === node.id || sibling.parentId !== stored.parentId) continue
+      if (
+        sibling.id === node.id ||
+        draggedNodeIds.has(sibling.id) ||
+        sibling.parentId !== stored.parentId
+      ) {
+        continue
+      }
       const other = activityBox(sibling.id, flowNodesById)
       if (other) targets.push(other)
     }
     applyAlignmentSnap(node.id, box, targets)
   }
 
-  const onNodeDragStop: OnNodeDrag<ActivityGraphNode> = (_event, node) => {
+  const onNodeDragStop: OnNodeDrag<ActivityGraphNode> = (_event, node, draggedNodes) => {
     if (readOnly) return
-    const store = useActivityStore.getState()
-    if (node.type === 'frame') {
-      const frame = store.frames.find((item) => item.id === node.id)
-      setSnapOffset(node.id, 0, 0)
-      if (frame) {
-        store.finishFrameDrag(frame.id, {
-          x: node.position.x + snapDiffRef.current.x,
-          y: node.position.y + snapDiffRef.current.y,
-        })
-      }
-      snapDiffRef.current = { x: 0, y: 0 }
-      setGuideLinesX([])
-      setGuideLinesY([])
-      return
+    const session = dragSessionRef.current
+    const dragged = draggedNodes?.length ? draggedNodes : [node]
+    const entries = new Map<string, { x: number; y: number }>()
+    for (const item of dragged) {
+      if (session?.skipNodeIds.has(item.id)) continue
+      entries.set(item.id, { x: item.position.x, y: item.position.y })
     }
-
-    const id = draggingNodeIdRef.current
-    if (id) setSnapOffset(id, 0, 0)
-    if (id) {
-      const x = node.position.x + snapDiffRef.current.x
-      const y = node.position.y + snapDiffRef.current.y
+    if (!entries.size) {
+      entries.set(node.id, { x: node.position.x, y: node.position.y })
+    }
+    const snap = snapDiffRef.current
+    const primaryId = session?.primaryId ?? node.id
+    setSnapOffset(primaryId, 0, 0)
+    if (snap.x !== 0 || snap.y !== 0) {
       setNodes((previous) =>
-        previous.map((item) =>
-          item.id === id ? { ...item, position: { x, y } } : item,
-        ),
+        previous.map((item) => {
+          const entry = entries.get(item.id)
+          if (!entry) return item
+          return {
+            ...item,
+            position: { x: entry.x + snap.x, y: entry.y + snap.y },
+          }
+        }),
       )
-      store.setNodePosition(id, x, y)
     }
+    commitGraphPositions(entries, snap)
     draggingNodeIdRef.current = null
+    dragSessionRef.current = null
     snapDiffRef.current = { x: 0, y: 0 }
     setGuideLinesX([])
     setGuideLinesY([])
+    endGesture()
   }
 
   const fitAll = useCallback(() => {
@@ -701,6 +955,18 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   useEffect(() => {
     if (!frameDrawMode || readOnly) return
     let start: { clientX: number; clientY: number } | null = null
+    let gestureActive = false
+
+    const startGesture = () => {
+      if (gestureActive) return
+      gestureActive = true
+      beginGesture()
+    }
+    const stopGesture = () => {
+      if (!gestureActive) return
+      gestureActive = false
+      endGesture()
+    }
 
     const localPoint = (event: PointerEvent) => {
       const bounds = canvasRef.current?.getBoundingClientRect()
@@ -722,6 +988,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       if (!point) return
       start = { clientX: event.clientX, clientY: event.clientY }
       setDrawRect({ x: point.x, y: point.y, width: 0, height: 0 })
+      startGesture()
     }
 
     const onPointerMove = (event: PointerEvent) => {
@@ -745,6 +1012,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       start = null
       setDrawRect(null)
       setFrameDrawMode(false)
+      stopGesture()
       if (!point) return
       const sx = origin.clientX - point.bounds.left
       const sy = origin.clientY - point.bounds.top
@@ -774,6 +1042,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       start = null
       setDrawRect(null)
       setFrameDrawMode(false)
+      stopGesture()
     }
 
     window.addEventListener('pointerdown', onPointerDown, true)
@@ -785,8 +1054,9 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       window.removeEventListener('pointermove', onPointerMove, true)
       window.removeEventListener('pointerup', onPointerUp, true)
       window.removeEventListener('pointercancel', onPointerCancel, true)
+      stopGesture()
     }
-  }, [frameDrawMode, screenToFlowPosition, readOnly])
+  }, [frameDrawMode, screenToFlowPosition, readOnly, beginGesture, endGesture])
 
   return (
     <div
@@ -801,45 +1071,50 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       onDrop={handleDrop}
     >
       <FlowReadOnlyContext.Provider value={readOnly}>
-        <ReactFlow
-          nodes={nodes}
-          edges={flowEdges}
-          nodeTypes={nodeTypes}
-          onNodesChange={handleNodesChange}
-          onEdgesChange={handleEdgesChange}
-          connectionMode={ConnectionMode.Loose}
-          nodesConnectable={!readOnly}
-          edgesReconnectable={false}
-          elementsSelectable
-          selectionOnDrag={!readOnly && selectionMode && !frameDrawMode}
-          panOnDrag={!selectionMode && !frameDrawMode}
-          nodesDraggable={!readOnly && !selectionMode && !frameDrawMode}
-          selectionMode={SelectionMode.Partial}
-          onSelectionEnd={() => {
-            if (!readOnly) setSelectionMode(false)
-          }}
-          minZoom={0.2}
-          maxZoom={2}
-          deleteKeyCode={readOnly ? null : ['Backspace', 'Delete']}
-          onConnect={readOnly ? undefined : onConnect}
-          onEdgeClick={readOnly ? undefined : onEdgeClick}
-          onPaneClick={() => {
-            closeEdgeMenu()
-            setNodeMenu(null)
-          }}
-          onNodeClick={handleNodeClick}
-          onNodeDoubleClick={() => {
-            closeEdgeMenu()
-            setNodeMenu(null)
-          }}
-          onMoveStart={() => {
-            closeEdgeMenu()
-            setNodeMenu(null)
-          }}
-          onNodeDragStart={readOnly ? undefined : onNodeDragStart}
-          onNodeDrag={readOnly ? undefined : onNodeDrag}
-          onNodeDragStop={readOnly ? undefined : onNodeDragStop}
-        />
+        <FlowInteractionContext.Provider value={interaction}>
+          <ReactFlow
+            nodes={nodes}
+            edges={flowEdges}
+            nodeTypes={nodeTypes}
+            onNodesChange={handleNodesChange}
+            onEdgesChange={handleEdgesChange}
+            onBeforeDelete={readOnly ? undefined : handleBeforeDelete}
+            connectionMode={ConnectionMode.Loose}
+            nodesConnectable={!readOnly}
+            edgesReconnectable={false}
+            elementsSelectable
+            selectionOnDrag={!readOnly && selectionMode && !frameDrawMode}
+            panOnDrag={!selectionMode && !frameDrawMode}
+            nodesDraggable={!readOnly && !selectionMode && !frameDrawMode}
+            selectionMode={SelectionMode.Partial}
+            onSelectionEnd={() => {
+              if (!readOnly) setSelectionMode(false)
+            }}
+            minZoom={0.2}
+            maxZoom={2}
+            deleteKeyCode={readOnly ? null : ['Backspace', 'Delete']}
+            onConnect={readOnly ? undefined : onConnect}
+            onEdgeClick={readOnly ? undefined : onEdgeClick}
+            onPaneClick={() => {
+              closeEdgeMenu()
+              setNodeMenu(null)
+            }}
+            onNodeClick={handleNodeClick}
+            onNodeDoubleClick={() => {
+              closeEdgeMenu()
+              setNodeMenu(null)
+            }}
+            onMoveStart={() => {
+              closeEdgeMenu()
+              setNodeMenu(null)
+              beginGesture()
+            }}
+            onMoveEnd={() => endGesture()}
+            onNodeDragStart={readOnly ? undefined : onNodeDragStart}
+            onNodeDrag={readOnly ? undefined : onNodeDrag}
+            onNodeDragStop={readOnly ? undefined : onNodeDragStop}
+          />
+        </FlowInteractionContext.Provider>
       </FlowReadOnlyContext.Provider>
 
       {drawRect ? (

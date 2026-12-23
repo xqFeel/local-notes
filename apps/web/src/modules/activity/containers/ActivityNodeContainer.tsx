@@ -2,6 +2,7 @@ import { NodeResizer, type NodeProps } from '@xyflow/react'
 import { useEffect, useState } from 'react'
 import { TermRefPopoverContainer, type TermRefAnchor } from '@/modules/glossary'
 import { ActivityNodeView } from '../components/ActivityNodeView'
+import { useFlowInteraction } from '../model/flowInteraction'
 import { defaultActivityShape, useActivityStore } from '../store/activityStore'
 import type { ActivityFlowNode } from '../model/flowTypes'
 import { useFlowReadOnly } from '../model/flowReadOnly'
@@ -12,6 +13,7 @@ export function ActivityNodeContainer(props: NodeProps<ActivityFlowNode>) {
   const stored = useActivityStore((state) => state.nodes.find((node) => node.id === id))
   const renameNode = useActivityStore((state) => state.renameNode)
   const readOnly = useFlowReadOnly()
+  const interaction = useFlowInteraction()
   const node = stored ?? props.data
   const [termOpen, setTermOpen] = useState(false)
   const [anchor, setAnchor] = useState<TermRefAnchor | undefined>(undefined)
@@ -66,10 +68,14 @@ export function ActivityNodeContainer(props: NodeProps<ActivityFlowNode>) {
             minHeight={minHeight}
             isVisible={Boolean(props.selected)}
             color="#94a3b8"
+            onResizeStart={() => interaction?.beginGesture()}
             onResizeEnd={(_event, params) => {
               const store = useActivityStore.getState()
               const current = store.nodes.find((item) => item.id === id)
-              if (!current) return
+              if (!current) {
+                interaction?.endGesture()
+                return
+              }
               const frame = current.parentId
                 ? store.frames.find((item) => item.id === current.parentId)
                 : undefined
@@ -84,6 +90,7 @@ export function ActivityNodeContainer(props: NodeProps<ActivityFlowNode>) {
                 y = Math.max(0, Math.min(y, frame.height - height))
               }
               store.resizeNode(id, { x, y, width, height })
+              interaction?.endGesture()
             }}
           />
         )
