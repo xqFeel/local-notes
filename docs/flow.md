@@ -75,6 +75,6 @@ termRef: { sourcePath: string; term: string; type?: string }
 ## 6. 只读与引用组
 
 - 引用组内 Flow 路由为 `/linked/:groupId/flow/*`。
-- `readonly` 时画布进入只读模式：隐藏底部工具 dock，禁止拖拽、连线、删除、双击编辑、resize，隐藏连接点，不自动保存；Frame 标题/节点标签不可编辑。
+- `readonly` 时画布进入只读模式：隐藏底部工具 dock，禁止拖拽、连线、删除、双击编辑、resize，隐藏连接点，不自动保存；Frame 标题/节点标签不可编辑。只读状态同时同步到 Activity Store，所有 Store 写操作在只读下直接拒绝，覆盖快捷键与内部命令调用。
 - `edit` 允许修改已有 Flow 内容并保存到组级接口；`full` 额外允许新建/重命名/删除。
 - Flow 切换/退出时保存必须使用已加载 Flow 自身的 group/readonly 上下文，避免写入错误组或因目标只读跳过保存。

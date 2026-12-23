@@ -524,6 +524,10 @@ function ActivityCanvasInner({
     setZoomVars(viewport.zoom, viewport.x, viewport.y)
   }, [setZoomVars, getViewport])
 
+  useEffect(() => {
+    useActivityStore.getState().setReadOnly(readOnly)
+  }, [readOnly])
+
   const beginGesture = useCallback(() => {
     gestureCountRef.current += 1
     if (gestureCountRef.current === 1) setInteractingAttribute(true)

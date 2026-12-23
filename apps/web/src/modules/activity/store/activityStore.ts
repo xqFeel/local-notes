@@ -161,12 +161,14 @@ interface ActivityState {
   edges: ActivityEdge[]
   sequence: number
   version: number
+  readOnly: boolean
+  setReadOnly: (value: boolean) => void
   past: FlowSnapshot[]
   future: FlowSnapshot[]
   hydrate: (snapshot: FlowSnapshot) => boolean
   undo: () => void
   redo: () => void
-  addFrame: (rect: FrameRect) => string
+  addFrame: (rect: FrameRect) => string | undefined
   removeFrame: (id: string) => void
   addNode: (
     kind: ActivityNodeKind,
@@ -176,7 +178,7 @@ interface ActivityState {
     y: number,
     shape?: ActivityShape,
     termRef?: TermRef,
-  ) => string
+  ) => string | undefined
   renameNode: (id: string, label: string) => void
   setNodeTheme: (id: string, theme?: string) => void
   resizeNode: (id: string, next: { x?: number; y?: number; width: number; height: number }) => void
@@ -765,8 +767,14 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   edges: [],
   sequence: 0,
   version: 0,
+  readOnly: false,
   past: [],
   future: [],
+
+  setReadOnly: (value) => {
+    if (get().readOnly === value) return
+    set({ readOnly: value })
+  },
 
   hydrate: (snapshot) => {
     const sanitized = sanitizeSnapshot(snapshot)
@@ -791,6 +799,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   undo: () => {
+    if (get().readOnly) return
     const current = get()
     const entry = current.past[current.past.length - 1]
     if (!entry) return
@@ -808,6 +817,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   redo: () => {
+    if (get().readOnly) return
     const current = get()
     const entry = current.future[current.future.length - 1]
     if (!entry) return
@@ -825,6 +835,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   addFrame: (rect) => {
+    if (get().readOnly) return undefined
     const state = get()
     const sequence = state.sequence + 1
     const id = `frame-custom-${sequence}`
@@ -881,6 +892,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   addNode: (kind, label, parentId, x, y, shape, termRef) => {
+    if (get().readOnly) return undefined
     const state = get()
     const sequence = state.sequence + 1
     const id = `activity-${sequence}`
@@ -896,6 +908,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   renameNode: (id, label) => {
+    if (get().readOnly) return
     set((state) => {
       const target = state.nodes.find((node) => node.id === id)
       if (!target || target.termRef || target.label === label) return state
@@ -909,6 +922,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   setNodeTheme: (id, theme) => {
+    if (get().readOnly) return
     set((state) => {
       const target = state.nodes.find((node) => node.id === id)
       if (!target || (target.theme ?? undefined) === (theme || undefined)) return state
@@ -922,6 +936,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   resizeNode: (id, next) => {
+    if (get().readOnly) return
     set((state) => {
       const target = state.nodes.find((node) => node.id === id)
       if (!target) return state
@@ -953,6 +968,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   addNodeTab: (id) => {
+    if (get().readOnly) return undefined
     const state = get()
     const target = state.nodes.find((node) => node.id === id)
     if (!target || target.termRef) return undefined
@@ -980,6 +996,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   setNodeTabContent: (nodeId, tabId, content) => {
+    if (get().readOnly) return
     set((state) => {
       const target = state.nodes.find((node) => node.id === nodeId)
       if (!target || target.termRef || !target.tabs) return state
@@ -1000,6 +1017,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   removeNodeTab: (nodeId, tabId) => {
+    if (get().readOnly) return
     set((state) => {
       const target = state.nodes.find((node) => node.id === nodeId)
       if (!target || target.termRef || !target.tabs) return state
@@ -1015,6 +1033,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   setNodePosition: (id, x, y) => {
+    if (get().readOnly) return
     set((state) => {
       let changed = false
       const nodes = state.nodes.map((node) => {
@@ -1027,10 +1046,12 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   removeNode: (id) => {
+    if (get().readOnly) return
     get().removeEntities({ nodeIds: [id] })
   },
 
   moveEntities: ({ frames: frameUpdates = [], nodes: nodeUpdates = [] }) => {
+    if (get().readOnly) return
     if (!frameUpdates.length && !nodeUpdates.length) return
     set((state) => {
       let frames = state.frames
@@ -1099,6 +1120,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     frameIds = [],
     keepFrameChildren = true,
   }) => {
+    if (get().readOnly) return
     set((state) => {
       const requestedFrameIds = new Set(frameIds)
       const requestedNodeIds = new Set<string>()
@@ -1174,6 +1196,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   addEdge: (source, target, type, sourceHandle, targetHandle) => {
+    if (get().readOnly) return
     if (source === target) return
     const state = get()
     if (
@@ -1205,10 +1228,12 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   removeEdge: (id) => {
+    if (get().readOnly) return
     get().removeEntities({ edgeIds: [id] })
   },
 
   setEdgeType: (id, type) => {
+    if (get().readOnly) return
     set((state) => {
       const target = state.edges.find((edge) => edge.id === id)
       if (!target || target.type === type) return state
@@ -1222,6 +1247,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   setEdgeRoute: (id, route) => {
+    if (get().readOnly) return
     set((state) => {
       const target = state.edges.find((edge) => edge.id === id)
       if (!target || (target.route ?? 'rounded') === route) return state
@@ -1235,6 +1261,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   setEdgeLabel: (id, label) => {
+    if (get().readOnly) return
     const next = label.trim() || undefined
     set((state) => {
       const target = state.edges.find((edge) => edge.id === id)
@@ -1249,6 +1276,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   renameFrame: (id, title) => {
+    if (get().readOnly) return
     set((state) => {
       const target = state.frames.find((frame) => frame.id === id)
       if (!target || target.title === title) return state
@@ -1262,6 +1290,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   finishFrameDrag: (id, next) => {
+    if (get().readOnly) return
     set((state) => {
       const frame = state.frames.find((item) => item.id === id)
       if (!frame) return state
@@ -1277,6 +1306,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   resizeFrame: (id, next) => {
+    if (get().readOnly) return
     set((state) => {
       const plan = planFrameResize(state.frames, state.nodes, id, next)
       if (!plan || !plan.changed) return state
@@ -1298,6 +1328,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     ) {
       return empty
     }
+    if (get().readOnly) return empty
     if (!payload.frames.length && !payload.nodes.length) return empty
     const state = get()
     const frameIdMap = new Map<string, string>()
@@ -1403,6 +1434,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   splitEdgeWithNode: (edgeId, point) => {
+    if (get().readOnly) return undefined
     const state = get()
     const edge = state.edges.find((item) => item.id === edgeId)
     if (!edge) return undefined
@@ -1480,6 +1512,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   reorderFrames: (ids) => {
+    if (get().readOnly) return
     set((state) => {
       if (ids.length !== state.frames.length) return state
       const byId = new Map(state.frames.map((frame) => [frame.id, frame]))
@@ -1497,6 +1530,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   addConnectedNode: (sourceId, side, options = {}) => {
+    if (get().readOnly) return undefined
     const state = get()
     const source = state.nodes.find((node) => node.id === sourceId)
     if (!source) return undefined
@@ -1575,6 +1609,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   createFrameFromNodes: (nodeIds) => {
+    if (get().readOnly) return undefined
     const state = get()
     const idSet = new Set(nodeIds)
     const selected = state.nodes.filter((node) => idSet.has(node.id))
@@ -1636,6 +1671,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   removeNodeKeepingConnections: (id) => {
+    if (get().readOnly) return
     const state = get()
     if (!state.nodes.some((node) => node.id === id)) return
     const incoming = state.edges.filter((edge) => edge.target === id)
@@ -1685,6 +1721,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   reconnectEdge: (id, next) => {
+    if (get().readOnly) return
     if (!next.source || !next.target || next.source === next.target) return
     set((state) => {
       const edge = state.edges.find((item) => item.id === id)
