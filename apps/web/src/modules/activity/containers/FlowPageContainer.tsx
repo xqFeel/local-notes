@@ -99,7 +99,6 @@ export function FlowPageContainer() {
   const canManageFilesRef = useRef(canManageFiles)
   const loadedRef = useRef(false)
   const activeSessionRef = useRef<FlowSaveSession | null>(null)
-  const fitTimerRef = useRef<number | undefined>(undefined)
 
   readOnlyRef.current = readOnly
   canManageFilesRef.current = canManageFiles
@@ -173,10 +172,6 @@ export function FlowPageContainer() {
         loadedRef.current = true
         setLoading(false)
         setLoaded(true)
-        window.clearTimeout(fitTimerRef.current)
-        fitTimerRef.current = window.setTimeout(() => {
-          canvasRef.current?.fitAll()
-        }, 120)
 
         const nextSession = new FlowSaveSession({
           path,
@@ -221,7 +216,6 @@ export function FlowPageContainer() {
     void load()
 
     return () => {
-      window.clearTimeout(fitTimerRef.current)
       unsubscribe?.()
       disposed = true
       loadedRef.current = false
@@ -360,6 +354,11 @@ export function FlowPageContainer() {
     if (!ok) notice.error('覆盖失败，请检查文件权限或稍后重试')
   }
 
+  const canUndo = useActivityStore((state) => state.past.length > 0)
+  const canRedo = useActivityStore((state) => state.future.length > 0)
+  const undo = useActivityStore((state) => state.undo)
+  const redo = useActivityStore((state) => state.redo)
+
   const title = flowDisplayName(path.split('/').pop() ?? '') || '流程'
   let tone: StatusTone = 'success'
   let statusLabel = hasSaved ? '已保存' : '未修改'
@@ -397,6 +396,38 @@ export function FlowPageContainer() {
             </span>
           ) : null}
           <StatusDot tone={tone} className="doc-status-dot" title={statusLabel} />
+          <IconButton
+            label="撤销"
+            title="撤销 (Ctrl+Z)"
+            disabled={readOnly || !canUndo}
+            onClick={undo}
+          >
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M6.2 4.2 3 7.3l3.2 3.1M3.4 7.3h6.2a3.2 3.2 0 0 1 0 6.4H6.2"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </IconButton>
+          <IconButton
+            label="重做"
+            title="重做 (Ctrl+Shift+Z)"
+            disabled={readOnly || !canRedo}
+            onClick={redo}
+          >
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="m9.8 4.2 3.2 3.1-3.2 3.1M12.6 7.3H6.4a3.2 3.2 0 0 0 0 6.4h3.4"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </IconButton>
           {canManageFiles ? (
             <>
               <IconButton label="修改文件名" onClick={() => setRenameOpen(true)}>

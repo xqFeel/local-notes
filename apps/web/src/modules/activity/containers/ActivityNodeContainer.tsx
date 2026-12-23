@@ -3,14 +3,14 @@ import { useEffect, useState } from 'react'
 import { TermRefPopoverContainer, type TermRefAnchor } from '@/modules/glossary'
 import { ActivityNodeView } from '../components/ActivityNodeView'
 import { useFlowInteraction } from '../model/flowInteraction'
-import { defaultActivityShape, useActivityStore } from '../store/activityStore'
+import { defaultActivityShape, getNodeById, useActivityStore } from '../store/activityStore'
 import type { ActivityFlowNode } from '../model/flowTypes'
 import { useFlowReadOnly } from '../model/flowReadOnly'
 
 /** Container for one activity node: reads canonical node data and writes edits. */
 export function ActivityNodeContainer(props: NodeProps<ActivityFlowNode>) {
   const id = props.id
-  const stored = useActivityStore((state) => state.nodes.find((node) => node.id === id))
+  const stored = useActivityStore((state) => getNodeById(state, id))
   const renameNode = useActivityStore((state) => state.renameNode)
   const readOnly = useFlowReadOnly()
   const interaction = useFlowInteraction()

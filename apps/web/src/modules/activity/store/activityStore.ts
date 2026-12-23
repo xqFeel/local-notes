@@ -148,7 +148,11 @@ interface ActivityState {
   edges: ActivityEdge[]
   sequence: number
   version: number
+  past: FlowSnapshot[]
+  future: FlowSnapshot[]
   hydrate: (snapshot: FlowSnapshot) => boolean
+  undo: () => void
+  redo: () => void
   addFrame: (rect: FrameRect) => string
   removeFrame: (id: string) => void
   addNode: (
@@ -191,6 +195,76 @@ interface ActivityState {
   renameFrame: (id: string, title: string) => void
   finishFrameDrag: (id: string, next: { x: number; y: number }) => void
   resizeFrame: (id: string, next: FrameRect) => void
+  reconnectEdge: (
+    id: string,
+    next: {
+      source: string
+      target: string
+      sourceHandle?: string
+      targetHandle?: string
+    },
+  ) => void
+}
+
+const HISTORY_LIMIT = 100
+let historySuppressed = false
+
+type SnapshotSource = Pick<
+  ActivityState,
+  'frames' | 'nodes' | 'edges' | 'sequence'
+>
+
+function snapshotOf(state: SnapshotSource): FlowSnapshot {
+  return {
+    frames: state.frames,
+    nodes: state.nodes,
+    edges: state.edges,
+    sequence: state.sequence,
+  }
+}
+
+const idMapCache = new WeakMap<object, Map<string, unknown>>()
+
+function cachedIdMap<T extends { id: string }>(items: T[]): Map<string, T> {
+  let map = idMapCache.get(items) as Map<string, T> | undefined
+  if (!map) {
+    map = new Map(items.map((item) => [item.id, item]))
+    idMapCache.set(items, map)
+  }
+  return map
+}
+
+export function getNodeMap(state: { nodes: ActivityNode[] }): Map<string, ActivityNode> {
+  return cachedIdMap(state.nodes)
+}
+
+export function getFrameMap(state: { frames: ActivityFrame[] }): Map<string, ActivityFrame> {
+  return cachedIdMap(state.frames)
+}
+
+export function getEdgeMap(state: { edges: ActivityEdge[] }): Map<string, ActivityEdge> {
+  return cachedIdMap(state.edges)
+}
+
+export function getNodeById(
+  state: { nodes: ActivityNode[] },
+  id: string,
+): ActivityNode | undefined {
+  return getNodeMap(state).get(id)
+}
+
+export function getFrameById(
+  state: { frames: ActivityFrame[] },
+  id: string,
+): ActivityFrame | undefined {
+  return getFrameMap(state).get(id)
+}
+
+export function getEdgeById(
+  state: { edges: ActivityEdge[] },
+  id: string,
+): ActivityEdge | undefined {
+  return getEdgeMap(state).get(id)
 }
 
 function framesTooClose(a: FrameRect, b: FrameRect): boolean {
@@ -451,9 +525,12 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   edges: [],
   sequence: 0,
   version: 0,
+  past: [],
+  future: [],
 
   hydrate: (snapshot) => {
     const layout = normalizeFrameLayout(snapshot.frames)
+    historySuppressed = true
     set((state) => ({
       frames: layout.frames.map((frame) => ({ ...frame })),
       nodes: snapshot.nodes.map((node) => ({
@@ -463,9 +540,46 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       })),
       edges: snapshot.edges.map((edge) => ({ ...edge })),
       sequence: snapshot.sequence,
+      past: [],
+      future: [],
       version: state.version + 1,
     }))
+    historySuppressed = false
     return layout.changed
+  },
+
+  undo: () => {
+    const current = get()
+    const entry = current.past[current.past.length - 1]
+    if (!entry) return
+    historySuppressed = true
+    set((state) => ({
+      frames: entry.frames,
+      nodes: entry.nodes,
+      edges: entry.edges,
+      sequence: entry.sequence,
+      past: state.past.slice(0, -1),
+      future: [...state.future, snapshotOf(state)].slice(-HISTORY_LIMIT),
+      version: state.version + 1,
+    }))
+    historySuppressed = false
+  },
+
+  redo: () => {
+    const current = get()
+    const entry = current.future[current.future.length - 1]
+    if (!entry) return
+    historySuppressed = true
+    set((state) => ({
+      frames: entry.frames,
+      nodes: entry.nodes,
+      edges: entry.edges,
+      sequence: entry.sequence,
+      past: [...state.past, snapshotOf(state)].slice(-HISTORY_LIMIT),
+      future: state.future.slice(0, -1),
+      version: state.version + 1,
+    }))
+    historySuppressed = false
   },
 
   addFrame: (rect) => {
@@ -521,7 +635,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   renameNode: (id, label) => {
     set((state) => {
       const target = state.nodes.find((node) => node.id === id)
-      if (!target || target.termRef) return state
+      if (!target || target.termRef || target.label === label) return state
       return {
         nodes: state.nodes.map((node) =>
           node.id === id ? { ...node, label } : node,
@@ -794,12 +908,16 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   setEdgeType: (id, type) => {
-    set((state) => ({
-      edges: state.edges.map((edge) =>
-        edge.id === id ? { ...edge, type } : edge,
-      ),
-      version: state.version + 1,
-    }))
+    set((state) => {
+      const target = state.edges.find((edge) => edge.id === id)
+      if (!target || target.type === type) return state
+      return {
+        edges: state.edges.map((edge) =>
+          edge.id === id ? { ...edge, type } : edge,
+        ),
+        version: state.version + 1,
+      }
+    })
   },
 
   setEdgeRoute: (id, route) => {
@@ -817,21 +935,29 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
 
   setEdgeLabel: (id, label) => {
     const next = label.trim() || undefined
-    set((state) => ({
-      edges: state.edges.map((edge) =>
-        edge.id === id ? { ...edge, label: next } : edge,
-      ),
-      version: state.version + 1,
-    }))
+    set((state) => {
+      const target = state.edges.find((edge) => edge.id === id)
+      if (!target || (target.label ?? undefined) === next) return state
+      return {
+        edges: state.edges.map((edge) =>
+          edge.id === id ? { ...edge, label: next } : edge,
+        ),
+        version: state.version + 1,
+      }
+    })
   },
 
   renameFrame: (id, title) => {
-    set((state) => ({
-      frames: state.frames.map((frame) =>
-        frame.id === id ? { ...frame, title } : frame,
-      ),
-      version: state.version + 1,
-    }))
+    set((state) => {
+      const target = state.frames.find((frame) => frame.id === id)
+      if (!target || target.title === title) return state
+      return {
+        frames: state.frames.map((frame) =>
+          frame.id === id ? { ...frame, title } : frame,
+        ),
+        version: state.version + 1,
+      }
+    })
   },
 
   finishFrameDrag: (id, next) => {
@@ -839,6 +965,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       const frame = state.frames.find((item) => item.id === id)
       if (!frame) return state
       const resolved = resolveFramePosition(state.frames, id, next)
+      if (resolved.x === frame.x && resolved.y === frame.y) return state
       return {
         frames: state.frames.map((item) =>
           item.id === id ? { ...item, ...resolved } : item,
@@ -859,6 +986,54 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       }
     })
   },
+
+  reconnectEdge: (id, next) => {
+    if (!next.source || !next.target || next.source === next.target) return
+    set((state) => {
+      const edge = state.edges.find((item) => item.id === id)
+      if (!edge) return state
+      if (
+        !state.nodes.some((node) => node.id === next.source) ||
+        !state.nodes.some((node) => node.id === next.target)
+      ) {
+        return state
+      }
+      const sourceHandle = next.sourceHandle ?? edge.sourceHandle
+      const targetHandle = next.targetHandle ?? edge.targetHandle
+      if (
+        edge.source === next.source &&
+        edge.target === next.target &&
+        edge.sourceHandle === sourceHandle &&
+        edge.targetHandle === targetHandle
+      ) {
+        return state
+      }
+      return {
+        edges: state.edges.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                source: next.source,
+                target: next.target,
+                sourceHandle,
+                targetHandle,
+              }
+            : item,
+        ),
+        version: state.version + 1,
+      }
+    })
+  },
 }))
+
+useActivityStore.subscribe((state, previous) => {
+  if (historySuppressed) return
+  if (state.version === previous.version) return
+  const entry = snapshotOf(previous)
+  useActivityStore.setState({
+    past: [...state.past, entry].slice(-HISTORY_LIMIT),
+    future: [],
+  })
+})
 
 export { FRAME_GAP }

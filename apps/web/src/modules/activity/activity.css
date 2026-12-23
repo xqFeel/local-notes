@@ -1369,3 +1369,63 @@
 .flow-conflict-button.is-primary:hover {
   filter: brightness(1.06);
 }
+
+/* Canvas zoom controls */
+.flow-zoom-bar {
+  position: absolute;
+  right: 0.85rem;
+  bottom: 0.85rem;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
+  font-size: 0.68rem;
+}
+
+.flow-zoom-button,
+.flow-zoom-percent {
+  display: inline-flex;
+  height: 1.7rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.45rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.flow-zoom-percent {
+  min-width: 3.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-zoom-button:hover,
+.flow-zoom-percent:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* While drawing a connection, keep every handle visible and highlight the
+   node under the pointer. */
+.activity-canvas[data-connecting='true'] .activity-node .connect-handle {
+  opacity: 1;
+  pointer-events: all;
+}
+
+.activity-canvas[data-connecting='true'] .react-flow__node.connect-target .node-card {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.activity-canvas[data-connecting='true'] .react-flow__node.connect-target .connect-handle {
+  border-color: var(--accent);
+  background: var(--accent);
+}

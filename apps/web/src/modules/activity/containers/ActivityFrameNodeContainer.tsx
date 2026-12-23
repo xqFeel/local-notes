@@ -1,14 +1,14 @@
 import { NodeResizer, type NodeProps } from '@xyflow/react'
 import { FrameNodeView } from '../components/FrameNodeView'
 import { useFlowInteraction } from '../model/flowInteraction'
-import { useActivityStore } from '../store/activityStore'
+import { getFrameById, useActivityStore } from '../store/activityStore'
 import type { FrameFlowNode } from '../model/flowTypes'
 import { useFlowReadOnly } from '../model/flowReadOnly'
 
 /** Container for a frame node: selection resize controls and reflow on resize end. */
 export function ActivityFrameNodeContainer(props: NodeProps<FrameFlowNode>) {
   const id = props.id
-  const stored = useActivityStore((state) => state.frames.find((frame) => frame.id === id))
+  const stored = useActivityStore((state) => getFrameById(state, id))
   const resizeFrame = useActivityStore((state) => state.resizeFrame)
   const renameFrame = useActivityStore((state) => state.renameFrame)
   const readOnly = useFlowReadOnly()
