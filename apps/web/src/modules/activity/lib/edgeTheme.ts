@@ -34,4 +34,5 @@ export const EDGE_ROUTE_OPTIONS: Array<{
   { value: 'orthogonal', label: '直角折线', preview: 'M2 12h19V4h21' },
   { value: 'bezier', label: '贝塞尔曲线', preview: 'M2 12C16 12 18 4 42 4' },
   { value: 'straight', label: '直线', preview: 'M2 8h40' },
+  { value: 'avoid', label: '避障折线', preview: 'M2 12h10V3h20v9h10' },
 ]

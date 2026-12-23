@@ -1408,9 +1408,25 @@
 }
 
 .flow-zoom-button:hover,
-.flow-zoom-percent:hover {
+.flow-zoom-percent:hover,
+.flow-zoom-button.is-active {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/* Optional minimap overview, toggled from the zoom bar. */
+.activity-canvas .flow-minimap.react-flow__minimap {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
+}
+
+.flow-minimap .react-flow__minimap-mask {
+  fill: rgba(15, 23, 42, 0.14);
+  stroke: color-mix(in srgb, var(--accent) 55%, transparent);
+  stroke-width: 1px;
 }
 
 /* While drawing a connection, keep every handle visible and highlight the

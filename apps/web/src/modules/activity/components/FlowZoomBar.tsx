@@ -4,13 +4,17 @@ export interface FlowZoomBarProps {
   onFitAll: () => void
   onFitSelection?: () => void
   hasSelection?: boolean
+  minimapOpen?: boolean
+  onToggleMinimap?: () => void
 }
 
-/** Bottom-right canvas zoom controls: fit, zoom out, percentage reset, zoom in. */
+/** Bottom-right canvas zoom controls: fit, minimap, zoom out, reset and zoom in. */
 export function FlowZoomBar({
   onFitAll,
   onFitSelection,
   hasSelection = false,
+  minimapOpen = false,
+  onToggleMinimap,
 }: FlowZoomBarProps) {
   const { zoomIn, zoomOut, zoomTo } = useReactFlow()
   const zoom = useStore((state) => state.transform[2])
@@ -48,6 +52,17 @@ export function FlowZoomBar({
       >
         {percent}%
       </button>
+      {onToggleMinimap ? (
+        <button
+          type="button"
+          className={`flow-zoom-button${minimapOpen ? ' is-active' : ''}`}
+          title={minimapOpen ? '隐藏小地图' : '显示小地图'}
+          aria-pressed={minimapOpen}
+          onClick={onToggleMinimap}
+        >
+          地图
+        </button>
+      ) : null}
       <button
         type="button"
         className="flow-zoom-button"

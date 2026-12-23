@@ -6,6 +6,7 @@ import {
   ConnectionLineType,
   ConnectionMode,
   MarkerType,
+  MiniMap,
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
@@ -14,6 +15,7 @@ import {
   ViewportPortal,
   type Connection,
   type Edge,
+  type EdgeTypes,
   type NodeTypes,
   type OnBeforeDelete,
   type OnEdgesChange,
@@ -40,6 +42,7 @@ import {
 import { ActivityDock } from '../components/ActivityDock'
 import { ActivityEdgePopover } from '../components/ActivityEdgePopover'
 import { ActivityNodePopover } from '../components/ActivityNodePopover'
+import { AvoidEdge } from '../components/AvoidEdge'
 import { FlowZoomBar } from '../components/FlowZoomBar'
 import { ActivityFrameNodeContainer } from './ActivityFrameNodeContainer'
 import { ActivityNodeContainer } from './ActivityNodeContainer'
@@ -67,6 +70,14 @@ import {
   type AlignBox,
   type ConnectHandle,
 } from '../lib/edgeAnchors'
+import {
+  readFlowViewport,
+  readMinimapOpen,
+  viewportOverlapsBounds,
+  writeFlowViewport,
+  writeMinimapOpen,
+  type ViewportBounds,
+} from '../lib/flowViewport'
 import {
   ACTIVITY_SHAPES,
   activityNodeSize,
@@ -106,6 +117,10 @@ const nodeTypes = {
   activity: ActivityNodeContainer,
 } as unknown as NodeTypes
 
+const edgeTypes = {
+  avoid: AvoidEdge,
+} as unknown as EdgeTypes
+
 type ActivityFlowEdge = Edge<ActivityEdgeData> & {
   pathOptions?: { borderRadius: number; offset: number }
 }
@@ -132,6 +147,8 @@ export interface ActivityCanvasHandle {
 
 export interface ActivityCanvasContainerProps {
   readOnly?: boolean
+  /** When set, the canvas remembers its viewport per Flow in localStorage. */
+  viewportKey?: string
 }
 
 const ROUTE_FLOW_TYPES: Record<ActivityEdgeRoute, string> = {
@@ -139,6 +156,7 @@ const ROUTE_FLOW_TYPES: Record<ActivityEdgeRoute, string> = {
   orthogonal: 'step',
   bezier: 'default',
   straight: 'straight',
+  avoid: 'avoid',
 }
 
 const edgeVisualCache = new Map<
@@ -322,6 +340,35 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max)
 }
 
+function computeContentBounds(
+  frames: ActivityFrame[],
+  nodes: ActivityNode[],
+): ViewportBounds | null {
+  let minX = Number.POSITIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  for (const frame of frames) {
+    minX = Math.min(minX, frame.x)
+    minY = Math.min(minY, frame.y)
+    maxX = Math.max(maxX, frame.x + frame.width)
+    maxY = Math.max(maxY, frame.y + frame.height)
+  }
+  const frameMap = getFrameMap({ frames })
+  for (const node of nodes) {
+    const box = nodeAbsoluteBox(
+      node,
+      node.parentId ? frameMap.get(node.parentId) : undefined,
+    )
+    minX = Math.min(minX, box.x)
+    minY = Math.min(minY, box.y)
+    maxX = Math.max(maxX, box.x + box.w)
+    maxY = Math.max(maxY, box.y + box.h)
+  }
+  if (!Number.isFinite(minX)) return null
+  return { minX, minY, maxX, maxY }
+}
+
 function findFrameAtPoint(
   frames: ActivityFrame[],
   point: { x: number; y: number },
@@ -350,7 +397,11 @@ interface ActivityCanvasInnerProps extends ActivityCanvasContainerProps {
   handleRef: ForwardedRef<ActivityCanvasHandle>
 }
 
-function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInnerProps) {
+function ActivityCanvasInner({
+  readOnly = false,
+  viewportKey,
+  handleRef,
+}: ActivityCanvasInnerProps) {
   const frames = useActivityStore((state) => state.frames)
   const storeNodes = useActivityStore((state) => state.nodes)
   const storeEdges = useActivityStore((state) => state.edges)
@@ -433,6 +484,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   const [selectionMode, setSelectionMode] = useState(false)
   const [frameDrawMode, setFrameDrawMode] = useState(false)
   const [outlineOpen, setOutlineOpen] = useState(false)
+  const [minimapOpen, setMinimapOpen] = useState(readMinimapOpen)
   const [drawRect, setDrawRect] = useState<{
     x: number
     y: number
@@ -638,13 +690,45 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   }, [nodes, flowEdges])
 
   useEffect(() => {
+    autoFitDoneRef.current = false
+  }, [viewportKey])
+
+  useEffect(() => {
     if (!nodesInitialized || autoFitDoneRef.current) return
     autoFitDoneRef.current = true
-    void fitView({ padding: 0.14, duration: 0, minZoom: 0.35, maxZoom: 1.6 }).then(() => {
+    const saved = viewportKey ? readFlowViewport(viewportKey) : null
+    const canvas = canvasRef.current
+    const store = useActivityStore.getState()
+    const bounds = computeContentBounds(store.frames, store.nodes)
+    const canRestore = Boolean(
+      saved &&
+        bounds &&
+        canvas &&
+        viewportOverlapsBounds(
+          saved,
+          { width: canvas.clientWidth, height: canvas.clientHeight },
+          bounds,
+        ),
+    )
+    const applyViewport = () => {
       const viewport = getViewport()
       setZoomVars(viewport.zoom, viewport.x, viewport.y)
-    })
-  }, [nodesInitialized, fitView, getViewport, setZoomVars])
+    }
+    if (saved && canRestore) {
+      void setViewport(saved, { duration: 0 }).then(applyViewport)
+    } else {
+      void fitView({ padding: 0.14, duration: 0, minZoom: 0.35, maxZoom: 1.6 }).then(
+        applyViewport,
+      )
+    }
+  }, [
+    nodesInitialized,
+    viewportKey,
+    fitView,
+    getViewport,
+    setViewport,
+    setZoomVars,
+  ])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -2174,6 +2258,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
             nodes={nodes}
             edges={flowEdges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             onNodesChange={handleNodesChange}
             onEdgesChange={handleEdgesChange}
             onBeforeDelete={readOnly ? undefined : handleBeforeDelete}
@@ -2278,11 +2363,35 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
               setZoomVars(viewport.zoom, viewport.x, viewport.y)
               window.dispatchEvent(new Event('flow-viewport-change'))
             }}
-            onMoveEnd={() => endGesture()}
+            onMoveEnd={(_event, viewport) => {
+              endGesture()
+              if (viewportKey) writeFlowViewport(viewportKey, viewport)
+            }}
             onNodeDragStart={readOnly ? undefined : onNodeDragStart}
             onNodeDrag={readOnly ? undefined : onNodeDrag}
             onNodeDragStop={readOnly ? undefined : onNodeDragStop}
-          />
+          >
+            {minimapOpen ? (
+              <MiniMap
+                className="flow-minimap"
+                position="bottom-left"
+                style={{ width: 168, height: 112 }}
+                pannable
+                zoomable
+                nodeColor={(node) =>
+                  node.type === 'frame'
+                    ? '#cbd5e1'
+                    : node.selected
+                      ? '#2563eb'
+                      : '#60a5fa'
+                }
+                nodeStrokeWidth={2}
+                bgColor="var(--bg-elevated)"
+                maskColor="rgba(15, 23, 42, 0.14)"
+                ariaLabel="流程小地图"
+              />
+            ) : null}
+          </ReactFlow>
         </FlowInteractionContext.Provider>
       </FlowReadOnlyContext.Provider>
 
@@ -2522,6 +2631,14 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
         onFitAll={fitAll}
         onFitSelection={fitSelection}
         hasSelection={selectedNodeIds.size > 0}
+        minimapOpen={minimapOpen}
+        onToggleMinimap={() => {
+          setMinimapOpen((previous) => {
+            const next = !previous
+            writeMinimapOpen(next)
+            return next
+          })
+        }}
       />
 
       {!readOnly ? (

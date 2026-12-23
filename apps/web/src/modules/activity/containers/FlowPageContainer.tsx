@@ -359,6 +359,7 @@ export function FlowPageContainer() {
   const undo = useActivityStore((state) => state.undo)
   const redo = useActivityStore((state) => state.redo)
 
+  const viewportKey = isLinked && groupId ? `linked:${groupId}:${path}` : `local:${path}`
   const title = flowDisplayName(path.split('/').pop() ?? '') || '流程'
   let tone: StatusTone = 'success'
   let statusLabel = hasSaved ? '已保存' : '未修改'
@@ -515,7 +516,12 @@ export function FlowPageContainer() {
               sourceOpen={sourceOpen}
               onToggleSource={() => setSourceOpen((value) => !value)}
               canvas={
-                <ActivityCanvasContainer ref={canvasRef} readOnly={readOnly} />
+                <ActivityCanvasContainer
+                  key={viewportKey}
+                  ref={canvasRef}
+                  readOnly={readOnly}
+                  viewportKey={viewportKey}
+                />
               }
               glossary={<GlossaryPanelContainer />}
             />

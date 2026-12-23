@@ -17,7 +17,20 @@ export type ActivityEdgeType =
   | 'async'
   | 'response'
 
-export type ActivityEdgeRoute = 'rounded' | 'orthogonal' | 'bezier' | 'straight'
+export type ActivityEdgeRoute =
+  | 'rounded'
+  | 'orthogonal'
+  | 'bezier'
+  | 'straight'
+  | 'avoid'
+
+const EDGE_ROUTE_VALUES = new Set<ActivityEdgeRoute>([
+  'rounded',
+  'orthogonal',
+  'bezier',
+  'straight',
+  'avoid',
+])
 
 export type ActivityShape = 'rect' | 'rounded' | 'circle' | 'diamond'
 
@@ -416,10 +429,18 @@ function sanitizeSnapshot(raw: FlowSnapshot): {
       repaired = true
     }
     usedEdgeIds.add(id)
+    let route = edge.route
+    if (route !== undefined && !EDGE_ROUTE_VALUES.has(route)) {
+      route = undefined
+      repaired = true
+    }
     if (id !== edge.id || source !== edge.source || target !== edge.target) {
       repaired = true
     }
-    sanitizedEdges.push({ ...edge, id, source, target })
+    const sanitizedEdge: ActivityEdge = { ...edge, id, source, target }
+    if (route === undefined) delete sanitizedEdge.route
+    else sanitizedEdge.route = route
+    sanitizedEdges.push(sanitizedEdge)
   }
 
   const maxSuffix = Math.max(
