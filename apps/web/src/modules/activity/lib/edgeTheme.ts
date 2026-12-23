@@ -1,4 +1,4 @@
-import type { ActivityEdgeType } from '../store/activityStore'
+import type { ActivityEdgeRoute, ActivityEdgeType } from '../store/activityStore'
 
 export const EDGE_STYLES: Record<
   ActivityEdgeType,
@@ -19,4 +19,19 @@ export const EDGE_TYPE_OPTIONS: Array<{ value: ActivityEdgeType; label: string }
   { value: 'error', label: '异常' },
   { value: 'async', label: '异步' },
   { value: 'response', label: '响应' },
+]
+
+export const EDGE_ROUTE_OPTIONS: Array<{
+  value: ActivityEdgeRoute
+  label: string
+  preview: string
+}> = [
+  {
+    value: 'rounded',
+    label: '圆角折线',
+    preview: 'M2 12h12a4 4 0 0 0 4-4v0a4 4 0 0 1 4-4h20',
+  },
+  { value: 'orthogonal', label: '直角折线', preview: 'M2 12h19V4h21' },
+  { value: 'bezier', label: '贝塞尔曲线', preview: 'M2 12C16 12 18 4 42 4' },
+  { value: 'straight', label: '直线', preview: 'M2 8h40' },
 ]

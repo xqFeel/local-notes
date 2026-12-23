@@ -15,6 +15,7 @@ import {
   type OnEdgesChange,
   type OnNodeDrag,
   type OnNodesChange,
+  type NodeMouseHandler,
 } from '@xyflow/react'
 import { DND_MIME } from '@local-notes/shared'
 import clsx from 'clsx'
@@ -25,20 +26,24 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type CSSProperties,
   type DragEvent,
   type ForwardedRef,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { ActivityDock } from '../components/ActivityDock'
 import { ActivityEdgePopover } from '../components/ActivityEdgePopover'
+import { ActivityNodePopover } from '../components/ActivityNodePopover'
 import { ActivityFrameNodeContainer } from './ActivityFrameNodeContainer'
 import { ActivityNodeContainer } from './ActivityNodeContainer'
 import { EDGE_STYLES } from '../lib/edgeTheme'
 import {
   ACTIVITY_SHAPES,
   activityNodeSize,
+  defaultActivityShape,
   useActivityStore,
   type ActivityEdge,
+  type ActivityEdgeRoute,
   type ActivityEdgeType,
   type ActivityFrame,
   type ActivityNode,
@@ -92,16 +97,24 @@ function targetHandleOf(handle?: string) {
   return handle
 }
 
+const ROUTE_FLOW_TYPES: Record<ActivityEdgeRoute, string> = {
+  rounded: 'smoothstep',
+  orthogonal: 'step',
+  bezier: 'default',
+  straight: 'straight',
+}
+
 function toFlowEdge(edge: ActivityEdge, selected = false): ActivityFlowEdge {
   const style = EDGE_STYLES[edge.type]
+  const route = edge.route ?? 'rounded'
   return {
     id: edge.id,
     source: edge.source,
     target: edge.target,
     sourceHandle: sourceHandleOf(edge.sourceHandle),
     targetHandle: targetHandleOf(edge.targetHandle),
-    type: 'smoothstep',
-    pathOptions: { borderRadius: 8, offset: 20 },
+    type: ROUTE_FLOW_TYPES[route] ?? 'smoothstep',
+    pathOptions: route === 'rounded' ? { borderRadius: 8, offset: 20 } : undefined,
     label: edge.label,
     selected,
     data: { edgeType: edge.type },
@@ -109,15 +122,29 @@ function toFlowEdge(edge: ActivityEdge, selected = false): ActivityFlowEdge {
     labelBgStyle: { fill: 'var(--bg-elevated)', fillOpacity: 0.92 },
     style: {
       stroke: style.color,
-      strokeWidth: 1.6,
+      strokeWidth: selected ? 2.1 : 1.6,
       strokeDasharray: style.dash,
-    },
+      ['--edge-color' as string]: style.color,
+    } as CSSProperties,
     markerEnd: {
       type: MarkerType.ArrowClosed,
       color: style.color,
       width: 16,
       height: 16,
     },
+  }
+}
+
+function applyEdgeSelectionStyle(edge: ActivityFlowEdge): ActivityFlowEdge {
+  const theme = EDGE_STYLES[edge.data?.edgeType ?? 'flow']
+  return {
+    ...edge,
+    style: {
+      stroke: theme.color,
+      strokeWidth: edge.selected ? 2.1 : 1.6,
+      strokeDasharray: theme.dash,
+      ['--edge-color' as string]: theme.color,
+    } as CSSProperties,
   }
 }
 
@@ -148,6 +175,7 @@ function buildFlowNodes(
   })
   const activityNodes = nodes.map((node): ActivityGraphNode => {
     const old = previousById.get(node.id)
+    const size = activityNodeSize(node)
     return {
       id: node.id,
       type: 'activity',
@@ -159,6 +187,8 @@ function buildFlowNodes(
       selectable: true,
       deletable: !readOnly,
       zIndex: 2,
+      width: size.width,
+      height: size.height,
       selected: old?.selected ?? false,
       measured: old?.measured,
     }
@@ -183,6 +213,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   const removeEdge = useActivityStore((state) => state.removeEdge)
   const setEdgeLabel = useActivityStore((state) => state.setEdgeLabel)
   const setEdgeType = useActivityStore((state) => state.setEdgeType)
+  const setEdgeRoute = useActivityStore((state) => state.setEdgeRoute)
 
   const { fitView, screenToFlowPosition, getViewport, getNodes } = useReactFlow<ActivityGraphNode>()
 
@@ -200,6 +231,9 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   const [guideLinesY, setGuideLinesY] = useState<number[]>([])
 
   const [edgeMenu, setEdgeMenu] = useState<{ edgeId: string; x: number; y: number } | null>(
+    null,
+  )
+  const [nodeMenu, setNodeMenu] = useState<{ nodeId: string; x: number; y: number } | null>(
     null,
   )
   const [edgeLabelDraft, setEdgeLabelDraft] = useState('')
@@ -227,8 +261,22 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     })
   }, [storeEdges])
 
+  useEffect(() => {
+    if (!nodeMenu) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Element && target.closest('.node-popover')) return
+      setNodeMenu(null)
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => window.removeEventListener('pointerdown', onPointerDown, true)
+  }, [nodeMenu])
+
   const menuEdge = edgeMenu
     ? storeEdges.find((edge) => edge.id === edgeMenu.edgeId)
+    : undefined
+  const menuNode = nodeMenu
+    ? storeNodes.find((node) => node.id === nodeMenu.nodeId)
     : undefined
 
   const handleNodesChange: OnNodesChange<ActivityGraphNode> = (changes) => {
@@ -263,14 +311,20 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
   const handleEdgesChange: OnEdgesChange<ActivityFlowEdge> = (changes) => {
     if (readOnly) {
       const safe = changes.filter((change) => change.type !== 'remove')
-      if (safe.length) setFlowEdges((previous) => applyEdgeChanges(safe, previous))
+      if (safe.length) {
+        setFlowEdges((previous) =>
+          applyEdgeChanges(safe, previous).map(applyEdgeSelectionStyle),
+        )
+      }
       return
     }
     const removed: string[] = []
     for (const change of changes) {
       if (change.type === 'remove') removed.push(change.id)
     }
-    setFlowEdges((previous) => applyEdgeChanges(changes, previous))
+    setFlowEdges((previous) =>
+      applyEdgeChanges(changes, previous).map(applyEdgeSelectionStyle),
+    )
     for (const id of removed) removeEdge(id)
   }
 
@@ -294,12 +348,44 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     setEdgeMenu(null)
   }
 
+  const handleNodeClick: NodeMouseHandler<ActivityGraphNode> = (event, node) => {
+    closeEdgeMenu()
+    if (readOnly || node.type !== 'activity') {
+      setNodeMenu(null)
+      return
+    }
+    const canvas = canvasRef.current
+    const rect = canvas?.getBoundingClientRect()
+    if (!canvas || !rect) return
+    const element = canvas.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${node.id}"] .activity-node`,
+    )
+    const nodeRect = element?.getBoundingClientRect()
+    if (!nodeRect) {
+      setNodeMenu(null)
+      return
+    }
+    const width = 178
+    const height = 230
+    let x = nodeRect.right - rect.left + 10
+    if (x + width > rect.width - 8) {
+      x = nodeRect.left - rect.left - width - 10
+    }
+    x = Math.max(8, Math.min(x, Math.max(8, rect.width - width - 8)))
+    const y = Math.max(
+      8,
+      Math.min(nodeRect.top - rect.top, Math.max(8, rect.height - height - 8)),
+    )
+    setNodeMenu({ nodeId: node.id, x, y })
+  }
+
   function onEdgeClick(event: ReactMouseEvent, edge: Edge) {
     if (readOnly) return
+    setNodeMenu(null)
     const rect = canvasRef.current?.getBoundingClientRect()
     if (!rect) return
     const width = 190
-    const height = 286
+    const height = 390
     setEdgeMenu({
       edgeId: edge.id,
       x: Math.max(8, Math.min(event.clientX - rect.left, rect.width - width - 8)),
@@ -322,6 +408,12 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     closeEdgeMenu()
   }
 
+  function applyEdgeRoute(route: ActivityEdgeRoute) {
+    if (!edgeMenu) return
+    setEdgeRoute(edgeMenu.edgeId, route)
+    closeEdgeMenu()
+  }
+
   function frameAtPoint(point: { x: number; y: number }) {
     return useActivityStore
       .getState()
@@ -341,7 +433,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
     termRef?: ActivityNode['termRef'],
   ) {
     if (readOnly) return
-    const kind = 'action' as const
+    const kind = shape === 'diamond' ? 'decision' : 'action'
     const size = activityNodeSize({ kind, shape })
     const frame = frameAtPoint(point)
     const store = useActivityStore.getState()
@@ -465,16 +557,33 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
 
     snapDiffRef.current = { x: bestX?.diff ?? 0, y: bestY?.diff ?? 0 }
     setSnapOffset(nodeId, snapDiffRef.current.x, snapDiffRef.current.y)
-    setGuideLinesX([...linesX].map((line) => viewport.x + line * viewport.zoom))
-    setGuideLinesY([...linesY].map((line) => viewport.y + line * viewport.zoom))
+    const nextGuideX = [...linesX].map((line) => viewport.x + line * viewport.zoom)
+    const nextGuideY = [...linesY].map((line) => viewport.y + line * viewport.zoom)
+    setGuideLinesX((previous) =>
+      previous.length === nextGuideX.length &&
+      previous.every((line, index) => Math.abs(line - nextGuideX[index]) < 0.5)
+        ? previous
+        : nextGuideX,
+    )
+    setGuideLinesY((previous) =>
+      previous.length === nextGuideY.length &&
+      previous.every((line, index) => Math.abs(line - nextGuideY[index]) < 0.5)
+        ? previous
+        : nextGuideY,
+    )
   }
 
-  function activityBox(nodeId: string) {
+  function activityBox(
+    nodeId: string,
+    flowNodesById?: Map<string, ActivityGraphNode>,
+  ) {
     const store = useActivityStore.getState()
     const stored = store.nodes.find((node) => node.id === nodeId)
     if (!stored) return null
     const frame = store.frames.find((item) => item.id === stored.parentId)
-    const flowNode = getNodes().find((node) => node.id === nodeId)
+    const flowNode = flowNodesById
+      ? flowNodesById.get(nodeId)
+      : getNodes().find((node) => node.id === nodeId)
     return {
       x: (frame?.x ?? 0) + stored.x,
       y: (frame?.y ?? 0) + stored.y,
@@ -491,6 +600,7 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
 
   const onNodeDragStart: OnNodeDrag<ActivityGraphNode> = (_event, node) => {
     if (readOnly) return
+    setNodeMenu(null)
     setGuideLinesX([])
     setGuideLinesY([])
     snapDiffRef.current = { x: 0, y: 0 }
@@ -537,9 +647,10 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
       h: node.measured?.height ?? node.height ?? activityNodeSize(stored).height,
     }
     const targets: AlignBox[] = []
+    const flowNodesById = new Map(getNodes().map((item) => [item.id, item]))
     for (const sibling of store.nodes) {
       if (sibling.id === node.id || sibling.parentId !== stored.parentId) continue
-      const other = activityBox(sibling.id)
+      const other = activityBox(sibling.id, flowNodesById)
       if (other) targets.push(other)
     }
     applyAlignmentSnap(node.id, box, targets)
@@ -712,9 +823,19 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
           deleteKeyCode={readOnly ? null : ['Backspace', 'Delete']}
           onConnect={readOnly ? undefined : onConnect}
           onEdgeClick={readOnly ? undefined : onEdgeClick}
-          onPaneClick={closeEdgeMenu}
-          onNodeClick={closeEdgeMenu}
-          onMoveStart={closeEdgeMenu}
+          onPaneClick={() => {
+            closeEdgeMenu()
+            setNodeMenu(null)
+          }}
+          onNodeClick={handleNodeClick}
+          onNodeDoubleClick={() => {
+            closeEdgeMenu()
+            setNodeMenu(null)
+          }}
+          onMoveStart={() => {
+            closeEdgeMenu()
+            setNodeMenu(null)
+          }}
           onNodeDragStart={readOnly ? undefined : onNodeDragStart}
           onNodeDrag={readOnly ? undefined : onNodeDrag}
           onNodeDragStop={readOnly ? undefined : onNodeDragStop}
@@ -753,12 +874,38 @@ function ActivityCanvasInner({ readOnly = false, handleRef }: ActivityCanvasInne
           x={edgeMenu.x}
           y={edgeMenu.y}
           edgeType={menuEdge.type}
+          edgeRoute={menuEdge.route ?? 'rounded'}
           labelDraft={edgeLabelDraft}
           onLabelChange={setEdgeLabelDraft}
           onSaveLabel={saveEdgeLabel}
           onSetType={applyEdgeType}
+          onSetRoute={applyEdgeRoute}
         />
       ) : null}
+
+      {nodeMenu && menuNode ? (() => {
+        const menuShape = menuNode.shape ?? defaultActivityShape(menuNode.kind)
+        const canManageTabs =
+          !readOnly &&
+          !menuNode.termRef &&
+          menuNode.kind !== 'decision' &&
+          menuShape !== 'circle'
+        return (
+          <ActivityNodePopover
+            x={nodeMenu.x}
+            y={nodeMenu.y}
+            theme={menuNode.theme}
+            canManageTabs={canManageTabs}
+            onSetTheme={(theme) => {
+              useActivityStore.getState().setNodeTheme(menuNode.id, theme)
+            }}
+            onAddTab={() => {
+              useActivityStore.getState().addNodeTab(menuNode.id)
+              setNodeMenu(null)
+            }}
+          />
+        )
+      })() : null}
 
       {!readOnly ? (
         <ActivityDock

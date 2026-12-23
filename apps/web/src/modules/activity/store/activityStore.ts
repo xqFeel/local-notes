@@ -17,6 +17,8 @@ export type ActivityEdgeType =
   | 'async'
   | 'response'
 
+export type ActivityEdgeRoute = 'rounded' | 'orthogonal' | 'bezier' | 'straight'
+
 export type ActivityShape = 'rect' | 'rounded' | 'circle' | 'diamond'
 
 export const ACTIVITY_SHAPES: Array<{
@@ -35,14 +37,29 @@ export function defaultActivityShape(kind: ActivityNodeKind): ActivityShape {
   return 'rect'
 }
 
-export function activityNodeSize(node: Pick<ActivityNode, 'kind' | 'shape'>): {
+export function activityNodeSize(
+  node: Pick<ActivityNode, 'kind' | 'shape' | 'width' | 'height'>,
+): {
   width: number
   height: number
 } {
   const shape = node.shape ?? defaultActivityShape(node.kind)
-  if (shape === 'circle') return { width: 120, height: 120 }
-  if (shape === 'diamond') return { width: 150, height: 92 }
-  return { width: 190, height: 54 }
+  let width = 190
+  let height = 54
+  if (shape === 'circle') {
+    width = 120
+    height = 120
+  } else if (shape === 'diamond') {
+    width = 150
+    height = 92
+  }
+  if (typeof node.width === 'number' && Number.isFinite(node.width) && node.width > 0) {
+    width = node.width
+  }
+  if (typeof node.height === 'number' && Number.isFinite(node.height) && node.height > 0) {
+    height = node.height
+  }
+  return { width, height }
 }
 
 export interface ActivityFrame {
@@ -76,6 +93,12 @@ export interface TermRef {
   type?: string
 }
 
+export interface ActivityNodeTab {
+  id: string
+  title: string
+  content: string
+}
+
 export interface ActivityNode {
   id: string
   kind: ActivityNodeKind
@@ -84,6 +107,10 @@ export interface ActivityNode {
   y: number
   parentId?: string
   shape?: ActivityShape
+  theme?: string
+  width?: number
+  height?: number
+  tabs?: ActivityNodeTab[]
   details?: ActivityDetails
   termRef?: TermRef
 }
@@ -96,6 +123,7 @@ export interface ActivityEdge {
   label?: string
   sourceHandle?: string
   targetHandle?: string
+  route?: ActivityEdgeRoute
 }
 
 export interface FrameRect {
@@ -133,6 +161,11 @@ interface ActivityState {
     termRef?: TermRef,
   ) => string
   renameNode: (id: string, label: string) => void
+  setNodeTheme: (id: string, theme?: string) => void
+  resizeNode: (id: string, next: { x?: number; y?: number; width: number; height: number }) => void
+  addNodeTab: (id: string) => string | undefined
+  setNodeTabContent: (nodeId: string, tabId: string, content: string) => void
+  removeNodeTab: (nodeId: string, tabId: string) => void
   setNodePosition: (id: string, x: number, y: number) => void
   removeNode: (id: string) => void
   addEdge: (
@@ -144,6 +177,7 @@ interface ActivityState {
   ) => void
   removeEdge: (id: string) => void
   setEdgeType: (id: string, type: ActivityEdgeType) => void
+  setEdgeRoute: (id: string, route: ActivityEdgeRoute) => void
   setEdgeLabel: (id: string, label: string) => void
   renameFrame: (id: string, title: string) => void
   finishFrameDrag: (id: string, next: { x: number; y: number }) => void
@@ -339,6 +373,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       frames: layout.frames.map((frame) => ({ ...frame })),
       nodes: snapshot.nodes.map((node) => ({
         ...node,
+        tabs: node.tabs?.map((tab) => ({ ...tab })),
         termRef: node.termRef ? { ...node.termRef } : undefined,
       })),
       edges: snapshot.edges.map((edge) => ({ ...edge })),
@@ -416,12 +451,114 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   },
 
   renameNode: (id, label) => {
-    set((state) => ({
+    set((state) => {
+      const target = state.nodes.find((node) => node.id === id)
+      if (!target || target.termRef) return state
+      return {
+        nodes: state.nodes.map((node) =>
+          node.id === id ? { ...node, label } : node,
+        ),
+        version: state.version + 1,
+      }
+    })
+  },
+
+  setNodeTheme: (id, theme) => {
+    set((state) => {
+      const target = state.nodes.find((node) => node.id === id)
+      if (!target || (target.theme ?? undefined) === (theme || undefined)) return state
+      return {
+        nodes: state.nodes.map((node) =>
+          node.id === id ? { ...node, theme: theme || undefined } : node,
+        ),
+        version: state.version + 1,
+      }
+    })
+  },
+
+  resizeNode: (id, next) => {
+    set((state) => {
+      const target = state.nodes.find((node) => node.id === id)
+      if (!target) return state
+      const width = Math.max(80, Math.round(next.width))
+      const height = Math.max(36, Math.round(next.height))
+      const x = next.x === undefined ? target.x : Math.round(next.x)
+      const y = next.y === undefined ? target.y : Math.round(next.y)
+      if (
+        target.x === x &&
+        target.y === y &&
+        target.width === width &&
+        target.height === height
+      ) {
+        return state
+      }
+      return {
+        nodes: state.nodes.map((node) =>
+          node.id === id ? { ...node, x, y, width, height } : node,
+        ),
+        version: state.version + 1,
+      }
+    })
+  },
+
+  addNodeTab: (id) => {
+    const state = get()
+    const target = state.nodes.find((node) => node.id === id)
+    if (!target || target.termRef) return undefined
+    const tabs = target.tabs ?? []
+    let index = 1
+    while (tabs.some((tab) => tab.id === `tab-${index}`)) index += 1
+    const tabId = `tab-${index}`
+    let titleIndex = 1
+    let title = '说明'
+    while (tabs.some((tab) => tab.title === title)) {
+      titleIndex += 1
+      title = `说明 ${titleIndex}`
+    }
+    set({
       nodes: state.nodes.map((node) =>
-        node.id === id ? { ...node, label } : node,
+        node.id === id
+          ? { ...node, tabs: [...tabs, { id: tabId, title, content: '' }] }
+          : node,
       ),
       version: state.version + 1,
-    }))
+    })
+    return tabId
+  },
+
+  setNodeTabContent: (nodeId, tabId, content) => {
+    set((state) => {
+      const target = state.nodes.find((node) => node.id === nodeId)
+      if (!target || target.termRef || !target.tabs) return state
+      let changed = false
+      const tabs = target.tabs.map((tab) => {
+        if (tab.id !== tabId || tab.content === content) return tab
+        changed = true
+        return { ...tab, content }
+      })
+      if (!changed) return state
+      return {
+        nodes: state.nodes.map((node) =>
+          node.id === nodeId ? { ...node, tabs } : node,
+        ),
+        version: state.version + 1,
+      }
+    })
+  },
+
+  removeNodeTab: (nodeId, tabId) => {
+    set((state) => {
+      const target = state.nodes.find((node) => node.id === nodeId)
+      if (!target || target.termRef || !target.tabs) return state
+      const tabs = target.tabs.filter((tab) => tab.id !== tabId)
+      if (tabs.length === target.tabs.length) return state
+      return {
+        nodes: state.nodes.map((node) =>
+          node.id === nodeId ? { ...node, tabs: tabs.length ? tabs : undefined } : node,
+        ),
+        version: state.version + 1,
+      }
+    })
   },
 
   setNodePosition: (id, x, y) => {
@@ -480,6 +617,19 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       ),
       version: state.version + 1,
     }))
+  },
+
+  setEdgeRoute: (id, route) => {
+    set((state) => {
+      const target = state.edges.find((edge) => edge.id === id)
+      if (!target || (target.route ?? 'rounded') === route) return state
+      return {
+        edges: state.edges.map((edge) =>
+          edge.id === id ? { ...edge, route } : edge,
+        ),
+        version: state.version + 1,
+      }
+    })
   },
 
   setEdgeLabel: (id, label) => {

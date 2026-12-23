@@ -1,71 +1,70 @@
 import { Handle, Position } from '@xyflow/react'
 import { Tooltip } from '@local-notes/ui'
 import clsx from 'clsx'
-import { useEffect, useRef, useState } from 'react'
-import type { KeyboardEvent, ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
+import { nodeThemeById } from '../lib/nodeTheme'
 import {
   activityNodeSize,
   defaultActivityShape,
-  type ActivityDetails,
   type ActivityNode,
   type ActivityShape,
 } from '../store/activityStore'
+import {
+  ActivityNodeDescriptionPanel,
+  type DescriptionAnchor,
+} from './ActivityNodeDescriptionPanel'
 
 export interface ActivityNodeViewProps {
   data: ActivityNode
   selected?: boolean
   readOnly?: boolean
   onRename: (label: string) => void
+  onChangeTabContent?: (tabId: string, content: string) => void
+  onRemoveTab?: (tabId: string) => void
+  resizer?: ReactNode
   termOpen?: boolean
   onToggleTerm?: (anchor: HTMLElement) => void
   termPopover?: ReactNode
 }
 
-const DETAIL_ROWS: Array<{
-  key: keyof ActivityDetails
-  label: string
-  format: (value: ActivityDetails) => string
-}> = [
-  { key: 'layout', label: '布局', format: (d) => (d.layout ?? []).join('、') },
-  {
-    key: 'colorTokens',
-    label: '颜色',
-    format: (d) =>
-      Object.entries(d.colorTokens ?? {})
-        .map(([key, value]) => `${key}: ${value}`)
-        .join('；'),
-  },
-  { key: 'breakpoints', label: '断点', format: (d) => (d.breakpoints ?? []).join('；') },
-  { key: 'states', label: '状态', format: (d) => (d.states ?? []).join('、') },
-  { key: 'contrast', label: '对比度', format: (d) => d.contrast ?? '' },
-  { key: 'inputs', label: '输入', format: (d) => d.inputs ?? '' },
-  { key: 'outputs', label: '输出', format: (d) => d.outputs ?? '' },
-  { key: 'errors', label: '错误', format: (d) => (d.errors ?? []).join('、') },
-  { key: 'data', label: '数据', format: (d) => (d.data ?? []).join('；') },
-  { key: 'dependsOn', label: '依赖', format: (d) => (d.dependsOn ?? []).join('、') },
-  { key: 'acceptance', label: '验收', format: (d) => (d.acceptance ?? []).join('；') },
-  { key: 'terms', label: '术语', format: (d) => (d.terms ?? []).join('、') },
-]
-
-/** Presentational activity node with handles, inline label editing and details. */
+/** Presentational activity node with handles, auxiliary description tabs and resize controls. */
 export function ActivityNodeView({
   data,
   selected = false,
   readOnly = false,
   onRename,
+  onChangeTabContent,
+  onRemoveTab,
+  resizer,
   termOpen = false,
   onToggleTerm,
   termPopover,
 }: ActivityNodeViewProps) {
-  const [expanded, setExpanded] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
+  const [openTabId, setOpenTabId] = useState<string | null>(null)
+  const [descAnchor, setDescAnchor] = useState<DescriptionAnchor | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
 
   const isDecision = data.kind === 'decision'
+  const isTermNode = Boolean(data.termRef)
   const shape: ActivityShape = data.shape ?? defaultActivityShape(data.kind)
-  const size = activityNodeSize({ kind: data.kind, shape })
-  const hasDetails = Boolean(data.details && Object.keys(data.details).length)
+  const baseSize = activityNodeSize({ kind: data.kind, shape })
+  const editable = !readOnly && !isTermNode
+  const theme = nodeThemeById(data.theme)
+  const tabs = useMemo(() => data.tabs ?? [], [data.tabs])
+  const openTab = openTabId ? tabs.find((tab) => tab.id === openTabId) : undefined
+  const nodeStyle = {
+    ...(theme ? { '--node-tone': theme.color } : {}),
+  } as CSSProperties
+  const horizontalHandleStyle: CSSProperties = {
+    left: `min(50%, ${baseSize.width / 2}px)`,
+  }
+  const verticalHandleStyle: CSSProperties = {
+    top: `min(50%, ${baseSize.height / 2}px)`,
+  }
 
   useEffect(() => {
     if (!editing) return
@@ -73,8 +72,42 @@ export function ActivityNodeView({
     inputRef.current?.select()
   }, [editing])
 
+  useEffect(() => {
+    if (openTabId && !tabs.some((tab) => tab.id === openTabId)) {
+      setOpenTabId(null)
+      setDescAnchor(null)
+    }
+  }, [openTabId, tabs])
+
+  useEffect(() => {
+    if (!openTabId) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Element) {
+        if (target.closest('.node-desc-popover')) return
+        if (
+          target.closest(
+            `.node-desc-tab[data-node-id="${data.id}"][data-tab-id="${openTabId}"]`,
+          )
+        ) {
+          return
+        }
+      }
+      setOpenTabId(null)
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenTabId(null)
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [openTabId, data.id])
+
   function startEditing() {
-    if (editing || readOnly) return
+    if (editing || !editable) return
     setDraft(data.label)
     setEditing(true)
   }
@@ -102,71 +135,114 @@ export function ActivityNodeView({
     }
   }
 
+  function toggleTab(tabId: string, button: HTMLElement) {
+    if (openTabId === tabId) {
+      setOpenTabId(null)
+      return
+    }
+    const rect = button.getBoundingClientRect()
+    setDescAnchor({ left: rect.left, top: rect.top, bottom: rect.bottom })
+    setOpenTabId(tabId)
+  }
+
+  function stopPointer(event: { stopPropagation: () => void }) {
+    event.stopPropagation()
+  }
+
   return (
     <div
-      className={clsx(
-        'activity-node',
-        `shape-${shape}`,
-        expanded && 'expanded',
-        selected && 'selected',
-      )}
-      style={{ width: `${size.width}px`, height: `${size.height}px` }}
-      onWheel={(event) => {
-        if (expanded) event.stopPropagation()
-      }}
+      ref={rootRef}
+      className={clsx('activity-node', `shape-${shape}`, selected && 'selected')}
+      data-theme={theme?.id}
+      style={nodeStyle}
       onDoubleClick={(event) => {
         event.stopPropagation()
-        if (!readOnly) startEditing()
+        startEditing()
       }}
     >
-      <Handle id="connect-top" type="source" position={Position.Top} className="connect-handle" />
-      <Handle id="connect-right" type="source" position={Position.Right} className="connect-handle" />
+      {resizer}
+      <Handle
+        id="connect-top"
+        type="source"
+        position={Position.Top}
+        className="connect-handle"
+        style={horizontalHandleStyle}
+      />
+      <Handle
+        id="connect-right"
+        type="source"
+        position={Position.Right}
+        className="connect-handle"
+        style={verticalHandleStyle}
+      />
       <Handle
         id="connect-bottom"
         type="source"
         position={Position.Bottom}
         className="connect-handle"
+        style={horizontalHandleStyle}
       />
-      <Handle id="connect-left" type="source" position={Position.Left} className="connect-handle" />
+      <Handle
+        id="connect-left"
+        type="source"
+        position={Position.Left}
+        className="connect-handle"
+        style={verticalHandleStyle}
+      />
 
       <div className={clsx('node-card', data.kind, `shape-${shape}`)}>
-        {editing ? (
-          <input
-            ref={inputRef}
-            className="node-edit-input nodrag"
-            value={draft}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={onKeyDown}
-            onBlur={commitEditing}
-          />
-        ) : (
-          <div className="node-label" title={data.label}>
-            {data.label}
-          </div>
-        )}
-        {hasDetails && !isDecision ? (
-          <Tooltip content={expanded ? '收起详情' : '展开详情'}>
-            <button
-              type="button"
-              className={clsx('detail-toggle', 'nodrag', expanded && 'open')}
-              aria-label={expanded ? '收起详情' : '展开详情'}
+        <div className="node-body">
+          {editing ? (
+            <input
+              ref={inputRef}
+              className="node-edit-input nodrag"
+              value={draft}
               onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation()
-                setExpanded((value) => !value)
-              }}
+              onClick={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onKeyDown}
+              onBlur={commitEditing}
+            />
+          ) : (
+            <div
+              className="node-label"
+              title={isTermNode ? '来自术语库，不可编辑' : readOnly ? data.label : '双击编辑名称'}
             >
-              {expanded ? '−' : '+'}
-            </button>
-          </Tooltip>
-        ) : null}
+              {data.label}
+            </div>
+          )}
+        </div>
       </div>
 
-      {data.termRef && onToggleTerm ? (
-        <Tooltip content="查看术语说明和示例">
+      {tabs.length ? (
+        <div
+          className="node-desc-tabs nodrag"
+          onPointerDown={stopPointer}
+          onClick={stopPointer}
+          onDoubleClick={stopPointer}
+        >
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={clsx('node-desc-tab', openTabId === tab.id && 'active')}
+              data-node-id={data.id}
+              data-tab-id={tab.id}
+              title={tab.title}
+              onClick={(event) => {
+                event.stopPropagation()
+                toggleTab(tab.id, event.currentTarget)
+              }}
+            >
+              {tab.title}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {isTermNode && !isDecision && onToggleTerm ? (
+        <Tooltip content="查看术语说明与分支">
           <button
             type="button"
             className="term-ref-toggle nodrag"
@@ -179,12 +255,31 @@ export function ActivityNodeView({
               onToggleTerm(event.currentTarget)
             }}
           >
-            术
+            术语
           </button>
         </Tooltip>
       ) : null}
 
       {termPopover}
+
+      {openTab && descAnchor ? (
+        <ActivityNodeDescriptionPanel
+          anchor={descAnchor}
+          title={openTab.title}
+          value={openTab.content}
+          readOnly={!editable}
+          onChange={(content) => onChangeTabContent?.(openTab.id, content)}
+          onRemove={
+            editable && onRemoveTab
+              ? () => {
+                  onRemoveTab(openTab.id)
+                  setOpenTabId(null)
+                }
+              : undefined
+          }
+          onClose={() => setOpenTabId(null)}
+        />
+      ) : null}
 
       {shape === 'diamond' && selected ? (
         <svg
@@ -195,21 +290,6 @@ export function ActivityNodeView({
         >
           <polygon points="50,0 100,50 50,100 0,50" />
         </svg>
-      ) : null}
-
-      {expanded && data.details ? (
-        <div className="node-details nowheel">
-          {DETAIL_ROWS.map(({ key, label, format }) => {
-            const value = format(data.details as ActivityDetails)
-            if (!value) return null
-            return (
-              <div key={key} className="detail-row">
-                <span className="detail-key">{label}</span>
-                <span>{value}</span>
-              </div>
-            )
-          })}
-        </div>
       ) : null}
     </div>
   )

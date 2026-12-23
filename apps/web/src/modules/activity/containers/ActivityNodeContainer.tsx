@@ -1,12 +1,12 @@
-import type { NodeProps } from '@xyflow/react'
+import { NodeResizer, type NodeProps } from '@xyflow/react'
 import { useEffect, useState } from 'react'
 import { TermRefPopoverContainer, type TermRefAnchor } from '@/modules/glossary'
 import { ActivityNodeView } from '../components/ActivityNodeView'
-import { useActivityStore } from '../store/activityStore'
+import { defaultActivityShape, useActivityStore } from '../store/activityStore'
 import type { ActivityFlowNode } from '../model/flowTypes'
 import { useFlowReadOnly } from '../model/flowReadOnly'
 
-/** Container for one activity node: reads canonical node data and writes renames. */
+/** Container for one activity node: reads canonical node data and writes edits. */
 export function ActivityNodeContainer(props: NodeProps<ActivityFlowNode>) {
   const id = props.id
   const stored = useActivityStore((state) => state.nodes.find((node) => node.id === id))
@@ -15,6 +15,9 @@ export function ActivityNodeContainer(props: NodeProps<ActivityFlowNode>) {
   const node = stored ?? props.data
   const [termOpen, setTermOpen] = useState(false)
   const [anchor, setAnchor] = useState<TermRefAnchor | undefined>(undefined)
+  const shape = node.shape ?? defaultActivityShape(node.kind)
+  const minWidth = shape === 'diamond' ? 120 : shape === 'circle' ? 90 : 100
+  const minHeight = shape === 'diamond' ? 72 : shape === 'circle' ? 90 : 44
 
   useEffect(() => {
     if (!termOpen) return
@@ -44,8 +47,47 @@ export function ActivityNodeContainer(props: NodeProps<ActivityFlowNode>) {
       selected={props.selected}
       readOnly={readOnly}
       onRename={(label) => {
-        if (!readOnly) renameNode(id, label)
+        if (!readOnly && !node.termRef) renameNode(id, label)
       }}
+      onChangeTabContent={(tabId, content) => {
+        if (!readOnly && !node.termRef) {
+          useActivityStore.getState().setNodeTabContent(id, tabId, content)
+        }
+      }}
+      onRemoveTab={(tabId) => {
+        if (!readOnly && !node.termRef) {
+          useActivityStore.getState().removeNodeTab(id, tabId)
+        }
+      }}
+      resizer={
+        readOnly || !props.selected ? undefined : (
+          <NodeResizer
+            minWidth={minWidth}
+            minHeight={minHeight}
+            isVisible={Boolean(props.selected)}
+            color="#94a3b8"
+            onResizeEnd={(_event, params) => {
+              const store = useActivityStore.getState()
+              const current = store.nodes.find((item) => item.id === id)
+              if (!current) return
+              const frame = current.parentId
+                ? store.frames.find((item) => item.id === current.parentId)
+                : undefined
+              let width = Math.max(minWidth, Math.round(params.width))
+              let height = Math.max(minHeight, Math.round(params.height))
+              let x = Math.round(params.x)
+              let y = Math.round(params.y)
+              if (frame) {
+                width = Math.min(width, frame.width)
+                height = Math.min(height, frame.height)
+                x = Math.max(0, Math.min(x, frame.width - width))
+                y = Math.max(0, Math.min(y, frame.height - height))
+              }
+              store.resizeNode(id, { x, y, width, height })
+            }}
+          />
+        )
+      }
       termOpen={termOpen}
       onToggleTerm={(button) => {
         const rect = button.getBoundingClientRect()
