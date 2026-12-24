@@ -210,6 +210,24 @@
   overflow-wrap: anywhere;
 }
 
+/* Todo lists: unchecked items sit slightly heavier than body text; checked
+   items keep a readable gray with a line-through instead of disappearing. */
+.bs-editor .affine-list-block__todo-prefix + rich-text {
+  font-weight: 600;
+}
+
+.bs-editor .affine-list-rich-text-wrapper.affine-list--checked > rich-text {
+  color: color-mix(in srgb, var(--text) 68%, var(--bg));
+  font-weight: 400;
+}
+
+.bs-editor .affine-list-rich-text-wrapper.affine-list--checked > rich-text,
+.bs-editor .affine-list-rich-text-wrapper.affine-list--checked > rich-text * {
+  text-decoration-line: line-through;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 72%, transparent);
+}
+
 /* read-only BlockSuite document view for direct-reference groups */
 .bs-editor[data-readonly='true'] .bs-editor-host {
   caret-color: transparent;
