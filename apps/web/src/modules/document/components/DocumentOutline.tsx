@@ -76,6 +76,7 @@ export function DocumentOutline({ items, activeId, onSelect }: DocumentOutlinePr
     direction: 0 as 0 | 1 | -1,
   })
   const energyTimerRef = useRef<number | undefined>(undefined)
+  const listRafRef = useRef<number | null>(null)
   const currentIndexRef = useRef(0)
   const itemsRef = useRef(items)
   const onSelectRef = useRef(onSelect)
@@ -241,6 +242,8 @@ export function DocumentOutline({ items, activeId, onSelect }: DocumentOutlinePr
   useEffect(
     () => () => {
       window.clearTimeout(energyTimerRef.current)
+      if (listRafRef.current !== null) cancelAnimationFrame(listRafRef.current)
+      listRafRef.current = null
       const context = audioRef.current
       audioRef.current = null
       tickBufferRef.current = null
@@ -254,10 +257,36 @@ export function DocumentOutline({ items, activeId, onSelect }: DocumentOutlinePr
     if (!list) return
     const index = items.findIndex((item) => item.id === activeId)
     if (index < 0) return
-    list.scrollTo({
-      top: outlineScrollTarget(index, items.length),
-      behavior: 'smooth',
-    })
+    const target = outlineScrollTarget(index, items.length)
+    if (listRafRef.current !== null) {
+      cancelAnimationFrame(listRafRef.current)
+      listRafRef.current = null
+    }
+    const start = list.scrollTop
+    const delta = target - start
+    if (Math.abs(delta) < 1) {
+      list.scrollTop = target
+      return
+    }
+    const duration = Math.max(
+      220,
+      Math.min(560, 220 + Math.sqrt(Math.abs(delta)) * 18),
+    )
+    const startedAt = performance.now()
+    const easeInOut = (value: number) =>
+      value < 0.5
+        ? 4 * value * value * value
+        : 1 - Math.pow(-2 * value + 2, 3) / 2
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - startedAt) / duration)
+      list.scrollTop = start + delta * easeInOut(progress)
+      if (progress < 1) {
+        listRafRef.current = requestAnimationFrame(tick)
+      } else {
+        listRafRef.current = null
+      }
+    }
+    listRafRef.current = requestAnimationFrame(tick)
   }, [activeId, items])
 
   if (!items.length) return null

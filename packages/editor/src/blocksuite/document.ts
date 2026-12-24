@@ -10,6 +10,8 @@ import { MarkdownAdapter } from '@blocksuite/affine-shared/adapters'
 import { DocModeExtension, EditorSettingExtension } from '@blocksuite/affine-shared/services'
 import { LinkedDocViewExtension } from '@blocksuite/affine-widget-linked-doc/view'
 import { BlockStdScope } from '@blocksuite/std'
+import { InlineEditor } from '@blocksuite/std/inline'
+import { GfxController } from '@blocksuite/std/gfx'
 import { signal } from '@preact/signals-core'
 import { html } from 'lit'
 import { nanoid, type BlockModel, type Doc, type Store, type Transformer } from '@blocksuite/store'
@@ -60,6 +62,7 @@ export function setDocumentReferenceIndex(references: DocRef[], notePath = ''): 
 
 let storeManager: StoreExtensionManager | null = null
 const viewManagers = new Map<string, ViewExtensionManager>()
+const viewManagerPromises = new Map<string, Promise<ViewExtensionManager>>()
 
 const EXCLUDED_VIEW_EXTENSIONS = new Set([
   'affine-surface-ref-block',
@@ -81,17 +84,35 @@ const EXCLUDED_VIEW_EXTENSIONS = new Set([
   'affine-edgeless-zoom-toolbar-widget',
 ])
 
+const READONLY_EXCLUDED_VIEW_EXTENSIONS = new Set([
+  'affine-drag-handle-widget',
+  'affine-keyboard-toolbar-widget',
+  'affine-slash-menu-widget',
+  'affine-toolbar-widget',
+  'affine-linked-doc-widget',
+  'affine-page-dragging-area-widget',
+  'affine-remote-selection-widget',
+  'affine-frame-panel-fragment',
+  'affine-outline-fragment',
+  'affine-adapter-panel-fragment',
+])
+
 type ViewProvider = typeof import('@blocksuite/affine-ext-loader').ViewExtensionProvider
 
 function createViewManager(
   extraBlockProviders: ViewProvider[] = [],
   extraInlineProviders: ViewProvider[] = [],
+  readOnly = false,
 ) {
   const providers = [
     ...getBaseViewExtensions(extraBlockProviders, extraInlineProviders),
     MermaidPreviewProvider,
     HtmlPreviewProvider,
-  ].filter((Provider) => !EXCLUDED_VIEW_EXTENSIONS.has(new Provider().name))
+  ].filter((Provider) => {
+    const name = new Provider().name
+    if (EXCLUDED_VIEW_EXTENSIONS.has(name)) return false
+    return !(readOnly && READONLY_EXCLUDED_VIEW_EXTENSIONS.has(name))
+  })
   const manager = new ViewExtensionManager(providers)
   manager.configure(LinkedDocViewExtension, {
     triggerKeys: ['@'],
@@ -100,7 +121,188 @@ function createViewManager(
   return manager
 }
 
-async function managers(includeCodeBlock: boolean, includeInlineLatex: boolean) {
+interface CodeBlockHighlighterLike {
+  highlighter$: unknown
+  readonly themeKey?: string
+  __localNotesHighlighterOwner?: boolean
+}
+
+interface SharedHighlighterState {
+  signal: unknown
+  getThemeKey: () => string | undefined
+}
+
+let sharedHighlighterState: SharedHighlighterState | null = null
+
+/**
+ * Reuse one Shiki highlighter across document sessions. Creating a fresh
+ * Oniguruma highlighter per session recompiles language grammars on every
+ * cold document open, which dominates first-render latency for docs with code.
+ */
+function shareCodeBlockHighlighter(extensions: unknown[]) {
+  const extension = extensions.find(
+    (item) =>
+      typeof item === 'function' &&
+      (item as { key?: string }).key === 'code-block-highlighter',
+  ) as { prototype: Record<string, unknown> } | undefined
+  const proto = extension?.prototype as
+    | {
+        __localNotesSharedHighlighter?: boolean
+        mounted?: (this: CodeBlockHighlighterLike) => void
+        unmounted?: (this: CodeBlockHighlighterLike) => void
+      }
+    | undefined
+  if (!proto || proto.__localNotesSharedHighlighter || !proto.mounted) return
+  proto.__localNotesSharedHighlighter = true
+  const originalMounted = proto.mounted
+  proto.mounted = function (this: CodeBlockHighlighterLike) {
+    if (!sharedHighlighterState) {
+      this.__localNotesHighlighterOwner = true
+      sharedHighlighterState = {
+        signal: this.highlighter$,
+        getThemeKey: () => this.themeKey,
+      }
+      originalMounted.call(this)
+      return
+    }
+    if (this.__localNotesHighlighterOwner) return
+    this.highlighter$ = sharedHighlighterState.signal
+    Object.defineProperty(this, 'themeKey', {
+      configurable: true,
+      get: () => sharedHighlighterState?.getThemeKey(),
+    })
+  }
+  proto.unmounted = function () {
+    // The shared highlighter intentionally outlives individual sessions.
+  }
+}
+
+interface InlineEditorSyncLike {
+  rootElement?: Element | null
+  syncInlineRange: (inlineRange?: unknown) => void
+  mount: (...args: unknown[]) => unknown
+}
+
+let inlineRangeSyncPatched = false
+
+/**
+ * Pre-rendered sessions are hidden with aria-hidden until layout is ready.
+ * Skip inline-range DOM sync while hidden: it queries the whole document and
+ * forces an early layout pass before all blocks have finished mounting.
+ */
+function deferHiddenInlineRangeSync() {
+  if (inlineRangeSyncPatched) return
+  inlineRangeSyncPatched = true
+  const proto = InlineEditor.prototype as unknown as InlineEditorSyncLike
+  const originalMount = proto.mount
+  proto.mount = function (this: InlineEditorSyncLike, ...args: unknown[]) {
+    const originalSync = this.syncInlineRange
+    this.syncInlineRange = (inlineRange?: unknown) => {
+      const root = this.rootElement
+      if (root?.closest('.affine-page-viewport[aria-hidden="true"]')) return
+      return originalSync.call(this, inlineRange)
+    }
+    return originalMount.apply(this, args)
+  }
+}
+
+interface ImportTreeNode {
+  draft: { id: string; flavour: string; props: Record<string, unknown> }
+  snapshot: unknown
+  children: ImportTreeNode[]
+}
+
+interface TransformerInternals {
+  _snapshotToBlock?: (snapshot: unknown, doc: Store) => Promise<unknown>
+  _insertBlockTree?: (
+    nodes: ImportTreeNode[],
+    doc: Store,
+    parentId?: string,
+    startIndex?: number,
+    counter?: number,
+  ) => number
+  _slots?: { afterImport: { next: (payload: unknown) => void } }
+}
+
+const optimizedTransformers = new WeakSet<object>()
+
+/**
+ * BlockSuite's default snapshot import yields with scheduler.yield() every 100
+ * blocks and validates the entire snapshot with zod first. Both add noticeable
+ * latency for 300+ block documents; the snapshot comes from our own adapter.
+ */
+function optimizeTransformerImport(transformer: Transformer) {
+  const internals = transformer as unknown as TransformerInternals
+  if (optimizedTransformers.has(transformer)) return
+  if (!internals._snapshotToBlock || !internals._insertBlockTree || !internals._slots) {
+    return
+  }
+  optimizedTransformers.add(transformer)
+  const slots = internals._slots
+  const insertTree = (
+    nodes: ImportTreeNode[],
+    doc: Store,
+    parentId?: string,
+    startIndex?: number,
+    counter = 0,
+  ): number => {
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index]
+      const { id, flavour, props } = node.draft
+      const actualIndex = startIndex !== undefined ? startIndex + index : undefined
+      doc.addBlock(flavour as never, { id, ...props } as never, parentId, actualIndex)
+      const model = doc.getBlock(id)?.model
+      if (!model) throw new Error(`Block not found by id ${id}`)
+      slots.afterImport.next({ type: 'block', model, snapshot: node.snapshot })
+      counter += 1
+      if (node.children.length > 0) {
+        counter = insertTree(node.children, doc, id, undefined, counter)
+      }
+    }
+    return counter
+  }
+  internals._insertBlockTree = insertTree
+}
+
+let readonlyGfxMountPatched = false
+function skipReadonlyGfxMount() {
+  if (readonlyGfxMountPatched) return
+  readonlyGfxMountPatched = true
+  const proto = GfxController.prototype as unknown as {
+    mounted?: (this: { std?: { store?: { readonly?: boolean } } }) => void
+    __localNotesReadonlyGfx?: boolean
+  }
+  if (!proto.mounted) return
+  proto.__localNotesReadonlyGfx = true
+  const originalMounted = proto.mounted
+  proto.mounted = function (this: { std?: { store?: { readonly?: boolean } } }) {
+    if (this.std?.store?.readonly) return
+    return originalMounted.call(this)
+  }
+}
+
+/** Load block/inline feature modules ahead of the first document that needs them. */
+
+export async function preloadDocumentExtensions(): Promise<void> {
+  await Promise.all([
+    import('@blocksuite/affine-block-code/view'),
+    import('@blocksuite/affine-inline-latex/view'),
+  ])
+  // Prepare read-only view managers up front so the first cold linked-group
+  // document does not pay the extension registration cost on click.
+  await Promise.all([
+    managers(false, false, true),
+    managers(true, false, true),
+    managers(false, true, true),
+    managers(true, true, true),
+  ])
+}
+
+async function managers(
+  includeCodeBlock: boolean,
+  includeInlineLatex: boolean,
+  readOnly = false,
+) {
   if (!storeManager) {
     storeManager = new StoreExtensionManager([
       LocalReferenceImportStoreExtension,
@@ -108,27 +310,37 @@ async function managers(includeCodeBlock: boolean, includeInlineLatex: boolean) 
       LocalReferenceExportStoreExtension,
     ])
   }
-  const cacheKey = `${includeCodeBlock ? 'c' : ''}${includeInlineLatex ? 'l' : ''}`
+  const cacheKey = `${includeCodeBlock ? 'c' : ''}${includeInlineLatex ? 'l' : ''}${readOnly ? 'r' : ''}`
   const existing = viewManagers.get(cacheKey)
   if (existing) return { storeManager, viewManager: existing }
+  const inflight = viewManagerPromises.get(cacheKey)
+  if (inflight) return { storeManager, viewManager: await inflight }
 
-  const extraBlockProviders: ViewProvider[] = []
-  const extraInlineProviders: ViewProvider[] = []
-  if (includeCodeBlock) {
-    // Shiki/Mermaid live behind the code block view extension; only load it
-    // for documents that actually contain fenced code blocks.
-    const codeBlockModule = await import('@blocksuite/affine-block-code/view')
-    extraBlockProviders.push(codeBlockModule.CodeBlockViewExtension)
+  const build = (async () => {
+    const extraBlockProviders: ViewProvider[] = []
+    const extraInlineProviders: ViewProvider[] = []
+    if (includeCodeBlock) {
+      // Shiki/Mermaid live behind the code block view extension; only load it
+      // for documents that actually contain fenced code blocks.
+      const codeBlockModule = await import('@blocksuite/affine-block-code/view')
+      extraBlockProviders.push(codeBlockModule.CodeBlockViewExtension)
+    }
+    if (includeInlineLatex) {
+      const inlineLatexModule = await import('@blocksuite/affine-inline-latex/view')
+      extraInlineProviders.push(inlineLatexModule.LatexViewExtension)
+    } else {
+      extraInlineProviders.push(LatexInlinePlaceholderViewExtension)
+    }
+    const viewManager = createViewManager(extraBlockProviders, extraInlineProviders, readOnly)
+    viewManagers.set(cacheKey, viewManager)
+    return viewManager
+  })()
+  viewManagerPromises.set(cacheKey, build)
+  try {
+    return { storeManager, viewManager: await build }
+  } finally {
+    viewManagerPromises.delete(cacheKey)
   }
-  if (includeInlineLatex) {
-    const inlineLatexModule = await import('@blocksuite/affine-inline-latex/view')
-    extraInlineProviders.push(inlineLatexModule.LatexViewExtension)
-  } else {
-    extraInlineProviders.push(LatexInlinePlaceholderViewExtension)
-  }
-  const viewManager = createViewManager(extraBlockProviders, extraInlineProviders)
-  viewManagers.set(cacheKey, viewManager)
-  return { storeManager, viewManager }
 }
 
 function hasCodeBlock(markdown: string): boolean {
@@ -207,13 +419,15 @@ export async function createDocumentSession(
   notePath = '',
   displayTitle = '',
   references: DocRef[] = [],
-  options: { assetUrl?: (path: string) => string } = {},
+  options: { assetUrl?: (path: string) => string; readOnly?: boolean } = {},
 ): Promise<DocumentSession> {
   const frontmatter = splitFrontmatter(markdown)
   const body = frontmatter.body
+  const readOnly = options.readOnly === true
   const { storeManager: stores, viewManager: views } = await managers(
     hasCodeBlock(body),
     hasInlineLatex(body),
+    readOnly,
   )
   setReferenceIndex(references, notePath)
   const workspace = new TestWorkspace({ id: `local-${Date.now()}` })
@@ -228,6 +442,7 @@ export async function createDocumentSession(
   }
 
   const transformer = seedStore.getTransformer()
+  optimizeTransformerImport(transformer)
   const adapter = new MarkdownAdapter(transformer, seedStore.provider)
   const imageAssets = await prepareImageAssets(body, notePath, workspace.blobSync, options.assetUrl)
 
@@ -250,7 +465,12 @@ export async function createDocumentSession(
     workspace.dispose()
     throw new Error('BlockSuite 无法创建 Store')
   }
-  await transformer.snapshotToBlock(snapshot.blocks, store)
+  const transformerInternals = transformer as unknown as TransformerInternals
+  if (transformerInternals._snapshotToBlock) {
+    await transformerInternals._snapshotToBlock(snapshot.blocks, store)
+  } else {
+    await transformer.snapshotToBlock(snapshot.blocks, store)
+  }
   if (!store.root) {
     workspace.dispose()
     throw new Error('BlockSuite 无法从 Markdown 创建文档')
@@ -281,10 +501,14 @@ export async function createDocumentSession(
     togglePrimaryMode: () => 'page' as const,
   }
   const editorSetting = { setting$: signal({}) }
+  const pageExtensions = views.get('page')
+  shareCodeBlockHighlighter(pageExtensions)
+  deferHiddenInlineRangeSync()
+  skipReadonlyGfxMount()
   const std = new BlockStdScope({
     store,
     extensions: [
-      ...views.get('page'),
+      ...pageExtensions,
       DocModeExtension(modeService as never),
       EditorSettingExtension(editorSetting as never),
       ReferenceNodeConfigExtension({
@@ -298,8 +522,10 @@ export async function createDocumentSession(
       }),
     ],
   })
-  configureSlashMenu(std)
-  configureToolbar(std)
+  if (!readOnly) {
+    configureSlashMenu(std)
+    configureToolbar(std)
+  }
   const host = std.render() as HTMLElement
 
   let disposed = false

@@ -12,6 +12,91 @@
   overflow: auto;
 }
 
+/* Keep the scroll container itself interactive while loading: wheel and
+   scrollbar drags still reach .bs-editor-host, but document content cannot
+   be clicked or edited until the new viewport is revealed. */
+.bs-editor[data-busy='true'] .bs-editor-host .affine-page-viewport-stack {
+  pointer-events: none;
+}
+
+.bs-editor-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(3px);
+  animation: bs-editor-loading-in 140ms ease 40ms both;
+}
+
+.bs-editor-loading-card {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.6rem 0.95rem;
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  background: var(--glass-bg-strong);
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  box-shadow: var(--shadow-md), var(--inner-highlight);
+  backdrop-filter: blur(16px);
+}
+
+.bs-editor-loading-spinner {
+  width: 0.95rem;
+  height: 0.95rem;
+  border: 2px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: bs-editor-spin 0.75s linear infinite;
+}
+
+@keyframes bs-editor-loading-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bs-editor-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bs-editor-loading-overlay {
+    animation: none;
+  }
+
+  .bs-editor-loading-spinner {
+    animation-duration: 1.6s;
+  }
+}
+
+.bs-editor-host .affine-page-viewport-stack {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.bs-editor-host .affine-page-viewport-stack .affine-page-viewport {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  width: 100%;
+  min-height: 0;
+  opacity: 0;
+}
+
 .bs-editor-host .affine-page-viewport,
 .bs-editor-host editor-host {
   display: block;

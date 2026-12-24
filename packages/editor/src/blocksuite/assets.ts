@@ -1,4 +1,4 @@
-import type { AssetsManager, BlobCRUD } from '@blocksuite/store'
+import { AssetsManager, type BlobCRUD } from '@blocksuite/store'
 
 import { isRemote, resolveVaultRelative, vaultRootRelative } from '@local-notes/shared'
 
@@ -19,7 +19,6 @@ export interface ImageAssets {
 }
 
 export async function createAssetsManager(blob: BlobCRUD): Promise<AssetsManager> {
-  const { AssetsManager } = await import('@blocksuite/store')
   return new AssetsManager({ blob })
 }
 

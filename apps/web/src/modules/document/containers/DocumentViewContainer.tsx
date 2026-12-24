@@ -71,6 +71,8 @@ function docIdentityKey(groupId: string | undefined, path: string): string {
   return `${groupId ?? '__vault__'}\u0000${path}`
 }
 
+const DOC_CONTENT_TTL_MS = 60_000
+
 interface FileContent {
   path: string
   content: string
@@ -118,6 +120,9 @@ export function DocumentViewContainer() {
   const [savedContent, setSavedContent] = useState('')
   const [loading, setLoading] = useState(false)
   const [loadedContentKey, setLoadedContentKey] = useState('')
+  const [editorReadyKey, setEditorReadyKey] = useState('')
+  const [loadedDocPath, setLoadedDocPath] = useState('')
+  const [loadedDocGroupId, setLoadedDocGroupId] = useState<string | undefined>(undefined)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [warnings, setWarnings] = useState<DocWarning[]>([])
@@ -189,6 +194,7 @@ export function DocumentViewContainer() {
   const loadTokenRef = useRef(0)
   const loadDelayRef = useRef<number | undefined>(undefined)
   const lastPathChangeRef = useRef(0)
+  const pathChangeHistoryRef = useRef<number[]>([])
   const lineEffectMountedRef = useRef(false)
 
   const deferredContent = useDeferredValue(content)
@@ -409,7 +415,10 @@ export function DocumentViewContainer() {
       container.addEventListener('touchstart', handleOutlineUserScroll, { passive: true })
       container.addEventListener('pointerdown', handleOutlineUserScroll)
       container.addEventListener('keydown', handleOutlineUserScroll)
-      syncOutlineRef.current()
+      // The document is shown at the top after every switch; avoid forcing a
+      // synchronous layout of a large editor just to discover the first section.
+      const firstId = outlineRef.current[0]?.id ?? ''
+      setActiveOutlineId((current) => (current === firstId ? current : firstId))
     }, 0)
   }, [handleOutlineScroll, handleOutlineUserScroll, stopOutlineTracking])
 
@@ -469,6 +478,9 @@ export function DocumentViewContainer() {
       setError('')
       setHasSaved(false)
       setLoadedContentKey('')
+      setEditorReadyKey('')
+      setLoadedDocPath('')
+      setLoadedDocGroupId(undefined)
       setWarnings([])
       setAttachments([])
       setAssetsPath('')
@@ -496,7 +508,9 @@ export function DocumentViewContainer() {
     window.clearTimeout(attachmentsTimerRef.current)
 
     const useCache = !options.forceNetwork && !scopeChanged
-    const cached = useCache ? peekCachedDocContent(targetPath, groupId) : null
+    const cached = useCache
+      ? peekCachedDocContent(targetPath, groupId, DOC_CONTENT_TTL_MS)
+      : null
     const loadContent = async (): Promise<FileContent> => {
       if (isLinked && groupId) {
         const linked = await linkedGroupsApi.readFile(groupId, targetPath)
@@ -519,7 +533,10 @@ export function DocumentViewContainer() {
           targetPath,
           isLinked ? groupId : undefined,
           loadContent,
-          { force: options.forceNetwork },
+          {
+            force: options.forceNetwork,
+            maxAgeMs: DOC_CONTENT_TTL_MS,
+          },
         )
 
     let success = false
@@ -545,6 +562,8 @@ export function DocumentViewContainer() {
       setSavedContent(data.content)
       setHasSaved(false)
       setLoadedContentKey(`${groupId ?? ''}:${targetPath}`)
+      setLoadedDocPath(targetPath)
+      setLoadedDocGroupId(groupId)
       perfMark('doc:content-ready')
       success = true
       void loadDocumentWarnings(targetPath)
@@ -570,6 +589,9 @@ export function DocumentViewContainer() {
       setSavedContent('')
       setHasSaved(false)
       setLoadedContentKey(`${groupId ?? ''}:${targetPath}`)
+      setEditorReadyKey('')
+      setLoadedDocPath(targetPath)
+      setLoadedDocGroupId(groupId)
     } finally {
       if (token === loadTokenRef.current) setLoading(false)
     }
@@ -880,6 +902,7 @@ export function DocumentViewContainer() {
     if (isLinked && next === 'graph') return
     viewRef.current = next
     setView(next)
+    setEditorReadyKey('')
     if (next === 'document') {
       window.setTimeout(() => {
         setupOutlineTracking()
@@ -903,6 +926,7 @@ export function DocumentViewContainer() {
   function openEditorReady() {
     outlineLockIdRef.current = null
     setupOutlineTracking()
+    setEditorReadyKey(loadedContentKey)
     perfMark('doc:editor-ready')
     perfMeasure('doc:switch', 'doc:load-start', 'doc:editor-ready')
     perfMeasure('doc:content-load', 'doc:load-start', 'doc:content-ready')
@@ -912,20 +936,40 @@ export function DocumentViewContainer() {
   // so only the final document builds a BlockSuite session.
   useEffect(() => {
     const now = performance.now()
-    const elapsed = now - lastPathChangeRef.current
     lastPathChangeRef.current = now
+    const recentChanges = pathChangeHistoryRef.current.filter(
+      (at) => now - at <= 500,
+    )
+    recentChanges.push(now)
+    pathChangeHistoryRef.current = recentChanges
     window.clearTimeout(loadDelayRef.current)
     loadTokenRef.current += 1
     if (!path) {
+      pathChangeHistoryRef.current = []
       void loadDoc('')
       return
     }
-    if (loadedPathRef.current && elapsed < 250) {
+    const hasLoadedDocument = Boolean(loadedPathRef.current)
+    const hasCachedContent = Boolean(
+      peekCachedDocContent(path, groupId, DOC_CONTENT_TTL_MS),
+    )
+    const count = recentChanges.length
+    // Only briefly coalesce true rapid-fire clicks. Cold opens must start
+    // immediately so they can finish inside the interaction budget.
+    const delay =
+      !hasLoadedDocument || hasCachedContent
+        ? 0
+        : count >= 3
+          ? 30
+          : count === 2
+            ? 16
+            : 0
+    if (delay > 0) {
       outlineLockIdRef.current = null
       setLoading(true)
       loadDelayRef.current = window.setTimeout(() => {
         void loadDoc(path)
-      }, 140)
+      }, delay)
     } else {
       void loadDoc(path)
     }
@@ -1054,6 +1098,14 @@ export function DocumentViewContainer() {
   }
 
   const renameInitial = docDisplayName(path.split('/').pop() ?? '')
+  const editorPath = loadedDocPath || path
+  const editorTitle = docDisplayName(editorPath.split('/').pop() ?? '')
+  const currentDocKey = `${groupId ?? ''}:${path}`
+  const outlineReady =
+    view === 'document' &&
+    Boolean(loadedContentKey) &&
+    loadedContentKey === currentDocKey &&
+    editorReadyKey === loadedContentKey
 
   let body: ReactNode = null
   if (view === 'document') {
@@ -1066,15 +1118,15 @@ export function DocumentViewContainer() {
         }
       >
         <BlockSuiteEditorContainer
-          key={`${groupId ?? 'vault'}:${path}`}
           ref={editorRef}
           markdown={content}
-          path={path}
-          title={displayTitle}
+          path={editorPath}
+          title={editorTitle}
           readOnly={readOnly}
-          linkedGroupId={groupId}
+          linkedGroupId={loadedDocGroupId}
           allowAssetUpload={canManageFiles}
           autofocus={!readOnly}
+          switching={Boolean(loadedContentKey) && !outlineReady}
           onReady={openEditorReady}
           onEdit={onEditorEdit}
           onChange={onEditorChange}
@@ -1119,15 +1171,17 @@ export function DocumentViewContainer() {
         warnings={warnings}
         externalChange={externalChange}
         conflict={conflict}
-        loading={loading || (Boolean(path) && loadedContentKey !== `${groupId ?? ''}:${path}`)}
+        loading={loading && !loadedContentKey}
         view={view}
         body={body}
         outline={
-          <DocumentOutline
-            items={outline}
-            activeId={activeOutlineId}
-            onSelect={(item) => void selectOutline(item)}
-          />
+          outlineReady ? (
+            <DocumentOutline
+              items={outline}
+              activeId={activeOutlineId}
+              onSelect={(item) => void selectOutline(item)}
+            />
+          ) : null
         }
         onJumpToLine={(line) => void jumpToLine(line)}
         onReload={() => void loadDoc(path)}

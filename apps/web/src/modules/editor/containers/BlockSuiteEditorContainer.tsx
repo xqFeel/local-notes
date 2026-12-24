@@ -86,6 +86,8 @@ function loadReferences(): Promise<ReferenceItem[]> {
 interface CachedSessionEntry {
   key: string
   session: DocumentSession
+  /** Hidden DOM wrapper kept connected so switching back does not reconnect all custom elements. */
+  viewport?: HTMLElement
   markdown: string
   path: string
   title: string
@@ -103,15 +105,24 @@ interface SessionMeta {
   linkedGroupId?: string
 }
 
-const SESSION_CACHE_LIMIT = 3
+const SESSION_CACHE_LIMIT = 12
+const SESSION_CACHE_MAX_TOTAL_CHARS = 300_000
 const SESSION_CACHE_TTL_MS = 5 * 60_000
 const sessionCache = new Map<string, CachedSessionEntry>()
+
+function disposeCachedEntry(entry: CachedSessionEntry): void {
+  try {
+    entry.session.dispose()
+  } finally {
+    entry.viewport?.remove()
+  }
+}
 
 function sweepSessionCache(now = Date.now()): void {
   for (const [key, entry] of sessionCache) {
     if (now - entry.at > SESSION_CACHE_TTL_MS) {
       sessionCache.delete(key)
-      entry.session.dispose()
+      disposeCachedEntry(entry)
     }
   }
 }
@@ -158,17 +169,66 @@ function putCachedSession(entry: CachedSessionEntry): void {
       (existing.path === entry.path && existing.linkedGroupId === entry.linkedGroupId)
     ) {
       sessionCache.delete(key)
-      existing.session.dispose()
+      disposeCachedEntry(existing)
     }
   }
   sessionCache.set(entry.key, entry)
-  while (sessionCache.size > SESSION_CACHE_LIMIT) {
+  let totalChars = 0
+  for (const cached of sessionCache.values()) totalChars += cached.markdown.length
+  while (
+    sessionCache.size > SESSION_CACHE_LIMIT ||
+    (totalChars > SESSION_CACHE_MAX_TOTAL_CHARS && sessionCache.size > 1)
+  ) {
     const oldestKey = sessionCache.keys().next().value
     if (oldestKey === undefined) break
     const oldest = sessionCache.get(oldestKey)
     sessionCache.delete(oldestKey)
-    oldest?.session.dispose()
+    totalChars -= oldest?.markdown.length ?? 0
+    if (oldest) disposeCachedEntry(oldest)
   }
+}
+
+function waitForNextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    let timer = 0
+    const finish = () => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      resolve()
+    }
+    timer = window.setTimeout(finish, 80)
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(finish)
+    } else {
+      finish()
+    }
+  })
+}
+
+async function waitForSessionLayout(
+  host: HTMLElement,
+  viewport: HTMLDivElement,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const litHost = host as HTMLElement & { updateComplete?: Promise<unknown> }
+  try {
+    await litHost.updateComplete
+  } catch {
+    /* render errors are surfaced by the caller's session */
+  }
+  if (!isCurrent()) return false
+  await waitForNextPaint()
+  if (!isCurrent()) return false
+  let height = Math.ceil(viewport.getBoundingClientRect().height)
+  if (height <= 0) {
+    await waitForNextPaint()
+    if (!isCurrent()) return false
+    height = Math.ceil(viewport.getBoundingClientRect().height)
+  }
+  if (height > 0) viewport.dataset.contentHeight = String(height)
+  return isCurrent()
 }
 
 function resetDisposedHighlighters(session: DocumentSession) {
@@ -192,6 +252,9 @@ function loadRuntime(): Promise<Runtime> {
   if (!target[RUNTIME_KEY]) {
     target[RUNTIME_KEY] = (async () => {
       const documentModule = await import('@local-notes/editor')
+      // Start fetching optional code/latex feature modules while the first
+      // document builds, so later cold opens do not pay dynamic import cost.
+      void documentModule.preloadDocumentExtensions().catch(() => undefined)
       return { documentModule }
     })().catch((error: unknown) => {
       delete target[RUNTIME_KEY]
@@ -247,6 +310,7 @@ export interface BlockSuiteEditorContainerProps {
   linkedGroupId?: string
   allowAssetUpload?: boolean
   autofocus?: boolean
+  switching?: boolean
   exportDelay?: number
   onUpdateMarkdown?: (markdown: string) => void
   onEdit?: () => void
@@ -266,6 +330,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       linkedGroupId,
       allowAssetUpload = true,
       autofocus = false,
+      switching = false,
       exportDelay = 800,
       onUpdateMarkdown,
       onEdit,
@@ -318,15 +383,20 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     const [guideTop, setGuideTop] = useState(80)
 
     const mountedRef = useRef(false)
+    const rootRef = useRef<HTMLDivElement | null>(null)
     const buildTokenRef = useRef(0)
     const sessionRef = useRef<DocumentSession | null>(null)
     const activeMetaRef = useRef<SessionMeta | null>(null)
     const editorElRef = useRef<HTMLElement | null>(null)
+    const activeViewportRef = useRef<HTMLDivElement | null>(null)
+    const viewportStackRef = useRef<HTMLDivElement | null>(null)
+    const viewportResizeObserverRef = useRef<ResizeObserver | null>(null)
     const disposablesRef = useRef<Array<{ dispose: () => void }>>([])
     const draggingBlockRef = useRef(false)
     const dragGuideRef = useRef<HTMLDivElement | null>(null)
     const scrollTimersRef = useRef<number[]>([])
     const scrollCleanupRef = useRef<(() => void) | null>(null)
+    const scrollRafRef = useRef<number | null>(null)
     const programmaticScrollRef = useRef(false)
     const userEditedRef = useRef(false)
     const exportTimerRef = useRef<number | undefined>(undefined)
@@ -357,25 +427,14 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       dragGuideRef.current = null
     }
 
-    function releaseSmoothScroll() {
-      programmaticScrollRef.current = false
-      scrollCleanupRef.current?.()
-      scrollCleanupRef.current = null
-    }
-
     function cancelSmoothScroll() {
       for (const timer of scrollTimersRef.current) window.clearTimeout(timer)
       scrollTimersRef.current = []
-      if (programmaticScrollRef.current) {
-        programmaticScrollRef.current = false
-        const host = hostRef.current
-        if (host) {
-          // Replace the browser's smooth scroll animation with a direct
-          // placement at the current offset so the next wheel input starts
-          // from where the user actually is, without being pulled back.
-          host.scrollTo({ top: host.scrollTop, behavior: 'auto' })
-        }
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current)
+        scrollRafRef.current = null
       }
+      programmaticScrollRef.current = false
       scrollCleanupRef.current?.()
       scrollCleanupRef.current = null
     }
@@ -395,32 +454,39 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       hideDragGuide()
       const active = sessionRef.current
       const meta = activeMetaRef.current
-      editorElRef.current?.remove()
+      const viewport = activeViewportRef.current
       editorElRef.current = null
-      hostRef.current?.replaceChildren()
+      activeViewportRef.current = null
       sessionRef.current = null
       activeMetaRef.current = null
       if (!active) return
+      if (hostRef.current) hostRef.current.scrollTop = 0
       if (cacheForReuse && meta && cleanForCache) {
-        const readOnlyNow = propsRef.current.readOnly
-        const linkedGroupIdNow = propsRef.current.linkedGroupId
+        if (viewport) {
+          viewport.style.opacity = '0'
+          viewport.style.zIndex = '0'
+          viewport.setAttribute('aria-hidden', 'true')
+        }
         putCachedSession({
           key: sessionCacheKey({
             markdown: meta.markdown,
             path: meta.path,
             title: meta.title,
-            readOnly: readOnlyNow,
-            linkedGroupId: linkedGroupIdNow,
+            readOnly: meta.readOnly,
+            linkedGroupId: meta.linkedGroupId,
           }),
           session: active,
+          viewport: viewport ?? undefined,
           markdown: meta.markdown,
           path: meta.path,
           title: meta.title,
-          readOnly: readOnlyNow,
-          linkedGroupId: linkedGroupIdNow,
+          readOnly: meta.readOnly,
+          linkedGroupId: meta.linkedGroupId,
           at: Date.now(),
         })
       } else {
+        if (viewport) viewport.remove()
+        else active.host.remove()
         active.dispose()
       }
     }
@@ -652,11 +718,16 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     function handleBlockDragOver(event: DragEvent) {
       const host = hostRef.current
       if (!host) return
-      const widget = document.querySelector('affine-drag-handle-widget') as
-        | { dragging?: boolean }
-        | null
+      const scope = editorElRef.current ?? host
+      const widget =
+        (scope.querySelector('affine-drag-handle-widget') as
+          | { dragging?: boolean }
+          | null) ??
+        (document.querySelector('affine-drag-handle-widget') as
+          | { dragging?: boolean }
+          | null)
       if (!draggingBlockRef.current && !widget?.dragging) return
-      const container = host.querySelector<HTMLElement>('.affine-page-root-block-container')
+      const container = scope.querySelector<HTMLElement>('.affine-page-root-block-container')
       const bounds = container?.getBoundingClientRect()
       if (
         !container ||
@@ -720,9 +791,9 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     }
 
     function blockItems(): BlockItem[] {
-      const host = hostRef.current
-      if (!host) return []
-      return Array.from(host.querySelectorAll<HTMLElement>('[data-block-id]'))
+      const scope = editorElRef.current ?? hostRef.current
+      if (!scope) return []
+      return Array.from(scope.querySelectorAll<HTMLElement>('[data-block-id]'))
         .filter((el) => !el.querySelector('[data-block-id]'))
         .map((el) => {
           const id = el.getAttribute('data-block-id') ?? ''
@@ -762,6 +833,9 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       if (hideGuide) setEmptyGuideHidden(true)
       const root =
         editorElRef.current?.querySelector<HTMLElement>('affine-page-root') ??
+        hostRef.current?.querySelector<HTMLElement>(
+          '.affine-page-viewport:not([aria-hidden="true"]) affine-page-root',
+        ) ??
         document.querySelector<HTMLElement>('affine-page-root')
       window.setTimeout(() => root?.focus(), 0)
     }
@@ -769,7 +843,11 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     function updateGuidePosition() {
       const host = hostRef.current
       if (!host) return
-      const target = host.querySelector<HTMLElement>('.inline-editor')
+      const target =
+        editorElRef.current?.querySelector<HTMLElement>('.inline-editor') ??
+        host.querySelector<HTMLElement>(
+          '.affine-page-viewport:not([aria-hidden="true"]) .inline-editor',
+        )
       if (!target) return
       const hostRect = host.getBoundingClientRect()
       const rect = target.getBoundingClientRect()
@@ -780,47 +858,30 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     function smoothScrollBlock(el: HTMLElement, align: 'center' | 'start') {
       const container = hostRef.current
       cancelSmoothScroll()
-
-      const alignToTarget = () => {
-        programmaticScrollRef.current = true
-        el.scrollIntoView({ block: align, behavior: 'smooth' })
-      }
-
-      // Let the browser own the smooth scroll; native user wheel/touch input
-      // interrupts it cleanly when we explicitly cancel the animation.
       if (!container) {
-        el.scrollIntoView({ block: align, behavior: 'smooth' })
+        el.scrollIntoView({ block: align, behavior: 'auto' })
         return
       }
-      alignToTarget()
 
-      // Lazy code previews can grow the document while the smooth scroll is in
-      // flight. Re-align only while layout height changes; stop immediately
-      // once the user takes over with any scroll input.
-      const startedAt = performance.now()
-      let lastHeight = container.scrollHeight
-      const check = () => {
-        const host = hostRef.current
-        if (!host) return
-        if (host.scrollHeight !== lastHeight) {
-          lastHeight = host.scrollHeight
-          const hostRect = host.getBoundingClientRect()
-          const rect = el.getBoundingClientRect()
-          const desiredTop =
-            align === 'center' ? (host.clientHeight - rect.height) / 2 : 0
-          const currentTop = rect.top - hostRect.top
-          if (Math.abs(currentTop - desiredTop) > 4) alignToTarget()
-        }
-        if (performance.now() - startedAt < 1400) {
-          const timer = window.setTimeout(check, 220)
-          scrollTimersRef.current.push(timer)
-        } else {
-          releaseSmoothScroll()
-        }
+      const targetScrollTop = () => {
+        const hostRect = container.getBoundingClientRect()
+        const rect = el.getBoundingClientRect()
+        const desiredTop =
+          align === 'center' ? (container.clientHeight - rect.height) / 2 : 0
+        const currentTop = rect.top - hostRect.top
+        const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight)
+        return Math.min(maxScroll, Math.max(0, container.scrollTop + currentTop - desiredTop))
       }
-      const firstTimer = window.setTimeout(check, 220)
-      scrollTimersRef.current.push(firstTimer)
+      const easeInOut = (value: number) =>
+        value < 0.5
+          ? 4 * value * value * value
+          : 1 - Math.pow(-2 * value + 2, 3) / 2
 
+      const startTop = container.scrollTop
+      const initialTarget = targetScrollTop()
+      if (Math.abs(initialTarget - startTop) < 1) return
+
+      programmaticScrollRef.current = true
       const userCancel = () => cancelSmoothScroll()
       const inputs: Array<[string, AddEventListenerOptions]> = [
         ['wheel', { capture: true, passive: true }],
@@ -836,6 +897,73 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
           window.removeEventListener(type, userCancel, options)
         }
       }
+
+      let checks = 0
+      const finish = () => {
+        programmaticScrollRef.current = false
+        scrollCleanupRef.current?.()
+        scrollCleanupRef.current = null
+      }
+      const scheduleCheck = () => {
+        if (!programmaticScrollRef.current) return
+        checks += 1
+        const check = () => {
+          if (!programmaticScrollRef.current) return
+          const host = hostRef.current
+          if (!host) return
+          const adjusted = targetScrollTop()
+          if (Math.abs(adjusted - host.scrollTop) > 4) {
+            animateTo(adjusted, 0.55)
+            return
+          }
+          if (checks < 5) {
+            checks += 1
+            const timer = window.setTimeout(check, 200)
+            scrollTimersRef.current.push(timer)
+            return
+          }
+          finish()
+        }
+        const timer = window.setTimeout(check, 200)
+        scrollTimersRef.current.push(timer)
+      }
+
+      let runToken = 0
+      const animateTo = (target: number, durationScale = 1) => {
+        const token = ++runToken
+        const from = container.scrollTop
+        const delta = target - from
+        if (Math.abs(delta) < 1) {
+          if (durationScale === 1) scheduleCheck()
+          else finish()
+          return
+        }
+        const duration =
+          Math.max(240, Math.min(820, 240 + Math.sqrt(Math.abs(delta)) * 14)) *
+          durationScale
+        const startedAt = performance.now()
+        const tick = (now: number) => {
+          if (token !== runToken || !programmaticScrollRef.current) return
+          const progress = Math.min(1, (now - startedAt) / duration)
+          const eased = easeInOut(progress)
+          container.scrollTop = from + delta * eased
+          if (progress < 1) {
+            scrollRafRef.current = requestAnimationFrame(tick)
+            return
+          }
+          scrollRafRef.current = null
+          const adjusted = targetScrollTop()
+          if (Math.abs(adjusted - container.scrollTop) > 4) {
+            animateTo(adjusted, 0.55)
+            return
+          }
+          if (durationScale === 1) scheduleCheck()
+          else finish()
+        }
+        scrollRafRef.current = requestAnimationFrame(tick)
+      }
+
+      animateTo(initialTarget)
     }
 
     function highlightBlock(el: HTMLElement, align: 'center' | 'start' = 'center') {
@@ -888,7 +1016,43 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       if (!sessionRef.current) return true
       if (propsRef.current.path !== lastPathRef.current) return true
       if (resolvedTitleRef.current !== lastTitleRef.current) return true
+      if (
+        (propsRef.current.linkedGroupId ?? undefined) !==
+        (activeMetaRef.current?.linkedGroupId ?? undefined)
+      ) {
+        return true
+      }
       return nextMarkdown !== lastExportedRef.current
+    }
+
+    function prepareSessionViewport(next: DocumentSession): HTMLDivElement {
+      next.host.classList.add('bs-editor-instance')
+      next.host.dataset.readonly = propsRef.current.readOnly ? 'true' : 'false'
+      next.store.readonly = propsRef.current.readOnly
+      const existingParent = next.host.parentElement
+      let viewport: HTMLDivElement
+      if (
+        existingParent instanceof HTMLDivElement &&
+        existingParent.classList.contains('affine-page-viewport')
+      ) {
+        viewport = existingParent
+      } else {
+        viewport = document.createElement('div')
+        viewport.className = 'affine-page-viewport'
+        viewport.appendChild(next.host)
+      }
+      if (!viewport.isConnected && existingParent) {
+        resetDisposedHighlighters(next)
+      }
+      let stack = viewportStackRef.current
+      if (!stack || !hostRef.current?.contains(stack)) {
+        stack = document.createElement('div')
+        stack.className = 'affine-page-viewport-stack'
+        hostRef.current?.appendChild(stack)
+        viewportStackRef.current = stack
+      }
+      if (viewport.parentElement !== stack) stack.appendChild(viewport)
+      return viewport
     }
 
     function attachSession(next: DocumentSession, meta: SessionMeta) {
@@ -925,14 +1089,30 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         dispose: () => next.doc.spaceDoc.off('update', handleYUpdate),
       })
 
-      next.host.classList.add('bs-editor-instance')
-      next.host.dataset.readonly = propsRef.current.readOnly ? 'true' : 'false'
-      next.store.readonly = propsRef.current.readOnly
-      resetDisposedHighlighters(next)
-      const viewport = document.createElement('div')
-      viewport.className = 'affine-page-viewport'
-      viewport.appendChild(next.host)
-      hostRef.current?.appendChild(viewport)
+      const viewport = prepareSessionViewport(next)
+      viewport.style.opacity = '1'
+      viewport.style.zIndex = '1'
+      viewport.removeAttribute('aria-hidden')
+      if (hostRef.current) hostRef.current.scrollTop = 0
+      viewportResizeObserverRef.current?.observe(viewport)
+      const stack = viewportStackRef.current
+      const storedHeight = Number(viewport.dataset.contentHeight ?? '')
+      if (Number.isFinite(storedHeight) && storedHeight > 0) {
+        if (stack) stack.style.height = `${storedHeight}px`
+      } else {
+        // A brand new session has no cached layout yet; measure once, then
+        // subsequent switches reuse the observed height without forcing layout.
+        const activeHeight = Math.ceil(
+          viewport.getBoundingClientRect().height || viewport.scrollHeight,
+        )
+        if (activeHeight > 0) {
+          viewport.dataset.contentHeight = String(activeHeight)
+          if (stack) stack.style.height = `${activeHeight}px`
+        } else if (stack) {
+          stack.style.height = ''
+        }
+      }
+      activeViewportRef.current = viewport
       editorElRef.current = next.host
 
       const refSlots = next.std.getOptional(RefNodeSlotsProvider)
@@ -1048,10 +1228,16 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         })
       }
 
+      // The new viewport is fully rendered and measured before this point.
+      // Drop the busy lock in the same task so scrolling/selection is usable
+      // immediately, without waiting for React's status commit.
+      rootRef.current?.removeAttribute('data-busy')
       setStatus('ready')
       perfMark('editor:session-ready')
       propsRef.current.onReady?.()
-      window.setTimeout(updateGuidePosition, 0)
+      if (isEmptyDocRef.current && !propsRef.current.readOnly) {
+        window.setTimeout(updateGuidePosition, 0)
+      }
       if (
         propsRef.current.autofocus &&
         isEmptyDocRef.current &&
@@ -1064,10 +1250,6 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     async function rebuild(nextMarkdown: string) {
       const token = ++buildTokenRef.current
       perfMark('editor:rebuild-start')
-      destroySession()
-      userEditedRef.current = false
-      setEmptyGuideHidden(false)
-      setErrorMessage('')
 
       const notePath = propsRef.current.path
       const displayTitle = resolvedTitleRef.current
@@ -1085,17 +1267,23 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       const needsReferences = nextMarkdown.toLowerCase().includes('.md')
       const cached = takeCachedSession(meta.key)
       if (cached) {
-        setStatus('loading')
-        const references = needsReferences ? await loadReferences() : []
-        if (token !== buildTokenRef.current) {
-          putCachedSession(cached)
-          return
-        }
-        // Cached sessions skip createDocumentSession; rebind the module-level
-        // reference index so relative link export uses this document's path.
-        setDocumentReferenceIndex(references, notePath)
+        userEditedRef.current = false
+        setEmptyGuideHidden(false)
+        setErrorMessage('')
+        detachSession(true)
         perfMark('editor:cache-hit')
         attachSession(cached.session, meta)
+        // Cached sessions already contain their rendered reference nodes.
+        // Rebind the module-level reference index in the background so the
+        // switch does not wait on /docs/refs.
+        if (needsReferences) {
+          void loadReferences().then((references) => {
+            if (token !== buildTokenRef.current || sessionRef.current !== cached.session) {
+              return
+            }
+            setDocumentReferenceIndex(references, notePath)
+          })
+        }
         perfMeasure('editor:session', 'editor:rebuild-start', 'editor:session-ready')
         return
       }
@@ -1113,17 +1301,39 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
           notePath,
           displayTitle,
           references,
-          linkedGroupId
-            ? {
-                assetUrl: (assetPath: string) =>
-                  `/api/linked-groups/${encodeURIComponent(linkedGroupId)}/asset?path=${encodeURIComponent(assetPath)}`,
-              }
-            : undefined,
+          {
+            readOnly,
+            assetUrl: linkedGroupId
+              ? (assetPath: string) =>
+                  `/api/linked-groups/${encodeURIComponent(linkedGroupId)}/asset?path=${encodeURIComponent(assetPath)}`
+              : undefined,
+          },
         )
         if (token !== buildTokenRef.current) {
           next.dispose()
           return
         }
+        // Render the new session hidden while the previous document stays
+        // visible and scrollable. Wait for Lit's first render and a stable
+        // layout height before swapping, so the reveal frame is already usable.
+        const viewport = prepareSessionViewport(next)
+        viewport.style.opacity = '0'
+        viewport.style.zIndex = '0'
+        viewport.setAttribute('aria-hidden', 'true')
+        const revealReady = await waitForSessionLayout(
+          next.host,
+          viewport,
+          () => token === buildTokenRef.current,
+        )
+        if (!revealReady) {
+          next.dispose()
+          viewport.remove()
+          return
+        }
+        userEditedRef.current = false
+        setEmptyGuideHidden(false)
+        setErrorMessage('')
+        detachSession(true)
         attachSession(next, meta)
         perfMeasure('editor:session', 'editor:rebuild-start', 'editor:session-ready')
       } catch (error) {
@@ -1182,7 +1392,11 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
 
         if (plainMod && key === 'v') {
           if (!editorFocused) {
-            host.querySelector<HTMLElement>('affine-page-root')?.focus()
+            host
+              .querySelector<HTMLElement>(
+                '.affine-page-viewport:not([aria-hidden="true"]) affine-page-root',
+              )
+              ?.focus()
           }
           return
         }
@@ -1212,6 +1426,49 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     }, [])
 
     useEffect(() => {
+      const observer = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const target = entry.target as HTMLElement
+          const height = Math.ceil(
+            entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height,
+          )
+          if (!Number.isFinite(height) || height <= 0) continue
+          target.dataset.contentHeight = String(height)
+          if (
+            activeViewportRef.current === target &&
+            viewportStackRef.current
+          ) {
+            viewportStackRef.current.style.height = `${height}px`
+          }
+        }
+      })
+      viewportResizeObserverRef.current = observer
+      return () => {
+        observer.disconnect()
+        viewportResizeObserverRef.current = null
+      }
+    }, [])
+
+    useEffect(() => {
+      const host = hostRef.current
+      if (!host) return
+      const handleFocusIn = (event: FocusEvent) => {
+        const target = event.target
+        const activeViewport = activeViewportRef.current
+        if (
+          !(target instanceof Node) ||
+          !activeViewport ||
+          activeViewport.contains(target)
+        ) {
+          return
+        }
+        activeViewport.querySelector<HTMLElement>('affine-page-root')?.focus()
+      }
+      host.addEventListener('focusin', handleFocusIn)
+      return () => host.removeEventListener('focusin', handleFocusIn)
+    }, [])
+
+    useEffect(() => {
       if (!mountedRef.current) return
       if (!shouldRebuild(markdown)) return
       void rebuild(markdown)
@@ -1225,6 +1482,9 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       }
       if (sessionRef.current) {
         sessionRef.current.store.readonly = readOnly
+      }
+      if (activeMetaRef.current) {
+        activeMetaRef.current.readOnly = readOnly
       }
     }, [readOnly])
 
@@ -1250,8 +1510,23 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     )
 
     return (
-      <div className="bs-editor" data-readonly={readOnly ? 'true' : 'false'}>
+      <div
+        ref={rootRef}
+        className="bs-editor notranslate"
+        translate="no"
+        data-readonly={readOnly ? 'true' : 'false'}
+        data-busy={status !== 'ready' ? 'true' : undefined}
+      >
         <div ref={hostRef} className="bs-editor-host" />
+        {(switching || (status === 'loading' && Boolean(sessionRef.current))) &&
+        status !== 'error' ? (
+          <div className="bs-editor-loading-overlay" role="status" aria-live="polite">
+            <div className="bs-editor-loading-card">
+              <span className="bs-editor-loading-spinner" aria-hidden="true" />
+              <span>正在加载文档…</span>
+            </div>
+          </div>
+        ) : null}
         {status === 'ready' && isEmptyDoc && !emptyGuideHidden && !readOnly ? (
           <div
             className="bs-empty-guide"
@@ -1270,7 +1545,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
           onClose={() => setCardOpen(false)}
         />
 
-        {status !== 'ready' ? (
+        {status !== 'ready' && !sessionRef.current ? (
           <div
             className={
               status === 'error'

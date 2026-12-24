@@ -1,6 +1,7 @@
 export {
   createDocumentSession,
   exportSessionMarkdown,
+  preloadDocumentExtensions,
   roundTripMarkdown,
   setDocumentReferenceIndex,
 } from './blocksuite/document'
