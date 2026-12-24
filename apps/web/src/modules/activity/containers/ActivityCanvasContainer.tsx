@@ -39,6 +39,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { ActivityDock } from '../components/ActivityDock'
+import { FlowEdge } from '../components/ActivityEdge'
 import { ActivityEdgePopover } from '../components/ActivityEdgePopover'
 import { ActivityNodePopover } from '../components/ActivityNodePopover'
 import { AvoidEdge } from '../components/AvoidEdge'
@@ -118,12 +119,11 @@ const nodeTypes = {
 } as unknown as NodeTypes
 
 const edgeTypes = {
+  activity: FlowEdge,
   avoid: AvoidEdge,
 } as unknown as EdgeTypes
 
-type ActivityFlowEdge = Edge<ActivityEdgeData> & {
-  pathOptions?: { borderRadius: number; offset: number }
-}
+type ActivityFlowEdge = Edge<ActivityEdgeData>
 
 interface DragSession {
   primaryId: string
@@ -152,10 +152,10 @@ export interface ActivityCanvasContainerProps {
 }
 
 const ROUTE_FLOW_TYPES: Record<ActivityEdgeRoute, string> = {
-  rounded: 'smoothstep',
-  orthogonal: 'step',
-  bezier: 'default',
-  straight: 'straight',
+  rounded: 'activity',
+  orthogonal: 'activity',
+  bezier: 'activity',
+  straight: 'activity',
   avoid: 'avoid',
 }
 
@@ -167,12 +167,6 @@ const edgeVisualCache = new Map<
     markerEnd: ActivityFlowEdge['markerEnd']
   }
 >()
-
-const EDGE_LABEL_STYLE: CSSProperties = { fill: 'var(--text-muted)', fontSize: 10 }
-const EDGE_LABEL_BG_STYLE: CSSProperties = {
-  fill: 'var(--bg-elevated)',
-  fillOpacity: 0.92,
-}
 
 function edgeVisual(type: ActivityEdgeType) {
   let cached = edgeVisualCache.get(type)
@@ -219,13 +213,10 @@ function toFlowEdge(
     target: edge.target,
     sourceHandle: handles.sourceHandle,
     targetHandle: handles.targetHandle,
-    type: ROUTE_FLOW_TYPES[route] ?? 'smoothstep',
-    pathOptions: route === 'rounded' ? { borderRadius: 8, offset: 20 } : undefined,
+    type: ROUTE_FLOW_TYPES[route] ?? 'activity',
     label: edge.label,
     selected,
-    data: { edgeType: edge.type },
-    labelStyle: EDGE_LABEL_STYLE,
-    labelBgStyle: EDGE_LABEL_BG_STYLE,
+    data: { edgeType: edge.type, route, labelT: edge.labelT },
     style: selected ? visual.selectedStyle : visual.defaultStyle,
     markerEnd: visual.markerEnd,
     interactionWidth: 28,
@@ -654,7 +645,7 @@ function ActivityCanvasInner({
         const selected = old?.selected ?? false
         const handles = resolveHandlesForEdge(edge, nodeMap, frameMap)
         const route = edge.route ?? 'rounded'
-        const type = ROUTE_FLOW_TYPES[route] ?? 'smoothstep'
+        const type = ROUTE_FLOW_TYPES[route] ?? 'activity'
         if (
           old &&
           old.source === edge.source &&
@@ -665,10 +656,8 @@ function ActivityCanvasInner({
           old.label === edge.label &&
           old.selected === selected &&
           old.data?.edgeType === edge.type &&
-          (old.pathOptions?.borderRadius ?? undefined) ===
-            (route === 'rounded' ? 8 : undefined) &&
-          (old.pathOptions?.offset ?? undefined) ===
-            (route === 'rounded' ? 20 : undefined)
+          old.data?.route === route &&
+          old.data?.labelT === edge.labelT
         ) {
           return old
         }

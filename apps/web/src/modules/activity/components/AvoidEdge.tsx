@@ -11,6 +11,7 @@ import { sourceHandleOf, targetHandleOf } from '../lib/edgeAnchors'
 import { computeAvoidRoute, type RoutingBox } from '../lib/flowRouting'
 import { activityNodeSize, type ActivityNode } from '../store/activityStore'
 import type { ActivityEdgeData } from '../model/flowTypes'
+import { FlowEdgeLabel } from './FlowEdgeLabel'
 
 type AvoidEdgeType = Edge<ActivityEdgeData, 'avoid'>
 
@@ -40,12 +41,8 @@ export function AvoidEdge({
   sourceY,
   targetX,
   targetY,
+  data,
   label,
-  labelStyle,
-  labelShowBg,
-  labelBgStyle,
-  labelBgPadding,
-  labelBgBorderRadius,
   style,
   markerStart,
   markerEnd,
@@ -96,22 +93,27 @@ export function AvoidEdge({
   }, [nodeLookup, geometryKey, source, target, sourceHandleId, targetHandleId])
 
   const fallbackPath = `M ${sourceX} ${sourceY} L ${targetX} ${targetY}`
+  const path = route?.path ?? fallbackPath
   return (
-    <BaseEdge
-      id={id}
-      path={route?.path ?? fallbackPath}
-      labelX={route ? route.labelX : (sourceX + targetX) / 2}
-      labelY={route ? route.labelY : (sourceY + targetY) / 2}
-      label={label}
-      labelStyle={labelStyle}
-      labelShowBg={labelShowBg}
-      labelBgStyle={labelBgStyle}
-      labelBgPadding={labelBgPadding}
-      labelBgBorderRadius={labelBgBorderRadius}
-      markerStart={markerStart}
-      markerEnd={markerEnd}
-      style={style}
-      interactionWidth={interactionWidth}
-    />
+    <>
+      <BaseEdge
+        id={id}
+        path={path}
+        markerStart={markerStart}
+        markerEnd={markerEnd}
+        style={style}
+        interactionWidth={interactionWidth}
+      />
+      {label ? (
+        <FlowEdgeLabel
+          edgeId={id}
+          path={path}
+          label={label}
+          fallbackX={route ? route.labelX : (sourceX + targetX) / 2}
+          fallbackY={route ? route.labelY : (sourceY + targetY) / 2}
+          labelT={data?.labelT}
+        />
+      ) : null}
+    </>
   )
 }

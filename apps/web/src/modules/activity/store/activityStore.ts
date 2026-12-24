@@ -137,6 +137,8 @@ export interface ActivityEdge {
   sourceHandle?: string
   targetHandle?: string
   route?: ActivityEdgeRoute
+  /** Normalized position (0..1) of the label along the edge path. */
+  labelT?: number
 }
 
 export interface FrameRect {
@@ -221,6 +223,7 @@ interface ActivityState {
   setEdgeType: (id: string, type: ActivityEdgeType) => void
   setEdgeRoute: (id: string, route: ActivityEdgeRoute) => void
   setEdgeLabel: (id: string, label: string) => void
+  setEdgeLabelT: (id: string, labelT: number) => void
   renameFrame: (id: string, title: string) => void
   finishFrameDrag: (id: string, next: { x: number; y: number }) => void
   resizeFrame: (id: string, next: FrameRect) => void
@@ -432,12 +435,25 @@ function sanitizeSnapshot(raw: FlowSnapshot): {
       route = undefined
       repaired = true
     }
+    let labelT = edge.labelT
+    if (
+      labelT !== undefined &&
+      (typeof labelT !== 'number' ||
+        !Number.isFinite(labelT) ||
+        labelT < 0 ||
+        labelT > 1)
+    ) {
+      labelT = undefined
+      repaired = true
+    }
     if (id !== edge.id || source !== edge.source || target !== edge.target) {
       repaired = true
     }
     const sanitizedEdge: ActivityEdge = { ...edge, id, source, target }
     if (route === undefined) delete sanitizedEdge.route
     else sanitizedEdge.route = route
+    if (labelT === undefined) delete sanitizedEdge.labelT
+    else sanitizedEdge.labelT = labelT
     sanitizedEdges.push(sanitizedEdge)
   }
 
@@ -1299,6 +1315,22 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       return {
         edges: state.edges.map((edge) =>
           edge.id === id ? { ...edge, label: next } : edge,
+        ),
+        version: state.version + 1,
+      }
+    })
+  },
+
+  setEdgeLabelT: (id, labelT) => {
+    if (get().readOnly) return
+    if (!Number.isFinite(labelT)) return
+    const next = Math.min(1, Math.max(0, Math.round(labelT * 1000) / 1000))
+    set((state) => {
+      const target = state.edges.find((edge) => edge.id === id)
+      if (!target || (target.labelT ?? 0.5) === next) return state
+      return {
+        edges: state.edges.map((edge) =>
+          edge.id === id ? { ...edge, labelT: next } : edge,
         ),
         version: state.version + 1,
       }

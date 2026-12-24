@@ -10,4 +10,6 @@ export type ActivityGraphNode = ActivityFlowNode | FrameFlowNode
 
 export type ActivityEdgeData = {
   edgeType: import('../store/activityStore').ActivityEdgeType
+  route: import('../store/activityStore').ActivityEdgeRoute
+  labelT?: number
 }

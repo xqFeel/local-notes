@@ -330,6 +330,36 @@
     drop-shadow(0 0 9px color-mix(in srgb, var(--edge-color, var(--accent)) 55%, transparent));
 }
 
+.flow-edge-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  max-width: 160px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: all;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.flow-edge-label.dragging {
+  cursor: grabbing;
+  opacity: 0.88;
+}
+
+.activity-canvas.is-readonly .flow-edge-label {
+  cursor: default;
+}
+
 @keyframes edge-popover-in {
   from {
     opacity: 0;
