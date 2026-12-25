@@ -37,7 +37,17 @@ import {
 } from './doc-references'
 import { documentLinkIcon } from './doc-icons'
 import { localDocMenus } from './local-doc-menu'
-import { collapseBlankLines } from './markdown-utils'
+import {
+  applyTableWidths,
+  collectTableWidths,
+  expandBlankParagraphs,
+  extractTableWidths,
+  insertTableWidths,
+  markEmptyParagraphs,
+  restoreBlankParagraphs,
+  stripBlankParagraphSentinels,
+  type SnapshotBlockLike,
+} from './markdown-utils'
 import { HtmlPreviewProvider, MermaidPreviewProvider, PREVIEW_LANGUAGES } from './code-preview'
 import { configureSlashMenu, configureToolbar } from './menu-config'
 import { applyPageTitle, pageTitleOf, stripPageTitle } from './title'
@@ -446,10 +456,14 @@ export async function createDocumentSession(
   const adapter = new MarkdownAdapter(transformer, seedStore.provider)
   const imageAssets = await prepareImageAssets(body, notePath, workspace.blobSync, options.assetUrl)
 
+  const { markdown: bodyWithoutTableWidths, widths: tableWidths } =
+    extractTableWidths(body)
   const snapshot = await adapter.toDocSnapshot({
-    file: body,
+    file: expandBlankParagraphs(bodyWithoutTableWidths),
     assets: imageAssets.manager,
   })
+  stripBlankParagraphSentinels(snapshot.blocks as unknown as SnapshotBlockLike)
+  applyTableWidths(snapshot.blocks as unknown as SnapshotBlockLike, tableWidths)
   const docId =
     frontmatter.noteId ||
     (snapshot.meta as { id?: string } | undefined)?.id ||
@@ -562,6 +576,8 @@ export async function exportSessionMarkdown(
   }
 
   const assets = await createAssetsManager(session.workspace.blobSync)
+  const tableWidths = collectTableWidths(snapshot.blocks as unknown as SnapshotBlockLike)
+  markEmptyParagraphs(snapshot.blocks as unknown as SnapshotBlockLike)
   const { file } = await session.adapter.fromDocSnapshot({ snapshot, assets })
   const pageTitle = pageTitleOf(snapshot)
 
@@ -579,9 +595,8 @@ export async function exportSessionMarkdown(
     const trimmed = content.trim()
     return trimmed.startsWith('<!--') && trimmed.endsWith('-->') ? trimmed : match
   })
-  result = collapseBlankLines(result)
-  result = result.replace(/^\n+/, '')
-  result = '\n'.repeat(session.frontmatter.leadingNewlines) + result
+  result = restoreBlankParagraphs(result)
+  result = insertTableWidths(result, tableWidths)
 
   return joinFrontmatter(session.frontmatter.raw, result)
 }
