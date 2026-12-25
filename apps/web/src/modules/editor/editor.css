@@ -228,6 +228,12 @@
   text-decoration-color: color-mix(in srgb, currentColor 72%, transparent);
 }
 
+/* Hide BlockSuite's hover-only heading level badge beside headings. */
+.bs-editor-host affine-paragraph-heading-icon,
+.bs-editor-host affine-paragraph-heading-icon .heading-icon {
+  display: none !important;
+}
+
 /* read-only BlockSuite document view for direct-reference groups */
 .bs-editor[data-readonly='true'] .bs-editor-host {
   caret-color: transparent;

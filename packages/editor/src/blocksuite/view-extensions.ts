@@ -55,6 +55,7 @@ import { ScrollAnchoringViewExtension } from '@blocksuite/affine-widget-scroll-a
 import { SlashMenuViewExtension } from '@blocksuite/affine-widget-slash-menu/view'
 import { ToolbarViewExtension } from '@blocksuite/affine-widget-toolbar/view'
 import { ViewportOverlayViewExtension } from '@blocksuite/affine-widget-viewport-overlay/view'
+import { AddBlockViewExtension } from './add-block-widget'
 export function getBaseViewExtensions(
   extraBlockProviders: Array<typeof ViewExtensionProvider> = [],
   extraInlineProviders: Array<typeof ViewExtensionProvider> = [],
@@ -103,6 +104,7 @@ export function getBaseViewExtensions(
     // Widget
     // order will affect the z-index of the widget
     DragHandleViewExtension,
+    AddBlockViewExtension,
     EdgelessAutoConnectViewExtension,
     FrameTitleViewExtension,
     KeyboardToolbarViewExtension,

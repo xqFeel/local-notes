@@ -105,6 +105,7 @@ const READONLY_EXCLUDED_VIEW_EXTENSIONS = new Set([
   'affine-frame-panel-fragment',
   'affine-outline-fragment',
   'affine-adapter-panel-fragment',
+  'local-add-block-widget',
 ])
 
 type ViewProvider = typeof import('@blocksuite/affine-ext-loader').ViewExtensionProvider

@@ -8,6 +8,7 @@ import { TextSelection } from '@blocksuite/std'
 import { api, relativeAssetPath } from '@local-notes/shared'
 import { DocumentSkeleton } from '@local-notes/ui'
 import {
+  appendEmptyParagraph,
   copyDocumentSelection,
   deleteDocumentSelection,
   hasBlockSelection,
@@ -1447,6 +1448,38 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         observer.disconnect()
         viewportResizeObserverRef.current = null
       }
+    }, [])
+
+    useEffect(() => {
+      const host = hostRef.current
+      if (!host) return
+      const handleBlankAreaClick = (event: MouseEvent) => {
+        if (event.defaultPrevented || propsRef.current.readOnly) return
+        const session = sessionRef.current
+        if (!session) return
+        const target = event.target instanceof Element ? event.target : null
+        if (!target || !host.contains(target)) return
+        if (
+          target.closest(
+            '[data-block-id], affine-page-root, .affine-page-root-block-container, button, input, textarea, select, a, [contenteditable="true"], [role="dialog"], [role="listbox"]',
+          )
+        ) {
+          return
+        }
+        const note = session.store.getBlocksByFlavour('affine:note').at(-1)?.model
+        const last = note?.children.at(-1)
+        if (last) {
+          const lastElement = session.std.view.getBlock(last.id)
+          if (lastElement && event.clientY <= lastElement.getBoundingClientRect().bottom) {
+            return
+          }
+        }
+        event.preventDefault()
+        event.stopPropagation()
+        appendEmptyParagraph(session.std)
+      }
+      host.addEventListener('click', handleBlankAreaClick)
+      return () => host.removeEventListener('click', handleBlankAreaClick)
     }, [])
 
     useEffect(() => {

@@ -88,7 +88,7 @@
   margin-right: calc(clamp(24px, 2vw, 30px) + clamp(16px, 2vw, 24px) + 15px);
   padding-top: 20px;
   padding-right: 0;
-  padding-bottom: 0;
+  padding-bottom: 32px;
   padding-left: 0;
   box-sizing: border-box;
 }
