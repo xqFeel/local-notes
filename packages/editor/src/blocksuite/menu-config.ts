@@ -43,8 +43,50 @@ const KEEP_NAMES = new Set([
 
 interface MenuItemLike {
   name?: string
+  searchAlias?: string[]
   subMenu?: MenuItemLike[]
   [key: string]: unknown
+}
+
+const SEARCH_ALIASES: Record<string, string[]> = {
+  // Text
+  代码块: ['code', 'daima'],
+  'Code Block': ['code', 'daima'],
+  引用: ['quote', 'yinyong'],
+  Quote: ['quote', 'yinyong'],
+  行内公式: ['math', 'inline', 'latex', 'gongshi'],
+  'Inline equation': ['math', 'inline', 'latex', 'gongshi'],
+  // Lists
+  无序列表: ['list', 'ul', 'bullet', 'unordered', 'wuxu'],
+  'Bulleted List': ['list', 'ul', 'bullet', 'unordered', 'wuxu'],
+  有序列表: ['list', 'ol', 'numbered', 'ordered', 'youxu'],
+  'Numbered List': ['list', 'ol', 'numbered', 'ordered', 'youxu'],
+  待办列表: ['todo', 'task', 'checkbox', 'list', 'daiban'],
+  'To-do List': ['todo', 'task', 'checkbox', 'list', 'daiban'],
+  // Page
+  新建文档: ['new', 'create', 'xinjian'],
+  'New Doc': ['new', 'create', 'xinjian'],
+  关联文档: ['link', 'linked', 'guanlian'],
+  'Linked Doc': ['link', 'linked', 'guanlian'],
+  // Content & media
+  表格: ['table', 'biaoge'],
+  Table: ['table', 'biaoge'],
+  链接: ['link', 'url', 'lianjie'],
+  Link: ['link', 'url', 'lianjie'],
+  附件: ['attachment', 'file', 'fujian'],
+  Attachment: ['attachment', 'file', 'fujian'],
+  公式: ['math', 'latex', 'formula', 'gongshi'],
+  Equation: ['math', 'latex', 'formula', 'gongshi'],
+  // Actions
+  删除: ['delete', 'remove', 'shanchu'],
+  Delete: ['delete', 'remove', 'shanchu'],
+}
+
+function withSearchAliases(item: MenuItemLike): MenuItemLike {
+  const aliases = item.name ? SEARCH_ALIASES[item.name] : undefined
+  if (!aliases?.length) return item
+  const existing = Array.isArray(item.searchAlias) ? item.searchAlias : []
+  return { ...item, searchAlias: Array.from(new Set([...existing, ...aliases])) }
 }
 
 function filterItems(items: MenuItemLike[]): MenuItemLike[] {
@@ -52,10 +94,10 @@ function filterItems(items: MenuItemLike[]): MenuItemLike[] {
   for (const item of items) {
     if (item.subMenu) {
       const subMenu = filterItems(item.subMenu)
-      if (subMenu.length) result.push({ ...item, subMenu })
+      if (subMenu.length) result.push(withSearchAliases({ ...item, subMenu }))
       continue
     }
-    if (item.name && KEEP_NAMES.has(item.name)) result.push(item)
+    if (item.name && KEEP_NAMES.has(item.name)) result.push(withSearchAliases(item))
   }
   return result
 }
