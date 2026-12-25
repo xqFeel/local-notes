@@ -37,6 +37,7 @@ export interface TreeNodeViewProps {
   onRenameCancel: () => void
   onStartRename: () => void
   onMoveRequest: () => void
+  onReveal?: () => void
   onCreateFolder: () => void
   onAddDoc: () => void
   onAddFlow: () => void
@@ -74,6 +75,7 @@ export const TreeNodeView = memo(function TreeNodeView({
   onRenameCancel,
   onStartRename,
   onMoveRequest,
+  onReveal,
   onCreateFolder,
   onAddDoc,
   onAddFlow,
@@ -216,6 +218,7 @@ export const TreeNodeView = memo(function TreeNodeView({
             canAddChildren={node.type === 'dir'}
             onStartRename={onStartRename}
             onMoveRequest={onMoveRequest}
+            onReveal={onReveal}
             onCreateFolder={onCreateFolder}
             onAddDoc={onAddDoc}
             onAddFlow={onAddFlow}
@@ -238,6 +241,7 @@ interface TreeNodeMenuProps {
   canAddChildren: boolean
   onStartRename: () => void
   onMoveRequest: () => void
+  onReveal?: () => void
   onCreateFolder: () => void
   onAddDoc: () => void
   onAddFlow: () => void
@@ -265,6 +269,7 @@ function TreeNodeMenu({
   canAddChildren,
   onStartRename,
   onMoveRequest,
+  onReveal,
   onCreateFolder,
   onAddDoc,
   onAddFlow,
@@ -324,6 +329,17 @@ function TreeNodeMenu({
                 新建流程
               </button>
             </>
+          ) : null}
+          {onReveal ? (
+            <button
+              type="button"
+              onClick={() => {
+                close()
+                onReveal()
+              }}
+            >
+              打开所在目录
+            </button>
           ) : null}
           <div className="tree-menu-divider" />
           <button

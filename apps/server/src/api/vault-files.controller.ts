@@ -13,7 +13,6 @@ import {
 } from '@nestjs/common'
 import { FileInterceptor } from '@nestjs/platform-express'
 import type { Response } from 'express'
-import { spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -29,7 +28,7 @@ import { dirname, extname, relative, resolve, sep } from 'node:path'
 import { ctx } from '../context'
 import { ApiError } from '../errors'
 import type { PathChange } from '../index/index.service'
-import { getNativeBridge } from '../native-bridge'
+import { revealTarget } from '../reveal'
 import { cleanupNoteAssets } from '../vault/assets'
 import {
   isInside,
@@ -349,30 +348,21 @@ export class VaultFilesController {
       throw error
     }
     if (!existsSync(target)) throw new ApiError(404, 'NOT_FOUND', `asset not found: ${rel}`)
-    const bridge = getNativeBridge()
-    if (bridge?.revealPath) {
-      try {
-        await bridge.revealPath(target)
-      } catch (error) {
-        throw new ApiError(500, 'REVEAL_FAILED', errorMessage(error))
-      }
-      return { opened: true }
-    }
     try {
-      let command: string
-      let args: string[]
-      if (process.platform === 'win32') {
-        command = 'explorer'
-        args = statSync(target).isFile() ? ['/select,', target] : [target]
-      } else if (process.platform === 'darwin') {
-        command = 'open'
-        args = statSync(target).isFile() ? ['-R', target] : [target]
-      } else {
-        command = 'xdg-open'
-        args = [statSync(target).isDirectory() ? target : dirname(target)]
-      }
-      const child = spawn(command, args, { detached: true, stdio: 'ignore' })
-      child.unref()
+      await revealTarget(target)
+    } catch (error) {
+      throw new ApiError(500, 'REVEAL_FAILED', errorMessage(error))
+    }
+    return { opened: true }
+  }
+
+  @Post('vault/reveal')
+  @HttpCode(200)
+  async revealVault() {
+    const target = ctx().config.vault
+    if (!existsSync(target)) throw new ApiError(404, 'NOT_FOUND', `vault not found: ${target}`)
+    try {
+      await revealTarget(target)
     } catch (error) {
       throw new ApiError(500, 'REVEAL_FAILED', errorMessage(error))
     }

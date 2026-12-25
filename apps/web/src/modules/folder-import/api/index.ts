@@ -46,6 +46,9 @@ export const linkedGroupsApi = {
 
   remove: (groupId: string): Promise<void> => api.del(groupPath(groupId, '')),
 
+  reveal: (groupId: string): Promise<{ opened: boolean }> =>
+    api.post(groupPath(groupId, '/reveal')),
+
   tree: (groupId: string, path?: string): Promise<LinkedTreeResponse> =>
     api.get(
       groupPath(groupId, path ? `/tree?path=${encodeURIComponent(path)}` : '/tree'),

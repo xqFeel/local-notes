@@ -29,6 +29,7 @@ export interface SidebarViewProps {
   onGoSettings: () => void
   onGoFlowTemplates: () => void
   onOpenFolder: () => void
+  onRevealWorkspace: () => void
   onCreateFolder: () => void
   onCreateFlow: () => void
   onCreateDoc: () => void
@@ -51,6 +52,7 @@ export function SidebarView({
   onGoSettings,
   onGoFlowTemplates,
   onOpenFolder,
+  onRevealWorkspace,
   onCreateFolder,
   onCreateFlow,
   onCreateDoc,
@@ -183,6 +185,16 @@ export function SidebarView({
                       >
                         <DocumentViewIcon />
                         新建文档
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close()
+                          onRevealWorkspace()
+                        }}
+                      >
+                        <FolderOpenIcon />
+                        打开所在目录
                       </button>
                       <div className="quick-menu-divider" />
                       <button

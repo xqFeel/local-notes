@@ -1,7 +1,5 @@
 import {
-  CheckIcon,
   ChevronDownIcon,
-  CopyIcon,
   DropdownMenu,
   FolderIcon,
   RefreshIcon,
@@ -20,12 +18,12 @@ export interface LinkedGroupViewProps {
   group: LinkedGroup
   tree: LinkedGroupTreeState
   open: boolean
-  copied: boolean
   dropActive: boolean
   active: boolean
   children?: ReactNode
   onToggle: () => void
   onCopyPath: () => void
+  onReveal: () => void
   onRefresh: () => void
   onEditPermission: () => void
   onRemove: () => void
@@ -42,12 +40,12 @@ export function LinkedGroupView({
   group,
   tree,
   open,
-  copied,
   dropActive,
   active,
   children,
   onToggle,
   onCopyPath,
+  onReveal,
   onRefresh,
   onEditPermission,
   onRemove,
@@ -125,16 +123,6 @@ export function LinkedGroupView({
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
         >
-          <Tooltip content={copied ? '已复制完整路径' : '复制完整路径'}>
-            <button
-              type="button"
-              className="linked-group-action"
-              aria-label={copied ? '已复制完整路径' : '复制完整路径'}
-              onClick={onCopyPath}
-            >
-              {copied ? <CheckIcon /> : <CopyIcon />}
-            </button>
-          </Tooltip>
           <Tooltip content={loading ? '正在刷新引用组' : '刷新引用组'}>
             <button
               type="button"
@@ -181,6 +169,25 @@ export function LinkedGroupView({
                     <div className="tree-menu-divider" />
                   </>
                 ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    close()
+                    onCopyPath()
+                  }}
+                >
+                  复制完整路径
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    close()
+                    onReveal()
+                  }}
+                >
+                  打开所在目录
+                </button>
+                <div className="tree-menu-divider" />
                 <button
                   type="button"
                   onClick={() => {

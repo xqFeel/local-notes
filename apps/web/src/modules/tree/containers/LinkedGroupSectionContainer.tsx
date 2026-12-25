@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from 'react'
 import type { DragEvent, ReactNode } from 'react'
 import { notice } from '@/modules/feedback'
 import {
@@ -7,7 +6,7 @@ import {
   useTreeDragStore,
   type TreeDragItem,
 } from '../store/treeDragStore'
-import { useLinkedGroupsStore } from '@/modules/folder-import'
+import { linkedGroupsApi, useLinkedGroupsStore } from '@/modules/folder-import'
 import type { LinkedGroup, LinkedGroupTreeState } from '@/modules/folder-import'
 import { LinkedGroupView } from '../components/LinkedGroupView'
 
@@ -45,8 +44,6 @@ export function LinkedGroupSectionContainer({
   onDropRoot,
   children,
 }: LinkedGroupSectionContainerProps) {
-  const [copied, setCopied] = useState(false)
-  const copyTimerRef = useRef<number | undefined>(undefined)
   const dropActive = useTreeDragStore(
     (state) => state.target === linkedRootDropTarget(group.id),
   )
@@ -55,23 +52,21 @@ export function LinkedGroupSectionContainer({
       item && item.groupId === group.id && parentPath(item.path) !== '',
     )
 
-  useEffect(
-    () => () => {
-      window.clearTimeout(copyTimerRef.current)
-    },
-    [],
-  )
-
   async function copyPath() {
     try {
       if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
       await navigator.clipboard.writeText(group.path)
-      setCopied(true)
       notice.success('已复制路径')
-      window.clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600)
     } catch {
       notice.error('复制路径失败')
+    }
+  }
+
+  async function reveal() {
+    try {
+      await linkedGroupsApi.reveal(group.id)
+    } catch (error) {
+      notice.error(error instanceof Error ? error.message : '打开所在目录失败')
     }
   }
 
@@ -118,11 +113,11 @@ export function LinkedGroupSectionContainer({
       group={group}
       tree={tree}
       open={open}
-      copied={copied}
       dropActive={dropActive}
       active={active}
       onToggle={onToggle}
       onCopyPath={() => void copyPath()}
+      onReveal={() => void reveal()}
       onRefresh={() => void refresh()}
       onEditPermission={onEditPermission}
       onRemove={onRemove}

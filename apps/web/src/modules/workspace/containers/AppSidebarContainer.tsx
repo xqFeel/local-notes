@@ -1,5 +1,6 @@
 import {
   APP_EVENT,
+  api,
   rememberRecentDoc,
   routePathFromParam,
 } from '@local-notes/shared'
@@ -59,6 +60,14 @@ export function AppSidebarContainer({ onCollapse }: AppSidebarContainerProps) {
     }
   }
 
+  async function revealWorkspace() {
+    try {
+      await api.post('/vault/reveal')
+    } catch (error) {
+      notice.error(error instanceof Error ? error.message : '打开所在目录失败')
+    }
+  }
+
   return (
     <>
       <SidebarView
@@ -68,6 +77,7 @@ export function AppSidebarContainer({ onCollapse }: AppSidebarContainerProps) {
         onGoSettings={() => navigate('/settings')}
         onGoFlowTemplates={() => navigate('/flow-templates')}
         onOpenFolder={() => void openFolderPicker()}
+        onRevealWorkspace={() => void revealWorkspace()}
         onCreateFolder={() => window.dispatchEvent(new CustomEvent(APP_EVENT.createFolder))}
         onCreateFlow={() => window.dispatchEvent(new CustomEvent(APP_EVENT.createFlow))}
         onCreateDoc={() => window.dispatchEvent(new CustomEvent(APP_EVENT.createDoc))}

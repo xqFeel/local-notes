@@ -459,6 +459,13 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
     }
   }
 
+  const revealInFolder = useCallback(() => {
+    if (isLinked) return
+    void api.post('/assets/reveal', { path: node.path }).catch((error) => {
+      notice.error(error instanceof Error ? error.message : '打开所在目录失败')
+    })
+  }, [isLinked, node.path])
+
   const prefetch = useCallback(() => {
     cancelPrefetch()
     if (node.type !== 'file' || flowNode || node.is_markdown === false) return
@@ -525,6 +532,7 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
       onRenameCancel={cancelRename}
       onStartRename={startRename}
       onMoveRequest={() => onMoveRequest(node, groupId)}
+      onReveal={isLinked ? undefined : revealInFolder}
       onCreateFolder={() => onCreateFolder(node, groupId)}
       onAddDoc={() => onAddDoc(node, groupId)}
       onAddFlow={() => onAddFlow(node, groupId)}

@@ -15,10 +15,11 @@ import {
 } from '@nestjs/common'
 import { FileInterceptor } from '@nestjs/platform-express'
 import type { Response } from 'express'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { ctx } from '../context'
 import { ApiError } from '../errors'
-import { bodyRecord, stringParam } from './helpers'
+import { revealTarget } from '../reveal'
+import { bodyRecord, errorMessage, stringParam } from './helpers'
 
 @Controller('api/linked-groups')
 export class LinkedGroupsController {
@@ -43,6 +44,27 @@ export class LinkedGroupsController {
   @HttpCode(204)
   remove(@Param('id') id: string) {
     ctx().linkedGroups.remove(id)
+  }
+
+  @Post(':id/reveal')
+  @HttpCode(200)
+  async reveal(@Param('id') id: string) {
+    const group = ctx().linkedGroups.get(id)
+    let isDirectory = false
+    try {
+      isDirectory = existsSync(group.path) && statSync(group.path).isDirectory()
+    } catch {
+      isDirectory = false
+    }
+    if (!isDirectory) {
+      throw new ApiError(404, 'GROUP_PATH_MISSING', `引用组路径不存在：${group.path}`)
+    }
+    try {
+      await revealTarget(group.path)
+    } catch (error) {
+      throw new ApiError(500, 'REVEAL_FAILED', errorMessage(error))
+    }
+    return { opened: true }
   }
 
   @Get(':id/tree')
