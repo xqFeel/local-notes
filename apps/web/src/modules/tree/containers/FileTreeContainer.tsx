@@ -24,11 +24,16 @@ import {
 } from '@/modules/folder-import'
 import { useEventsStore } from '@/modules/realtime'
 import { FileTreeView } from '../components/FileTreeView'
+import { TreeExpansionContext } from '../context/TreeExpansionContext'
 import { MoveDialog, type MoveDirectoryOption } from '../components/MoveDialog'
 import { PermissionDialog } from '../components/PermissionDialog'
 import { LinkedGroupSectionContainer } from './LinkedGroupSectionContainer'
 import { TreeNodeContainer } from './TreeNodeContainer'
 import type { TreeNode } from '../model/types'
+import {
+  getLastTreeRoute,
+  rememberLastTreeRoute,
+} from '../store/treeExpansionCache'
 import { ROOT_DROP_TARGET, useTreeDragStore, type TreeDragItem } from '../store/treeDragStore'
 import { useTreeStore } from '../store/treeStore'
 import { useTreeRouteStore } from '../store/treeRouteStore'
@@ -145,7 +150,15 @@ export function FileTreeContainer() {
   const [flowDialog, setFlowDialog] = useState<FlowDialogState | null>(null)
   const [moveNodeState, setMoveNodeState] = useState<MoveNodeState | null>(null)
   const [initialName, setInitialName] = useState('')
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => {
+    const initial = new Set<string>()
+    if (routeGroupId) initial.add(routeGroupId)
+    else if (!currentPath) {
+      const lastGroupId = getLastTreeRoute()?.groupId
+      if (lastGroupId) initial.add(lastGroupId)
+    }
+    return initial
+  })
   const [permissionState, setPermissionState] = useState<{
     group: LinkedGroup
     busy: boolean
@@ -168,7 +181,18 @@ export function FileTreeContainer() {
       routeGroupId,
       pathname: location.pathname,
     })
+    if (currentPath) rememberLastTreeRoute({ groupId: routeGroupId, path: currentPath })
   }, [currentPath, routeGroupId, location.pathname])
+
+  useEffect(() => {
+    if (!routeGroupId) return
+    setExpandedGroups((previous) => {
+      if (previous.has(routeGroupId)) return previous
+      const next = new Set(previous)
+      next.add(routeGroupId)
+      return next
+    })
+  }, [routeGroupId])
 
   useEffect(() => {
     if (fileChangeVersion === 0) return
@@ -472,7 +496,7 @@ export function FileTreeContainer() {
   }
 
   function toggleGroup(groupId: string) {
-    setCollapsedGroups((previous) => {
+    setExpandedGroups((previous) => {
       const next = new Set(previous)
       if (next.has(groupId)) next.delete(groupId)
       else next.add(groupId)
@@ -481,11 +505,15 @@ export function FileTreeContainer() {
   }
 
   const hasNodes = nodes.length > 0 || groups.length > 0
+  const placementChain = currentPath
+    ? { groupId: routeGroupId, path: currentPath }
+    : getLastTreeRoute()
 
   return (
     <>
-      <FileTreeView
-        error={error || groupsError}
+      <TreeExpansionContext.Provider value={placementChain}>
+        <FileTreeView
+          error={error || groupsError}
         loading={loading && !groupsLoaded}
         hasNodes={hasNodes}
         dragging={canDropRoot}
@@ -510,7 +538,7 @@ export function FileTreeContainer() {
             ))}
             {groups.map((group) => {
               const tree = trees[group.id]
-              const open = !collapsedGroups.has(group.id)
+              const open = expandedGroups.has(group.id)
               const groupTree = tree ?? {
                 nodes: [],
                 status: group.status ?? 'ok',
@@ -556,7 +584,8 @@ export function FileTreeContainer() {
             })}
           </>
         }
-      />
+        />
+      </TreeExpansionContext.Provider>
 
       <PromptDialog
         open={Boolean(dialog)}

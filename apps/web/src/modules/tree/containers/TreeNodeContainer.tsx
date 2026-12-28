@@ -10,7 +10,7 @@ import {
   normalizeEntryName,
 } from '@local-notes/shared'
 import type { CachedDocContent } from '@local-notes/shared'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent, KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { confirmAction, notice } from '@/modules/feedback'
@@ -35,6 +35,7 @@ import {
 } from '../store/treeDragStore'
 import type { TreeNode } from '../model/types'
 import { TreeNodeView } from '../components/TreeNodeView'
+import { TreeExpansionContext } from '../context/TreeExpansionContext'
 import { useTreeRouteStore } from '../store/treeRouteStore'
 
 export interface TreeNodeContainerProps {
@@ -128,6 +129,9 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
   const canManage = !isLinked || permission === 'full'
   const targetKey = dragItemKey(groupId, node.path)
   const selectionKey = treeSelectionKey(groupId, node.path)
+  const placementChain = useContext(TreeExpansionContext)
+  const activePath = useTreeRouteStore((state) => state.currentPath)
+  const activeGroupId = useTreeRouteStore((state) => state.routeGroupId)
   // One primitive subscription per row: 0 inactive, 1 selected, 2 partial, 3 active-unselected.
   const batchState = useTreeSelectionStore((state) => {
     if (!state.active) return 0
@@ -146,7 +150,13 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
     node.type === 'dir' ? state.target === targetKey : false,
   )
 
-  const [open, setOpen] = useState(node.type === 'dir' && node.path.split('/').length <= 1)
+  const [open, setOpen] = useState(() => {
+    if (node.type !== 'dir' || !placementChain) return false
+    if ((placementChain.groupId ?? undefined) !== (groupId ?? undefined)) return false
+    return (
+      placementChain.path === node.path || placementChain.path.startsWith(`${node.path}/`)
+    )
+  })
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
   const [busy, setBusy] = useState(false)
@@ -174,6 +184,14 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
 
   useEffect(() => () => clearExpandTimer(), [])
   useEffect(() => () => cancelPrefetch(), [cancelPrefetch])
+
+  useEffect(() => {
+    if (node.type !== 'dir' || !activePath) return
+    if ((activeGroupId ?? undefined) !== (groupId ?? undefined)) return
+    if (activePath === node.path || activePath.startsWith(`${node.path}/`)) {
+      setOpen(true)
+    }
+  }, [activePath, activeGroupId, groupId, node.path, node.type])
 
   useEffect(() => {
     if (!dropTarget) clearExpandTimer()
