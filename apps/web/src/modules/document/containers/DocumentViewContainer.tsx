@@ -162,6 +162,8 @@ export function DocumentViewContainer() {
   const saveRef = useRef<
     (force?: boolean, silent?: boolean, useContent?: boolean) => Promise<AutosaveOutcome>
   >(async () => 'skipped')
+  const flushActiveDocumentRef = useRef<() => Promise<AutosaveOutcome>>(async () => 'skipped')
+  const editorUnmountFlushRef = useRef<Promise<string> | null>(null)
   const autosaveRef = useRef<AutosaveController | null>(null)
   if (!autosaveRef.current) {
     autosaveRef.current = new AutosaveController({
@@ -185,6 +187,10 @@ export function DocumentViewContainer() {
   editingRef.current = editing
   const dirty = editing || content !== savedContent
   dirtyRef.current = dirty
+
+  function isDocumentDirtyNow(): boolean {
+    return editingRef.current || contentRef.current !== savedContentRef.current
+  }
 
   const metaTimerRef = useRef<number | undefined>(undefined)
   const attachmentsTimerRef = useRef<number | undefined>(undefined)
@@ -441,30 +447,33 @@ export function DocumentViewContainer() {
     targetPath = path,
     options: { forceNetwork?: boolean } = {},
   ) {
+    const token = ++loadTokenRef.current
     outlineLockIdRef.current = null
     const previousPath = loadedPathRef.current
     const scopeChanged =
       loadedIsLinkedRef.current !== isLinked || loadedGroupIdRef.current !== groupId
     if (previousPath && (previousPath !== targetPath || scopeChanged)) {
       autosaveRef.current?.pause()
-      if (dirtyRef.current && !conflictRef.current) {
-        // Flush the previous document in the background so the next document
-        // can render without waiting for its write to finish.
-        void saveRef
-          .current(false, true, true)
-          .then((outcome) => {
-            if (outcome === 'conflict') {
-              toast.error('上一篇文档存在保存冲突，修改未保存。')
-            } else if (outcome === 'error') {
-              toast.error('上一篇文档保存失败，修改可能未保存。')
-            }
-          })
-          .catch(() => toast.error('上一篇文档保存失败，修改可能未保存。'))
+      if (isDocumentDirtyNow() && !conflictRef.current) {
+        // Capture the latest export from the live editor before switching away.
+        // The editor's debounced export can still be pending right after typing.
+        try {
+          const outcome = await flushActiveDocument()
+          if (outcome === 'conflict') {
+            toast.error('上一篇文档存在保存冲突，修改未保存。')
+          } else if (outcome === 'error') {
+            toast.error('上一篇文档保存失败，修改可能未保存。')
+          }
+        } catch {
+          toast.error('上一篇文档保存失败，修改可能未保存。')
+        }
       }
       autosaveRef.current?.clear()
+      if (token !== loadTokenRef.current) return
     }
     if (!targetPath) {
       autosaveRef.current?.clear()
+      editorUnmountFlushRef.current = null
       loadedPathRef.current = ''
       loadedIsLinkedRef.current = false
       loadedGroupIdRef.current = undefined
@@ -491,7 +500,7 @@ export function DocumentViewContainer() {
       return
     }
 
-    const token = ++loadTokenRef.current
+    editorUnmountFlushRef.current = null
     perfMark('doc:load-start')
     updatePendingLine(lineParam)
     setLoading(true)
@@ -681,6 +690,11 @@ export function DocumentViewContainer() {
     if (!force && baseHash) {
       payload.base_hash = baseHash
     }
+    // The watcher may deliver our own write before this request resolves.
+    ignoreSelfSaveUntilRef.current = Math.max(
+      ignoreSelfSaveUntilRef.current,
+      Date.now() + 2000,
+    )
 
     const task = (async (): Promise<AutosaveOutcome> => {
       try {
@@ -783,6 +797,53 @@ export function DocumentViewContainer() {
   }
   saveRef.current = save
 
+  /**
+   * Export the live editor and persist the active document if it has pending
+   * changes. Used before switching documents/views or renaming the current file
+   * so edits made inside the editor's debounce window are not lost.
+   */
+  async function flushActiveDocument(): Promise<AutosaveOutcome> {
+    if (!loadedPathRef.current) return 'skipped'
+    if (readOnlyRef.current || conflictRef.current) return 'skipped'
+    if (!isDocumentDirtyNow()) return 'skipped'
+
+    const seqBeforeExport = editSeqRef.current
+    let contentToSave = contentRef.current
+    const pendingUnmountFlush = editorUnmountFlushRef.current
+    const previousView = viewRef.current
+    const previousEditor = editorRef.current
+    if (pendingUnmountFlush) {
+      editorUnmountFlushRef.current = null
+      try {
+        const exported = await pendingUnmountFlush
+        if (typeof exported === 'string') contentToSave = exported
+      } catch {
+        // Fall through to the best-known content.
+      }
+    } else if (previousView === 'document' && previousEditor) {
+      try {
+        const exported = await previousEditor.exportMarkdown()
+        if (typeof exported === 'string') contentToSave = exported
+      } catch {
+        // Keep the best-known content when a background export fails.
+      }
+    }
+    contentRef.current = contentToSave
+    const outcome = await saveRef.current(false, true, true)
+    if (outcome === 'saved') {
+      savedContentRef.current = contentToSave
+      if (editSeqRef.current === seqBeforeExport) {
+        editingRef.current = false
+        dirtyRef.current = false
+        setContentState(contentToSave)
+        setSavedContent(contentToSave)
+        setEditing(false)
+      }
+    }
+    return outcome
+  }
+  flushActiveDocumentRef.current = flushActiveDocument
+
   function reloadFromConflict() {
     conflictRef.current = false
     setConflict(false)
@@ -819,6 +880,18 @@ export function DocumentViewContainer() {
       editingRef.current = true
       setEditing(true)
     }
+  }
+
+  function onEditorFlushMarkdown(markdown: string) {
+    if (readOnlyRef.current || conflictRef.current || !loadedPathRef.current) return
+    contentRef.current = markdown
+    void saveRef.current(false, true, true).catch(() => {
+      toast.error('文档保存失败，修改可能未保存。')
+    })
+  }
+
+  function onEditorFlushStart(promise: Promise<string>) {
+    editorUnmountFlushRef.current = promise
   }
 
   async function revealAttachment(target: string) {
@@ -859,6 +932,11 @@ export function DocumentViewContainer() {
     setRenameOpen(false)
 
     try {
+      const flushed = await flushActiveDocument()
+      if (flushed === 'conflict' || flushed === 'error') {
+        toast.error('当前文档保存失败，已取消重命名。')
+        return
+      }
       if (isLinked && groupId) {
         await linkedGroupsApi.renameFile(groupId, path, target)
         await useLinkedGroupsStore.getState().refreshGroup(groupId)
@@ -887,19 +965,37 @@ export function DocumentViewContainer() {
       if (isLinked && groupId) {
         await linkedGroupsApi.deleteFile(groupId, path)
         await useLinkedGroupsStore.getState().refreshGroup(groupId)
-        navigate('/doc')
       } else {
         await api.del(`/files?path=${encodeURIComponent(path)}`)
         await useTreeStore.getState().refresh()
-        navigate('/doc')
       }
+      autosaveRef.current?.clear()
+      loadedPathRef.current = ''
+      dirtyRef.current = false
+      editingRef.current = false
+      navigate('/doc')
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除失败')
     }
   }
 
-  function changeView(next: ViewMode) {
+  async function changeView(next: ViewMode) {
     if (isLinked && next === 'graph') return
+    if (
+      viewRef.current === 'document' &&
+      next !== 'document' &&
+      editorRef.current &&
+      !readOnlyRef.current
+    ) {
+      try {
+        const exported = await editorRef.current.exportMarkdown()
+        if (typeof exported === 'string' && exported !== contentRef.current) {
+          updateContent(exported)
+        }
+      } catch {
+        // Keep the current source content if export fails; the editor stays as fallback.
+      }
+    }
     viewRef.current = next
     setView(next)
     setEditorReadyKey('')
@@ -1055,7 +1151,7 @@ export function DocumentViewContainer() {
       }
     }
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!dirtyRef.current) return
+      if (!isDocumentDirtyNow()) return
       event.preventDefault()
       event.returnValue = ''
     }
@@ -1084,6 +1180,13 @@ export function DocumentViewContainer() {
 
   useEffect(
     () => () => {
+      if (
+        viewRef.current !== 'document' &&
+        (editingRef.current || contentRef.current !== savedContentRef.current) &&
+        !conflictRef.current
+      ) {
+        void flushActiveDocumentRef.current().catch(() => undefined)
+      }
       autosaveRef.current?.dispose()
       window.clearTimeout(metaTimerRef.current)
       window.clearTimeout(attachmentsTimerRef.current)
@@ -1131,6 +1234,8 @@ export function DocumentViewContainer() {
           onEdit={onEditorEdit}
           onChange={onEditorChange}
           onUpdateMarkdown={onBlockSuiteUpdate}
+          onFlushMarkdown={onEditorFlushMarkdown}
+          onFlushStart={onEditorFlushStart}
         />
       </Suspense>
     )

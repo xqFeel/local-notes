@@ -237,13 +237,24 @@ class LocalAddBlockWidget extends WidgetComponent<RootBlockModel> {
   private _endButton: HTMLButtonElement | null = null
   private _hovered: HoveredBlock | null = null
   private _endRaf = 0
+  private _pointerRaf = 0
+  private _pendingPointer: { x: number; y: number } | null = null
 
   private get _isActiveViewport(): boolean {
     const viewport = this.closest('.affine-page-viewport')
     return !viewport || viewport.getAttribute('aria-hidden') !== 'true'
   }
 
+  private _cancelPointerWork() {
+    this._pendingPointer = null
+    if (this._pointerRaf) {
+      cancelAnimationFrame(this._pointerRaf)
+      this._pointerRaf = 0
+    }
+  }
+
   private readonly _hideHover = () => {
+    this._cancelPointerWork()
     if (!this._hovered) return
     this._hovered = null
     if (this._insertButton) this._insertButton.style.display = 'none'
@@ -405,19 +416,13 @@ class LocalAddBlockWidget extends WidgetComponent<RootBlockModel> {
     return null
   }
 
-  private readonly _onPointerMove = (event: PointerEvent) => {
-    const path = event.composedPath()
-    if (this._insertButton && path.includes(this._insertButton)) return
-    if (this._endButton && path.includes(this._endButton)) {
-      this._hideHover()
-      return
-    }
+  private _processPointerMove(x: number, y: number) {
     if (this.store.readonly || !this._isActiveViewport) {
       this._hideHover()
       return
     }
 
-    const resolved = this._resolveBlockAtPoint(event.clientX, event.clientY)
+    const resolved = this._resolveBlockAtPoint(x, y)
     if (!resolved) {
       const hovered = this._hovered
       if (hovered) {
@@ -427,10 +432,10 @@ class LocalAddBlockWidget extends WidgetComponent<RootBlockModel> {
         }
         const rect = blockRowRect(hovered.element)
         const inSafeZone =
-          event.clientX >= rect.left - GUTTER_REACH &&
-          event.clientX <= rect.right + 8 &&
-          event.clientY >= rect.top - 22 &&
-          event.clientY <= rect.bottom + 22
+          x >= rect.left - GUTTER_REACH &&
+          x <= rect.right + 8 &&
+          y >= rect.top - 22 &&
+          y <= rect.bottom + 22
         if (inSafeZone) return
       }
       this._hideHover()
@@ -439,8 +444,36 @@ class LocalAddBlockWidget extends WidgetComponent<RootBlockModel> {
 
     const rect = blockRowRect(resolved.element)
     const direction: InsertDirection =
-      event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+      y < rect.top + rect.height / 2 ? 'before' : 'after'
     this._showHover(resolved.element, resolved.model, resolved.kind, direction)
+  }
+
+  private readonly _onPointerMove = (event: PointerEvent) => {
+    const path = event.composedPath()
+    if (this._insertButton && path.includes(this._insertButton)) {
+      this._cancelPointerWork()
+      return
+    }
+    if (this._endButton && path.includes(this._endButton)) {
+      this._hideHover()
+      return
+    }
+    if (event.buttons !== 0) {
+      this._hideHover()
+      return
+    }
+    if (this.store.readonly || !this._isActiveViewport) {
+      this._hideHover()
+      return
+    }
+    this._pendingPointer = { x: event.clientX, y: event.clientY }
+    if (this._pointerRaf) return
+    this._pointerRaf = requestAnimationFrame(() => {
+      this._pointerRaf = 0
+      const point = this._pendingPointer
+      this._pendingPointer = null
+      if (point) this._processPointerMove(point.x, point.y)
+    })
   }
 
   private readonly _onPointerLeave = () => {
@@ -505,6 +538,7 @@ class LocalAddBlockWidget extends WidgetComponent<RootBlockModel> {
   }
 
   private readonly _onKeyDown = (event: KeyboardEvent) => {
+    this._hideHover()
     if (event.defaultPrevented || event.isComposing) return
     if (this.store.readonly || !this._isActiveViewport) return
 
@@ -571,14 +605,29 @@ class LocalAddBlockWidget extends WidgetComponent<RootBlockModel> {
     }
     this._disposables.addFromEvent(this.host, 'pointermove', this._onPointerMove)
     this._disposables.addFromEvent(this.host, 'pointerleave', this._onPointerLeave)
+    this._disposables.addFromEvent(this.host, 'pointerdown', this._hideHover)
+    this._disposables.addFromEvent(this.host, 'beforeinput', this._hideHover, true)
     this._disposables.addFromEvent(this.host, 'keydown', this._onKeyDown, true)
     this._disposables.addFromEvent(window, 'scroll', this._hideHover, true)
     this._disposables.addFromEvent(window, 'resize', this._scheduleEndUpdate)
-    const subscription = this.store.slots.blockUpdated.subscribe(() => {
-      if (this._hovered && !this.store.getModelById(this._hovered.blockId)) {
-        this._hideHover()
+    const subscription = this.store.slots.blockUpdated.subscribe((event) => {
+      if (event.type === 'delete') {
+        if (
+          this._hovered &&
+          (this._hovered.blockId === event.id ||
+            !this.store.getModelById(this._hovered.blockId))
+        ) {
+          this._hideHover()
+        }
+        this._scheduleEndUpdate()
+        return
       }
-      this._scheduleEndUpdate()
+      if (event.type === 'add') {
+        this._scheduleEndUpdate()
+        return
+      }
+      const note = this.store.getBlocksByFlavour('affine:note').at(-1)?.model
+      if (event.id === note?.children.at(-1)?.id) this._scheduleEndUpdate()
     })
     this._disposables.add({ dispose: () => subscription.unsubscribe() })
     if (typeof ResizeObserver !== 'undefined') {
@@ -601,6 +650,7 @@ class LocalAddBlockWidget extends WidgetComponent<RootBlockModel> {
       cancelAnimationFrame(this._endRaf)
       this._endRaf = 0
     }
+    this._cancelPointerWork()
     super.disconnectedCallback()
   }
 

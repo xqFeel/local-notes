@@ -128,6 +128,19 @@ function sweepSessionCache(now = Date.now()): void {
   }
 }
 
+/**
+ * Cached sessions keep their BlockSuite editor hosts connected inside this
+ * component's DOM stack. If the container unmounts, those hosts are detached;
+ * reattaching them later would remount the same std and duplicate BlockSuite's
+ * clipboard/lifecycle watchers. Dispose them together with the container.
+ */
+function clearSessionCache(): void {
+  for (const [key, entry] of sessionCache) {
+    sessionCache.delete(key)
+    disposeCachedEntry(entry)
+  }
+}
+
 function markdownFingerprint(markdown: string): string {
   let hash = 2166136261
   for (let index = 0; index < markdown.length; index += 1) {
@@ -318,6 +331,8 @@ export interface BlockSuiteEditorContainerProps {
   onChange?: () => void
   onReady?: () => void
   onError?: (message: string) => void
+  onFlushMarkdown?: (markdown: string) => void
+  onFlushStart?: (promise: Promise<string>) => void
 }
 
 /** Container that mounts the imperative BlockSuite document session inside React. */
@@ -338,6 +353,8 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       onChange,
       onReady,
       onError,
+      onFlushMarkdown,
+      onFlushStart,
     },
     ref,
   ) {
@@ -355,6 +372,8 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       onChange,
       onReady,
       onError,
+      onFlushMarkdown,
+      onFlushStart,
     })
     propsRef.current = {
       markdown,
@@ -370,6 +389,8 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       onChange,
       onReady,
       onError,
+      onFlushMarkdown,
+      onFlushStart,
     }
 
     const hostRef = useRef<HTMLDivElement>(null)
@@ -1067,14 +1088,6 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       exportedMarkdownRef.current = meta.markdown
       exportInFlightRef.current = null
 
-      const subscription = next.store.slots.blockUpdated.subscribe(() => {
-        if (!propsRef.current.readOnly) {
-          docVersionRef.current += 1
-          scheduleExport()
-        }
-      })
-      disposablesRef.current.push({ dispose: () => subscription.unsubscribe() })
-
       // Y.Doc update is the lowest-level change signal: one event per
       // transaction, covering every block/meta mutation.
       const handleYUpdate = () => {
@@ -1266,7 +1279,11 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       }
       meta.key = sessionCacheKey(meta)
       const needsReferences = nextMarkdown.toLowerCase().includes('.md')
-      const cached = takeCachedSession(meta.key)
+      let cached = takeCachedSession(meta.key)
+      if (cached && !cached.session.host.isConnected) {
+        disposeCachedEntry(cached)
+        cached = null
+      }
       if (cached) {
         userEditedRef.current = false
         setEmptyGuideHidden(false)
@@ -1421,7 +1438,31 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       return () => {
         mountedRef.current = false
         buildTokenRef.current += 1
-        detachSession(true)
+        clearSessionCache()
+        const active = sessionRef.current
+        if (
+          active &&
+          userEditedRef.current &&
+          !propsRef.current.readOnly &&
+          propsRef.current.onFlushMarkdown
+        ) {
+          // Keep the session alive until the pending edits are exported so a
+          // route change inside the editor's debounce window cannot lose them.
+          const pending = exportCurrent()
+          propsRef.current.onFlushStart?.(pending)
+          void pending
+            .then((markdown) => {
+              if (typeof markdown === 'string') {
+                propsRef.current.onFlushMarkdown?.(markdown)
+              }
+            })
+            .catch(() => undefined)
+            .finally(() => detachSession(false))
+        } else {
+          // The host DOM is being removed; keeping this session cached would
+          // reconnect it later and remount BlockSuite lifecycle watchers.
+          detachSession(false)
+        }
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
@@ -1453,12 +1494,28 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
     useEffect(() => {
       const host = hostRef.current
       if (!host) return
+      let pointerDown: { x: number; y: number } | null = null
+      const handleBlankPointerDown = (event: PointerEvent) => {
+        pointerDown = { x: event.clientX, y: event.clientY }
+      }
       const handleBlankAreaClick = (event: MouseEvent) => {
+        const down = pointerDown
+        pointerDown = null
+        if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) {
+          return
+        }
         if (event.defaultPrevented || propsRef.current.readOnly) return
         const session = sessionRef.current
         if (!session) return
         const target = event.target instanceof Element ? event.target : null
         if (!target || !host.contains(target)) return
+        const hostRect = host.getBoundingClientRect()
+        if (
+          event.clientX >= hostRect.left + host.clientWidth ||
+          event.clientY >= hostRect.top + host.clientHeight
+        ) {
+          return
+        }
         if (
           target.closest(
             '[data-block-id], affine-page-root, .affine-page-root-block-container, button, input, textarea, select, a, [contenteditable="true"], [role="dialog"], [role="listbox"]',
@@ -1478,8 +1535,12 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         event.stopPropagation()
         appendEmptyParagraph(session.std)
       }
+      host.addEventListener('pointerdown', handleBlankPointerDown, true)
       host.addEventListener('click', handleBlankAreaClick)
-      return () => host.removeEventListener('click', handleBlankAreaClick)
+      return () => {
+        host.removeEventListener('pointerdown', handleBlankPointerDown, true)
+        host.removeEventListener('click', handleBlankAreaClick)
+      }
     }, [])
 
     useEffect(() => {
