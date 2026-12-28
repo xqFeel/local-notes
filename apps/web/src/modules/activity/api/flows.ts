@@ -5,6 +5,8 @@ export interface FlowDocument extends FlowSnapshot {
   kind: string
   schemaVersion: number
   updatedAt?: string
+  dimension?: '2d' | '3d'
+  grid?: { unit?: number; max?: [number, number, number] }
 }
 
 export interface FlowFileResponse {

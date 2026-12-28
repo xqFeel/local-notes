@@ -12,27 +12,29 @@
     "lint": "eslint src"
   },
   "dependencies": {
+    "@blocksuite/affine-inline-reference": "0.22.4",
+    "@blocksuite/std": "0.22.4",
     "@local-notes/editor": "workspace:*",
     "@local-notes/shared": "workspace:*",
     "@local-notes/ui": "workspace:*",
+    "@toeverything/theme": "^1.1.23",
     "@xyflow/react": "^12.12.1",
+    "clsx": "^2.1.1",
     "force-graph": "^1.49.0",
+    "katex": "^0.16.47",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.30.6",
-    "zustand": "^5.0.0",
-    "@blocksuite/affine-inline-reference": "0.22.4",
-    "@blocksuite/std": "0.22.4",
-    "@toeverything/theme": "^1.1.23",
-    "clsx": "^2.1.1",
-    "katex": "^0.16.47"
+    "three": "^0.188.0",
+    "zustand": "^5.0.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
-    "@vitejs/plugin-react": "^4.3.4",
-    "vite": "^6.0.0",
+    "@types/three": "^0.188.0",
     "@vanilla-extract/css": "^1.21.3",
-    "@vanilla-extract/vite-plugin": "^5.2.6"
+    "@vanilla-extract/vite-plugin": "^5.2.6",
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.0.0"
   }
 }

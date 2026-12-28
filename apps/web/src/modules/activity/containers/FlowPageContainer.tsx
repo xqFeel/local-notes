@@ -13,6 +13,7 @@ import {
   MoreIcon,
   PromptDialog,
   StatusDot,
+  Tooltip,
   type StatusTone,
 } from '@local-notes/ui'
 import { useEffect, useRef, useState } from 'react'
@@ -26,6 +27,12 @@ import {
   type LinkedPermission,
 } from '@/modules/folder-import'
 import { GlossaryPanelContainer } from '@/modules/glossary'
+import {
+  DEFAULT_FLOW3D_GRID,
+  Flow3DCanvasContainer,
+  buildFlow3DDocument,
+  useFlow3DStore,
+} from '@/modules/flow-3d'
 import { ActivityView } from '../components/ActivityView'
 import {
   deleteFlowFile,
@@ -51,8 +58,12 @@ function notifyTreeRefresh() {
 
 type ActivitySnapshot = ReturnType<typeof useActivityStore.getState>
 
-function snapshotDocument(state: ActivitySnapshot = useActivityStore.getState()): FlowDocument {
+function snapshotDocument(
+  state: ActivitySnapshot = useActivityStore.getState(),
+  base?: Record<string, unknown> | null,
+): FlowDocument {
   return {
+    ...(base ?? {}),
     kind: FLOW_KIND,
     schemaVersion: FLOW_SCHEMA_VERSION,
     updatedAt: new Date().toISOString(),
@@ -84,6 +95,9 @@ export function FlowPageContainer() {
 
   const [loading, setLoading] = useState(true)
   const [loaded, setLoaded] = useState(false)
+  const [dimension, setDimension] = useState<'2d' | '3d'>('2d')
+  const [loadVersion, setLoadVersion] = useState(0)
+  const [switchingDimension, setSwitchingDimension] = useState(false)
   const [sourceOpen, setSourceOpen] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -99,6 +113,7 @@ export function FlowPageContainer() {
   const canManageFilesRef = useRef(canManageFiles)
   const loadedRef = useRef(false)
   const activeSessionRef = useRef<FlowSaveSession | null>(null)
+  const loadedFlowRef = useRef<Record<string, unknown> | null>(null)
 
   readOnlyRef.current = readOnly
   canManageFilesRef.current = canManageFiles
@@ -111,6 +126,7 @@ export function FlowPageContainer() {
     ) {
       loadedReadOnlyRef.current = readOnly
       activeSessionRef.current?.setReadOnly(readOnly)
+      useFlow3DStore.getState().setReadOnly(readOnly)
     }
   }, [readOnly, isLinked, groupId])
 
@@ -133,6 +149,7 @@ export function FlowPageContainer() {
     loadedGroupIdRef.current = undefined
     loadedReadOnlyRef.current = false
     activeSessionRef.current = null
+    loadedFlowRef.current = null
 
     async function load() {
       if (!path) {
@@ -163,12 +180,20 @@ export function FlowPageContainer() {
         loadedIsLinkedRef.current = isLinked
         loadedGroupIdRef.current = groupId
         loadedReadOnlyRef.current = readOnlyRef.current
-        const repaired = useActivityStore.getState().hydrate({
-          frames: flow.frames,
-          nodes: flow.nodes,
-          edges: flow.edges,
-          sequence: flow.sequence ?? 0,
-        })
+        loadedFlowRef.current = flow as unknown as Record<string, unknown>
+        const is3d = flow.dimension === '3d'
+        setDimension(is3d ? '3d' : '2d')
+        const repaired = is3d
+          ? useFlow3DStore.getState().hydrate(flow as unknown as Record<string, unknown>).repaired
+          : useActivityStore.getState().hydrate({
+              frames: flow.frames,
+              nodes: flow.nodes,
+              edges: flow.edges,
+              sequence: flow.sequence ?? 0,
+            })
+        if (is3d) {
+          useFlow3DStore.getState().setReadOnly(loadedReadOnlyRef.current)
+        }
         loadedRef.current = true
         setLoading(false)
         setLoaded(true)
@@ -190,14 +215,31 @@ export function FlowPageContainer() {
         })
         session = nextSession
         activeSessionRef.current = nextSession
-        unsubscribe = useActivityStore.subscribe((state, previous) => {
-          if (disposed || !loadedRef.current) return
-          if (state.version === previous.version) return
-          if (loadedReadOnlyRef.current) return
-          nextSession.markDirty(snapshotDocument(state))
-        })
+        unsubscribe = is3d
+          ? useFlow3DStore.subscribe((state, previous) => {
+              if (disposed || !loadedRef.current) return
+              if (state.version === previous.version) return
+              if (loadedReadOnlyRef.current) return
+              nextSession.markDirty(
+                buildFlow3DDocument(state, loadedFlowRef.current ?? undefined, '3d'),
+              )
+            })
+          : useActivityStore.subscribe((state, previous) => {
+              if (disposed || !loadedRef.current) return
+              if (state.version === previous.version) return
+              if (loadedReadOnlyRef.current) return
+              nextSession.markDirty(snapshotDocument(state, loadedFlowRef.current))
+            })
         if (repaired && !loadedReadOnlyRef.current) {
-          nextSession.markDirty(snapshotDocument(useActivityStore.getState()))
+          nextSession.markDirty(
+            is3d
+              ? buildFlow3DDocument(
+                  useFlow3DStore.getState(),
+                  loadedFlowRef.current ?? undefined,
+                  '3d',
+                )
+              : snapshotDocument(useActivityStore.getState(), loadedFlowRef.current),
+          )
         }
       } catch (err) {
         if (disposed || activeToken !== loadToken) return
@@ -226,7 +268,7 @@ export function FlowPageContainer() {
       }
       activeToken = Symbol()
     }
-  }, [path, groupId, isLinked])
+  }, [path, groupId, isLinked, loadVersion])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -354,12 +396,109 @@ export function FlowPageContainer() {
     if (!ok) notice.error('覆盖失败，请检查文件权限或稍后重试')
   }
 
-  const canUndo = useActivityStore((state) => state.past.length > 0)
-  const canRedo = useActivityStore((state) => state.future.length > 0)
-  const undo = useActivityStore((state) => state.undo)
-  const redo = useActivityStore((state) => state.redo)
+  async function switchDimension(next: '2d' | '3d') {
+    if (next === dimension || switchingDimension) return
+    const base = loadedFlowRef.current
+    const defaultGrid = {
+      unit: DEFAULT_FLOW3D_GRID.unit,
+      max: [...DEFAULT_FLOW3D_GRID.max] as [number, number, number],
+    }
+
+    if (readOnly) {
+      if (next === '3d') {
+        const nextDoc = {
+          ...(base ?? {}),
+          ...snapshotDocument(useActivityStore.getState()),
+          dimension: '3d',
+          grid:
+            base?.grid && typeof base.grid === 'object' && !Array.isArray(base.grid)
+              ? base.grid
+              : defaultGrid,
+        } as unknown as Record<string, unknown>
+        useFlow3DStore.getState().hydrate(nextDoc)
+        useFlow3DStore.getState().setReadOnly(true)
+        loadedFlowRef.current = nextDoc
+        setDimension('3d')
+      } else {
+        const nextDoc = buildFlow3DDocument(
+          useFlow3DStore.getState(),
+          base ?? undefined,
+          '2d',
+        ) as unknown as Record<string, unknown>
+        useActivityStore.getState().hydrate({
+          frames: nextDoc.frames as never,
+          nodes: nextDoc.nodes as never,
+          edges: nextDoc.edges as never,
+          sequence: Number(nextDoc.sequence ?? 0),
+        })
+        loadedFlowRef.current = nextDoc
+        setDimension('2d')
+      }
+      return
+    }
+
+    const session = activeSessionRef.current
+    if (!session) return
+    setSwitchingDimension(true)
+    try {
+      let nextDoc: FlowDocument
+      if (next === '3d') {
+        const merged = {
+          ...(base ?? {}),
+          ...snapshotDocument(useActivityStore.getState()),
+          dimension: '3d',
+          grid:
+            base?.grid && typeof base.grid === 'object' && !Array.isArray(base.grid)
+              ? base.grid
+              : defaultGrid,
+        } as unknown as Record<string, unknown>
+        useFlow3DStore.getState().hydrate(merged)
+        nextDoc = buildFlow3DDocument(
+          useFlow3DStore.getState(),
+          base ?? undefined,
+          '3d',
+        ) as unknown as FlowDocument
+      } else {
+        nextDoc = buildFlow3DDocument(
+          useFlow3DStore.getState(),
+          base ?? undefined,
+          '2d',
+        ) as unknown as FlowDocument
+      }
+      session.markDirty(nextDoc)
+      const saved = await session.flushAll()
+      if (!saved) {
+        notice.error('当前修改尚未保存，暂时无法切换 2D / 3D 视图')
+        setSwitchingDimension(false)
+        return
+      }
+      setSwitchingDimension(false)
+      setLoadVersion((value) => value + 1)
+    } catch (error) {
+      notice.error(error instanceof Error ? error.message : '切换视图失败')
+      setSwitchingDimension(false)
+    }
+  }
+
+  const canUndo2D = useActivityStore((state) => state.past.length > 0)
+  const canRedo2D = useActivityStore((state) => state.future.length > 0)
+  const undo2D = useActivityStore((state) => state.undo)
+  const redo2D = useActivityStore((state) => state.redo)
+  const canUndo3D = useFlow3DStore((state) => state.past.length > 0)
+  const canRedo3D = useFlow3DStore((state) => state.future.length > 0)
+  const undo3D = useFlow3DStore((state) => state.undo)
+  const redo3D = useFlow3DStore((state) => state.redo)
+  const is3DView = dimension === '3d'
+  const canUndo = is3DView ? canUndo3D : canUndo2D
+  const canRedo = is3DView ? canRedo3D : canRedo2D
+  const undo = is3DView ? undo3D : undo2D
+  const redo = is3DView ? redo3D : redo2D
 
   const viewportKey = isLinked && groupId ? `linked:${groupId}:${path}` : `local:${path}`
+  const flow3DViewportKey =
+    isLinked && groupId
+      ? `local-notes:flow3d-viewport:v1:linked:${groupId}:${path}`
+      : `local-notes:flow3d-viewport:v1:vault:${path}`
   const title = flowDisplayName(path.split('/').pop() ?? '') || '流程'
   let tone: StatusTone = 'success'
   let statusLabel = hasSaved ? '已保存' : '未修改'
@@ -388,6 +527,41 @@ export function FlowPageContainer() {
               <path d="M4.5 6.5v3.2c0 1 .8 1.8 1.8 1.8h2.7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
             </svg>
           </span>
+          <div className="flow-dimension-switch" role="group" aria-label="流程图视图切换">
+            <Tooltip content="2D 视图">
+              <button
+                type="button"
+                className={dimension === '2d' ? 'active' : undefined}
+                aria-label="切换 2D 视图"
+                aria-pressed={dimension === '2d'}
+                disabled={loading || switchingDimension}
+                onClick={() => void switchDimension('2d')}
+              >
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2" y="2.5" width="5" height="4" rx="1" stroke="currentColor" strokeWidth="1.25" />
+                  <rect x="9" y="9.5" width="5" height="4" rx="1" stroke="currentColor" strokeWidth="1.25" />
+                  <path d="M4.5 6.5v3.2c0 1 .8 1.8 1.8 1.8h2.7" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+                </svg>
+                <span>2D</span>
+              </button>
+            </Tooltip>
+            <Tooltip content="3D 视图">
+              <button
+                type="button"
+                className={dimension === '3d' ? 'active' : undefined}
+                aria-label="切换 3D 视图"
+                aria-pressed={dimension === '3d'}
+                disabled={loading || switchingDimension}
+                onClick={() => void switchDimension('3d')}
+              >
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M8 1.8 13.4 4.9v6.2L8 14.2 2.6 11.1V4.9z" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
+                  <path d="m2.8 5 5.2 3 5.2-3M8 8v6" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
+                </svg>
+                <span>3D</span>
+              </button>
+            </Tooltip>
+          </div>
           <span className="doc-title" title={title}>
             {title}
           </span>
@@ -512,19 +686,27 @@ export function FlowPageContainer() {
       ) : (
         <div className="doc-body">
           <div className="doc-main doc-activity-main">
-            <ActivityView
-              sourceOpen={sourceOpen}
-              onToggleSource={() => setSourceOpen((value) => !value)}
-              canvas={
-                <ActivityCanvasContainer
-                  key={viewportKey}
-                  ref={canvasRef}
-                  readOnly={readOnly}
-                  viewportKey={viewportKey}
-                />
-              }
-              glossary={<GlossaryPanelContainer />}
-            />
+            {is3DView ? (
+              <Flow3DCanvasContainer
+                key={flow3DViewportKey}
+                readOnly={readOnly}
+                viewportKey={flow3DViewportKey}
+              />
+            ) : (
+              <ActivityView
+                sourceOpen={sourceOpen}
+                onToggleSource={() => setSourceOpen((value) => !value)}
+                canvas={
+                  <ActivityCanvasContainer
+                    key={viewportKey}
+                    ref={canvasRef}
+                    readOnly={readOnly}
+                    viewportKey={viewportKey}
+                  />
+                }
+                glossary={<GlossaryPanelContainer />}
+              />
+            )}
           </div>
         </div>
       )}

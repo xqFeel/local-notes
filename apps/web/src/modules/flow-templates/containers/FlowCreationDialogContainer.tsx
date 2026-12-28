@@ -3,6 +3,7 @@ import { Button, Input, Modal } from '@local-notes/ui'
 import { useEffect, useId, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { linkedGroupsApi } from '@/modules/folder-import'
+import { DEFAULT_FLOW3D_GRID } from '@/modules/flow-3d'
 import { TemplatePicker } from '../components/TemplatePicker'
 import { EMPTY_TEMPLATE_ID } from '../model/types'
 import { useTemplateStore } from '../store/templateStore'
@@ -32,6 +33,7 @@ export function FlowCreationDialogContainer({
   const loadTemplates = useTemplateStore((state) => state.load)
 
   const [name, setName] = useState('未命名流程')
+  const [dimension, setDimension] = useState<'2d' | '3d'>('2d')
   const [selectedId, setSelectedId] = useState(EMPTY_TEMPLATE_ID)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
@@ -39,6 +41,7 @@ export function FlowCreationDialogContainer({
   useEffect(() => {
     if (!open) return
     setName('未命名流程')
+    setDimension('2d')
     setSelectedId(EMPTY_TEMPLATE_ID)
     setFormError('')
     setBusy(false)
@@ -52,21 +55,37 @@ export function FlowCreationDialogContainer({
       setFormError(normalized.error)
       return
     }
+    const is3d = dimension === '3d'
     const template =
-      selectedId === EMPTY_TEMPLATE_ID
+      is3d || selectedId === EMPTY_TEMPLATE_ID
         ? undefined
         : templates.find((item) => item.id === selectedId)
     const path = baseDir ? `${baseDir}/${normalized.name}` : normalized.name
     const now = new Date().toISOString()
-    const flow = {
-      kind: 'local-notes.flow',
-      schemaVersion: 1,
-      updatedAt: now,
-      sequence: template?.sequence ?? 0,
-      frames: template ? structuredClone(template.frames) : [],
-      nodes: template ? structuredClone(template.nodes) : [],
-      edges: template ? structuredClone(template.edges) : [],
-    }
+    const flow = is3d
+      ? {
+          kind: 'local-notes.flow',
+          schemaVersion: 1,
+          updatedAt: now,
+          sequence: 0,
+          dimension: '3d',
+          grid: {
+            unit: DEFAULT_FLOW3D_GRID.unit,
+            max: [...DEFAULT_FLOW3D_GRID.max],
+          },
+          frames: [],
+          nodes: [],
+          edges: [],
+        }
+      : {
+          kind: 'local-notes.flow',
+          schemaVersion: 1,
+          updatedAt: now,
+          sequence: template?.sequence ?? 0,
+          frames: template ? structuredClone(template.frames) : [],
+          nodes: template ? structuredClone(template.nodes) : [],
+          edges: template ? structuredClone(template.edges) : [],
+        }
     setBusy(true)
     setFormError('')
     try {
@@ -105,6 +124,25 @@ export function FlowCreationDialogContainer({
         </button>
       </div>
 
+      <div className="flow-create-dimension" role="group" aria-label="流程维度">
+        <button
+          type="button"
+          className={dimension === '2d' ? 'active' : undefined}
+          aria-pressed={dimension === '2d'}
+          onClick={() => setDimension('2d')}
+        >
+          2D 流程
+        </button>
+        <button
+          type="button"
+          className={dimension === '3d' ? 'active' : undefined}
+          aria-pressed={dimension === '3d'}
+          onClick={() => setDimension('3d')}
+        >
+          3D 流程
+        </button>
+      </div>
+
       <div className="flow-create-fields">
         <label className="flow-create-field">
           <span>流程名称</span>
@@ -126,14 +164,20 @@ export function FlowCreationDialogContainer({
         </div>
       </div>
 
-      <div className="flow-create-label">选择起始模板</div>
-      <TemplatePicker
-        templates={templates}
-        selectedId={selectedId}
-        loading={loading}
-        error={error}
-        onSelect={setSelectedId}
-      />
+      {dimension === '3d' ? (
+        <p className="flow-create-3d-hint">3D 流程将从空场景开始，不使用 2D 流程模板。</p>
+      ) : (
+        <>
+          <div className="flow-create-label">选择起始模板</div>
+          <TemplatePicker
+            templates={templates}
+            selectedId={selectedId}
+            loading={loading}
+            error={error}
+            onSelect={setSelectedId}
+          />
+        </>
+      )}
 
       {formError ? <p className="flow-create-error">{formError}</p> : null}
 
