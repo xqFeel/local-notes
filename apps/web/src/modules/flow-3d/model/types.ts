@@ -9,7 +9,7 @@ export type FlowDimension = '2d' | '3d'
 export type Flow3DPrimitive = 'box' | 'roundedBox' | 'sphere' | 'cylinder' | 'octahedron'
 export type Flow3DCanonicalShape = 'rect' | 'rounded' | 'circle' | 'diamond' | 'cylinder'
 export type Flow3DFace = '+x' | '-x' | '+y' | '-y' | '+z' | '-z'
-export type Flow3DEdgeShape = 'line' | 'pipe'
+export type Flow3DEdgeShape = 'line'
 
 export const FLOW3D_PRIMITIVES: Array<{ value: Flow3DPrimitive; label: string }> = [
   { value: 'box', label: '立方体' },
@@ -20,10 +20,6 @@ export const FLOW3D_PRIMITIVES: Array<{ value: Flow3DPrimitive; label: string }>
 ]
 
 export const FLOW3D_FACES: Flow3DFace[] = ['+x', '-x', '+y', '-y', '+z', '-z']
-export const FLOW3D_EDGE_SHAPES: Array<{ value: Flow3DEdgeShape; label: string }> = [
-  { value: 'line', label: '普通线' },
-  { value: 'pipe', label: '管道' },
-]
 
 export interface Flow3DPort {
   face: Flow3DFace
@@ -54,7 +50,6 @@ export interface Flow3DEdgeSpace {
   sourceHandle: Flow3DFace
   targetHandle: Flow3DFace
   edgeShape: Flow3DEdgeShape
-  waypoints?: [number, number, number][]
 }
 
 export interface Flow3DNode extends ActivityNode {
@@ -83,7 +78,6 @@ export interface Flow3DEdge extends ActivityEdge {
   targetHandle?: Flow3DFace
   type: ActivityEdgeType
   edgeShape: Flow3DEdgeShape
-  waypoints?: [number, number, number][]
   _base?: Record<string, unknown>
   [key: string]: unknown
 }
@@ -111,11 +105,6 @@ export interface Flow3DSnapshot {
 export interface Flow3DSelection {
   kind: 'node' | 'edge' | 'frame'
   id: string
-}
-
-export interface Flow3DSelectionWaypoint {
-  edgeId: string
-  index: number
 }
 
 export const DEFAULT_FLOW3D_GRID: Flow3DGrid = {
@@ -150,7 +139,7 @@ export function isFlow3DFace(value: unknown): value is Flow3DFace {
 }
 
 export function isFlow3DEdgeShape(value: unknown): value is Flow3DEdgeShape {
-  return value === 'line' || value === 'pipe'
+  return value === 'line'
 }
 
 export function faceVector(face: Flow3DFace): [number, number, number] {

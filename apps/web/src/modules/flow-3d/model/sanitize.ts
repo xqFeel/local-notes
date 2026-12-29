@@ -3,7 +3,6 @@ import {
   clampNodeSize,
   clampNodeToGrid,
   clampNumber,
-  clampWaypoint,
   findFreeNodePosition,
   resolveFrameMove,
   worldBounds,
@@ -26,7 +25,6 @@ import {
   MIN_NODE_OPACITY,
   defaultNodeSize,
   isFlow3DFace,
-  isFlow3DEdgeShape,
   type Flow3DDocument,
   type Flow3DEdge,
   type Flow3DFrame,
@@ -294,7 +292,7 @@ export function sanitizeFlow3D(raw: Record<string, unknown>): SanitizeResult {
     )
     const sourceHandle = stored?.sourceHandle ?? inferred.sourceHandle
     const targetHandle = stored?.targetHandle ?? inferred.targetHandle
-    const edgeShape = stored?.edgeShape ?? (isFlow3DEdgeShape(item.edgeShape) ? item.edgeShape : 'line')
+    const edgeShape = 'line' as const
     const type = EDGE_TYPES.includes(item.type as ActivityEdgeType)
       ? (item.type as ActivityEdgeType)
       : 'flow'
@@ -309,26 +307,7 @@ export function sanitizeFlow3D(raw: Record<string, unknown>): SanitizeResult {
       type,
       edgeShape,
     }
-    const rawWaypoints = stored?.waypoints ?? item.waypoints
-    if (edgeShape === 'pipe' && Array.isArray(rawWaypoints)) {
-      const waypoints: Vec3[] = []
-      for (const point of rawWaypoints) {
-        if (
-          Array.isArray(point) &&
-          point.length === 3 &&
-          point.every((value) => typeof value === 'number' && Number.isFinite(value))
-        ) {
-          waypoints.push(
-            clampWaypoint([point[0], point[1], point[2]] as Vec3, edge, nodes, grid),
-          )
-          if (waypoints.length >= 12) break
-        }
-      }
-      if (waypoints.length) edge.waypoints = waypoints
-      else delete edge.waypoints
-    } else {
-      delete edge.waypoints
-    }
+    delete edge.waypoints
     edges.push(edge)
   })
 

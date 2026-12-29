@@ -594,7 +594,6 @@ export function buildEdgePath(
   edge: Flow3DEdge,
   nodes: Flow3DNode[],
   grid: Flow3DGrid,
-  overrideWaypoints?: Vec3[],
 ): EdgePath | null {
   const endpoints = resolveEdgeEndpoints(edge, nodes)
   if (!endpoints) return null
@@ -605,9 +604,6 @@ export function buildEdgePath(
   }
   const start = endpoints.sourcePoint
   const end = endpoints.targetPoint
-  const rawWaypoints = (overrideWaypoints ?? edge.waypoints ?? []).map((point) =>
-    clampPoint(point, routeBounds),
-  )
 
   const attemptRoute = (
     clearance: number,
@@ -621,7 +617,7 @@ export function buildEdgePath(
       addScaled(end, endpoints.targetNormal, lead),
       routeBounds,
     )
-    const anchors: Vec3[] = [leadStart, ...rawWaypoints, leadEnd].filter(
+    const anchors: Vec3[] = [leadStart, leadEnd].filter(
       (point, index, list) => index === 0 || distance(point, list[index - 1]!) > 1e-4,
     )
     if (!anchors.length) return null
@@ -661,9 +657,6 @@ export function buildEdgePath(
     routeBounds,
   )
   const fallback: Vec3[] = [start, leadStart]
-  for (const waypoint of rawWaypoints) {
-    fallback.push(...fallbackLeg(fallback[fallback.length - 1]!, waypoint).slice(1))
-  }
   fallback.push(...fallbackLeg(fallback[fallback.length - 1]!, leadEnd).slice(1))
   fallback.push(end)
   return {

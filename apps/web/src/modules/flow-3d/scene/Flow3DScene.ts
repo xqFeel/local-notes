@@ -1,7 +1,10 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
+import { ViewHelper } from 'three/examples/jsm/helpers/ViewHelper.js'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { Line2 } from 'three/examples/jsm/lines/Line2.js'
+import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
@@ -12,7 +15,6 @@ import {
   clampNodeSize,
   expandAABB,
   clampNumber,
-  clampWaypoint,
   findFreeNodePosition,
   frameBounds,
   nodeBounds,
@@ -32,9 +34,7 @@ import {
 import {
   EDGE_ROUTE_CLEARANCE,
   buildEdgePath,
-  nearestPointOnPolyline,
   polylineIntersectsBox,
-  polylineLength,
 } from '../model/routing'
 import {
   DEFAULT_NODE_OPACITY,
@@ -43,7 +43,6 @@ import {
   defaultNodeSize,
   faceVector,
   type Flow3DEdge,
-  type Flow3DEdgeShape,
   type Flow3DFace,
   type Flow3DFrame,
   type Flow3DGrid,
@@ -51,26 +50,24 @@ import {
   type Flow3DPrimitive,
 } from '../model/types'
 import {
-  FLOW_TILE_SPACING,
+  EDGE_FLOW_SELECTED_WIDTH,
+  EDGE_FLOW_WIDTH,
+  EDGE_LINE_HOVER_WIDTH,
+  EDGE_LINE_SELECTED_WIDTH,
+  EDGE_LINE_WIDTH,
+  FLOW_DASH_SIZE,
+  FLOW_GAP_SIZE,
+  FLOW_LINE_SPEED,
   LINE_CORNER_RADIUS,
-  LINE_FLOW_RADIUS,
-  LINE_RADIUS,
-  PIPE_FLOW_RADIUS,
-  PIPE_RADIUS,
-  createFlowTexture,
-  createPipeGeometry,
-  createPolylineCurve,
-  createRoundedCurve,
-  createTubeGeometry,
+  sampleRoundedPath,
 } from './edgeGeometry'
 import { createNodeLabelTexture } from './nodeLabel'
-import { useFlow3DStore, type Flow3DState } from '../store/flow3dStore'
+import { useFlow3DStore, type Flow3DFocusTarget, type Flow3DState } from '../store/flow3dStore'
 
 const SELECTED_EMISSIVE = 0.55
 const HOVER_EMISSIVE = 0.3
 const VIEWPORT_TTL_MS = 7 * 24 * 60 * 60 * 1000
-const FLOW_PIPE_SPEED = 1.2
-const FLOW_LINE_SPEED = 1.65
+const EDGE_HIGHLIGHT_COLOR = new THREE.Color(0xffffff)
 const RESIZE_FACES: Flow3DFace[] = ['+x', '-x', '+y', '-y', '+z', '-z']
 const RESIZE_CORNERS: ResizeSigns[] = [
   { x: 1, y: 1, z: 1 },
@@ -125,16 +122,14 @@ type TransformStart =
   | { kind: 'frame'; frameId: string; position: Vec3; size: Vec3 }
 
 interface EdgeVisual {
-  mesh: THREE.Mesh
-  material: THREE.MeshStandardMaterial
+  line: Line2
+  material: LineMaterial
+  baseColor: THREE.Color
   points: Vec3[]
   routeSignature: string
   colorType: string
-  edgeShape: Flow3DEdgeShape
-  flowMesh: THREE.Mesh | null
-  flowMaterial: THREE.MeshBasicMaterial | null
-  flowTexture: THREE.CanvasTexture | null
-  flowSpacing: number
+  flowLine: Line2 | null
+  flowMaterial: LineMaterial | null
   labelSprite: THREE.Sprite | null
   labelMaterial: THREE.SpriteMaterial | null
   labelTexture: THREE.CanvasTexture | null
@@ -183,15 +178,6 @@ interface ActiveResizeDrag {
 type ActiveDrag =
   | { kind: 'node'; nodeId: string; startX: number; startY: number; startPoint: Vec3; moved: boolean; proxy: THREE.Mesh | null }
   | { kind: 'frame'; frameId: string; startX: number; startY: number; startPoint: Vec3; moved: boolean; last: Vec3 | null }
-  | {
-      kind: 'waypoint'
-      edgeId: string
-      index: number
-      startX: number
-      startY: number
-      startPoint: Vec3
-      moved: boolean
-    }
   | {
       kind: 'connection'
       sourceId: string
@@ -298,6 +284,7 @@ export class Flow3DScene {
   private readonly camera: THREE.PerspectiveCamera
   private readonly controls: OrbitControls
   private readonly transformControls: TransformControls
+  private readonly viewHelper: ViewHelper
   private readonly raycaster = new THREE.Raycaster()
   private readonly pointer = new THREE.Vector2()
   private readonly unitsGroup = new THREE.Group()
@@ -305,7 +292,6 @@ export class Flow3DScene {
   private readonly framesGroup = new THREE.Group()
   private readonly edgesGroup = new THREE.Group()
   private readonly portsGroup = new THREE.Group()
-  private readonly waypointsGroup = new THREE.Group()
   private readonly proxyGroup = new THREE.Group()
   private readonly resizeGroup = new THREE.Group()
   private readonly geometries = new Map<Flow3DPrimitive, THREE.BufferGeometry>()
@@ -326,7 +312,6 @@ export class Flow3DScene {
     emissive: 0xf59e0b,
     emissiveIntensity: 0.5,
   })
-  private readonly waypointMeshes: THREE.Mesh[] = []
   private readonly resizeCornerGeometry = new THREE.SphereGeometry(0.1, 12, 8)
   private readonly resizeFaceGeometry = new THREE.SphereGeometry(0.085, 12, 8)
   private readonly resizePlaneGeometry = new THREE.PlaneGeometry(1, 1)
@@ -355,7 +340,6 @@ export class Flow3DScene {
   private lastFrames: Flow3DFrame[] | null = null
   private lastEdges: Flow3DEdge[] | null = null
   private lastGrid: Flow3DGrid | null = null
-  private readonly dirtyEdgeIds = new Set<string>()
   private state: Flow3DState | null = null
   private readonly resizeObserver: ResizeObserver
   private raf = 0
@@ -375,6 +359,16 @@ export class Flow3DScene {
   private transformStart: TransformStart | null = null
   private transformLastLegal: Vec3 | null = null
   private pendingEdgePreviewNode: Flow3DNode | null = null
+  private lastFocusCenter: Vec3 | null = null
+  private focusAnimation: {
+    fromTarget: THREE.Vector3
+    toTarget: THREE.Vector3
+    fromPosition: THREE.Vector3
+    toPosition: THREE.Vector3
+    startTime: number
+    duration: number
+  } | null = null
+  private lastFrameTime = 0
   private restoredViewport = false
   private didAutoFit = false
   private tempLine: THREE.Line | null = null
@@ -425,7 +419,6 @@ export class Flow3DScene {
       this.nodesGroup,
       this.edgesGroup,
       this.portsGroup,
-      this.waypointsGroup,
       this.proxyGroup,
       this.resizeGroup,
     )
@@ -447,16 +440,31 @@ export class Flow3DScene {
     this.controls.dampingFactor = 0.09
     this.controls.minDistance = 4
     this.controls.maxDistance = 160
-    this.controls.minPolarAngle = 0.15
-    this.controls.maxPolarAngle = Math.PI / 2 - 0.05
+    this.controls.minPolarAngle = 0.001
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.02
+    this.controls.zoomToCursor = true
     this.controls.mouseButtons = {
-      LEFT: THREE.MOUSE.PAN,
-      MIDDLE: THREE.MOUSE.ROTATE,
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.PAN,
       RIGHT: -1 as unknown as THREE.MOUSE,
     }
     this.controls.touches = {
-      ONE: THREE.TOUCH.PAN,
-      TWO: THREE.TOUCH.DOLLY_ROTATE,
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    }
+
+    this.viewHelper = new ViewHelper(this.camera, this.renderer.domElement)
+    this.viewHelper.location = { top: null, right: 18, bottom: 18, left: null }
+    this.viewHelper.setLabels('X', 'Y', 'Z')
+    this.viewHelper.setLabelStyle('600 22px system-ui, sans-serif', '#f8fafc', 16)
+    const helperInteraction = this.viewHelper as unknown as {
+      _interactiveObjects?: Array<{ userData?: { type?: string } }>
+    }
+    if (helperInteraction._interactiveObjects) {
+      helperInteraction._interactiveObjects =
+        helperInteraction._interactiveObjects.filter(
+          (object) => object.userData?.type !== 'negY',
+        )
     }
 
     this.transformControls = new TransformControls(this.camera, this.renderer.domElement)
@@ -471,6 +479,7 @@ export class Flow3DScene {
         this.controls.enabled = false
         this.takeTransformStart()
       } else {
+        this.transformControls.enabled = true
         this.controls.enabled = true
         this.commitTransform()
       }
@@ -481,7 +490,7 @@ export class Flow3DScene {
 
     this.container.addEventListener('pointerdown', this.handlePointerDown, true)
     this.container.addEventListener('click', this.handleClick)
-    this.container.addEventListener('dblclick', this.handleDoubleClick)
+    this.container.addEventListener('contextmenu', this.handleContextMenu)
     window.addEventListener('pointermove', this.handlePointerMove, true)
     window.addEventListener('pointerup', this.handlePointerUp, true)
     window.addEventListener('keydown', this.handleKeyDown, true)
@@ -500,15 +509,23 @@ export class Flow3DScene {
 
   private addControlListener() {
     this.controls.addEventListener('change', this.onControlsChange)
+    this.controls.addEventListener('start', this.handleControlStart)
     this.controls.addEventListener('end', this.handleControlEnd)
   }
 
   private removeControlListener() {
     this.controls.removeEventListener('change', this.onControlsChange)
+    this.controls.removeEventListener('start', this.handleControlStart)
     this.controls.removeEventListener('end', this.handleControlEnd)
   }
 
+  private readonly handleControlStart = () => {
+    this.completeFocusAnimation()
+    this.renderer.domElement.style.cursor = 'grabbing'
+  }
+
   private readonly handleControlEnd = () => {
+    this.renderer.domElement.style.cursor = 'grab'
     this.persistViewport()
   }
 
@@ -533,6 +550,10 @@ export class Flow3DScene {
     this.renderer.setSize(width, height)
     for (const visual of this.frameVisuals.values()) {
       visual.material.resolution.set(width, height)
+    }
+    for (const visual of this.edgeVisuals.values()) {
+      visual.material.resolution.set(width, height)
+      visual.flowMaterial?.resolution.set(width, height)
     }
   }
 
@@ -623,6 +644,102 @@ export class Flow3DScene {
     this.persistViewport()
   }
 
+  focusOn(target: Flow3DFocusTarget | null) {
+    if (this.disposed) return
+    if (!target) {
+      this.focusAnimation = null
+      this.lastFocusCenter = null
+      if (!this.activeDrag && !this.transformDragging) this.controls.enabled = true
+      return
+    }
+    const state = useFlow3DStore.getState()
+    const center = this.focusCenter(target, state.nodes, state.frames)
+    if (!center) {
+      this.focusAnimation = null
+      this.lastFocusCenter = null
+      return
+    }
+    this.lastFocusCenter = [...center]
+    this.animateFocusTo(center)
+  }
+
+  private animateFocusTo(center: Vec3) {
+    if (this.disposed) return
+    if (this.focusAnimation) this.completeFocusAnimation()
+    const toTarget = new THREE.Vector3(center[0], center[1], center[2])
+    const fromTarget = this.controls.target.clone()
+    if (fromTarget.distanceTo(toTarget) < 1e-4) return
+    const offset = this.camera.position.clone().sub(this.controls.target)
+    const toPosition = toTarget.clone().add(offset)
+    const reduceMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reduceMotion) {
+      this.focusAnimation = null
+      this.controls.target.copy(toTarget)
+      this.camera.position.copy(toPosition)
+      this.controls.update()
+      this.persistViewport()
+      return
+    }
+    this.focusAnimation = {
+      fromTarget,
+      toTarget,
+      fromPosition: this.camera.position.clone(),
+      toPosition,
+      startTime: performance.now(),
+      duration: 300,
+    }
+    if (!this.activeDrag && !this.transformDragging) this.controls.enabled = false
+  }
+
+  private completeFocusAnimation() {
+    const animation = this.focusAnimation
+    if (!animation) return
+    this.focusAnimation = null
+    this.controls.target.copy(animation.toTarget)
+    this.camera.position.copy(animation.toPosition)
+    if (!this.activeDrag && !this.transformDragging) this.controls.enabled = true
+    this.controls.update()
+    this.persistViewport()
+  }
+
+  private focusCenter(
+    target: Flow3DFocusTarget,
+    nodes: Flow3DNode[],
+    frames: Flow3DFrame[],
+  ): Vec3 | null {
+    if (target.kind === 'node') {
+      const node = nodes.find((item) => item.id === target.id)
+      return node ? [node.x, node.y, node.z] : null
+    }
+    const frame = frames.find((item) => item.id === target.id)
+    return frame ? [frame.x, frame.y, frame.z] : null
+  }
+
+  private syncCameraFocusTracking(state: Flow3DState) {
+    if (!state.focusTarget) {
+      this.lastFocusCenter = null
+      return
+    }
+    const center = this.focusCenter(state.focusTarget, state.nodes, state.frames)
+    if (!center) {
+      this.lastFocusCenter = null
+      return
+    }
+    const previous = this.lastFocusCenter
+    this.lastFocusCenter = [...center]
+    if (
+      previous &&
+      Math.abs(previous[0] - center[0]) < 1e-4 &&
+      Math.abs(previous[1] - center[1]) < 1e-4 &&
+      Math.abs(previous[2] - center[2]) < 1e-4
+    ) {
+      return
+    }
+    this.animateFocusTo(center)
+  }
+
   setReadOnly(readOnly: boolean) {
     void readOnly
   }
@@ -635,6 +752,13 @@ export class Flow3DScene {
       : { kind: 'placement', primitive, ghost: null, point: null }
     this.controls.enabled = false
     this.renderer.domElement.style.cursor = 'crosshair'
+    useFlow3DStore
+      .getState()
+      .setPlacementHint(
+        primitive === 'frame'
+          ? '点击画布放置 Frame · Esc 取消'
+          : '点击画布放置节点 · Esc 取消',
+      )
   }
 
   syncState(state: Flow3DState, options: SyncStateOptions = {}) {
@@ -658,7 +782,6 @@ export class Flow3DScene {
     const edgesDirty =
       edgesArrayChanged ||
       gridChanged ||
-      this.dirtyEdgeIds.size > 0 ||
       (geometryChanges !== null && geometryChanges.ids.size > 0)
     if (edgesDirty || options.forceEdges) {
       this.syncEdges(state, {
@@ -672,7 +795,6 @@ export class Flow3DScene {
     this.lastGrid = state.grid
     this.updateSelectionVisuals(state)
     this.updatePortVisuals(state)
-    this.updateWaypointVisuals(state)
     this.syncResizeHandles(state)
     this.syncTransformControl()
     if (!this.didAutoFit) {
@@ -681,6 +803,7 @@ export class Flow3DScene {
         this.fitAll()
       }
     }
+    this.syncCameraFocusTracking(state)
   }
 
   private computeNodeGeometryChanges(
@@ -715,7 +838,6 @@ export class Flow3DScene {
     this.state = state
     this.updateSelectionVisuals(state)
     this.updatePortVisuals(state)
-    this.updateWaypointVisuals(state)
     this.syncResizeHandles(state)
     this.syncTransformControl()
   }
@@ -954,27 +1076,26 @@ export class Flow3DScene {
   }
 
   private clearEdgeContent(visual: EdgeVisual) {
-    visual.mesh.geometry.dispose()
-    if (visual.flowMesh) {
-      visual.mesh.remove(visual.flowMesh)
-      visual.flowMesh.geometry.dispose()
+    visual.line.geometry.dispose()
+    if (visual.flowLine) {
+      this.edgesGroup.remove(visual.flowLine)
+      visual.flowLine = null
     }
     visual.flowMaterial?.dispose()
-    visual.flowTexture?.dispose()
-    visual.flowMesh = null
     visual.flowMaterial = null
-    visual.flowTexture = null
+  }
+
+  private setEdgeVisible(visual: EdgeVisual, visible: boolean) {
+    visual.line.visible = visible
+    if (visual.flowLine) visual.flowLine.visible = visible
   }
 
   private applyEdgeColor(visual: EdgeVisual, edge: Flow3DEdge) {
     const color = flow3dEdgeColor(edge.type)
+    visual.baseColor.set(color)
     visual.material.color.set(color)
-    visual.material.emissive.set(color)
     if (visual.flowMaterial) {
-      visual.flowMaterial.color
-        .set(color)
-        .lerp(new THREE.Color(0xffffff), 0.35)
-      visual.flowMaterial.opacity = edge.edgeShape === 'pipe' ? 0.9 : 0.8
+      visual.flowMaterial.color.set(color).lerp(EDGE_HIGHLIGHT_COLOR, 0.45)
     }
   }
 
@@ -1038,8 +1159,7 @@ export class Flow3DScene {
       return
     }
     const point = pointAlongPolyline(visual.points, labelT)
-    const offset = edge.edgeShape === 'pipe' ? 0.34 : 0.28
-    visual.labelSprite.position.set(point[0], point[1] + offset, point[2])
+    visual.labelSprite.position.set(point[0], point[1] + 0.28, point[2])
     visual.labelSprite.visible = true
   }
 
@@ -1048,56 +1168,50 @@ export class Flow3DScene {
     edge: Flow3DEdge,
     points: Vec3[],
   ) {
-    const shape = edge.edgeShape
-    const length = Math.max(0.05, polylineLength(points))
-    visual.mesh.geometry.dispose()
-    if (visual.flowMesh) visual.flowMesh.geometry.dispose()
-
-    if (shape === 'pipe') {
-      visual.mesh.geometry = createPipeGeometry(points, PIPE_RADIUS)
-    } else {
-      const curve = createRoundedCurve(points, LINE_CORNER_RADIUS)
-      visual.mesh.geometry = createTubeGeometry(curve, LINE_RADIUS, 8, length)
+    const sampled = sampleRoundedPath(points, LINE_CORNER_RADIUS)
+    const positions = new Array<number>(sampled.length * 3)
+    for (let index = 0; index < sampled.length; index += 1) {
+      const point = sampled[index]!
+      positions[index * 3] = point[0]
+      positions[index * 3 + 1] = point[1]
+      positions[index * 3 + 2] = point[2]
     }
-    visual.material.roughness = shape === 'pipe' ? 0.26 : 0.45
-    visual.material.metalness = shape === 'pipe' ? 0.64 : 0.18
-    visual.mesh.userData = { kind: 'edge', id: edge.id, edgeShape: shape }
 
-    if (!visual.flowMesh) {
-      const flowTexture = createFlowTexture(this.maxAnisotropy)
-      const flowMaterial = new THREE.MeshBasicMaterial({
-        map: flowTexture,
+    visual.line.geometry.dispose()
+    const geometry = new LineGeometry()
+    geometry.setPositions(positions)
+    visual.line.geometry = geometry
+    visual.line.userData = { kind: 'edge', id: edge.id }
+
+    if (!visual.flowLine) {
+      const flowMaterial = new LineMaterial({
+        color: 0xffffff,
+        linewidth: EDGE_FLOW_WIDTH,
+        dashed: true,
         transparent: true,
+        opacity: 0.86,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        toneMapped: false,
       })
-      const flowMesh = new THREE.Mesh(new THREE.BufferGeometry(), flowMaterial)
-      flowMesh.renderOrder = 3
-      flowMesh.userData = { kind: 'edge-flow' }
-      visual.mesh.add(flowMesh)
-      visual.flowMesh = flowMesh
+      flowMaterial.dashSize = FLOW_DASH_SIZE
+      flowMaterial.gapSize = FLOW_GAP_SIZE
+      flowMaterial.resolution.set(
+        Math.max(1, this.container.clientWidth),
+        Math.max(1, this.container.clientHeight),
+      )
+      const flowLine = new Line2(geometry, flowMaterial)
+      flowLine.renderOrder = 3
+      flowLine.userData = { kind: 'edge-flow' }
+      this.edgesGroup.add(flowLine)
+      visual.flowLine = flowLine
       visual.flowMaterial = flowMaterial
-      visual.flowTexture = flowTexture
+    } else {
+      visual.flowLine.geometry = geometry
     }
+    visual.flowLine!.computeLineDistances()
 
-    const flowCurve =
-      shape === 'pipe'
-        ? createPolylineCurve(points)
-        : createRoundedCurve(points, LINE_CORNER_RADIUS)
-    const flowGeometry = createTubeGeometry(
-      flowCurve,
-      shape === 'pipe' ? PIPE_FLOW_RADIUS : LINE_FLOW_RADIUS,
-      shape === 'pipe' ? 14 : 8,
-      length,
-    )
-    visual.flowMesh!.geometry = flowGeometry
-    const repeat = Math.max(1, Math.round(length / FLOW_TILE_SPACING))
-    visual.flowTexture!.repeat.set(repeat, shape === 'pipe' ? 4 : 2)
     this.applyEdgeColor(visual, edge)
-    visual.flowSpacing = length / repeat
     visual.points = points
-    visual.edgeShape = shape
     visual.colorType = edge.type
     this.syncEdgeLabel(visual, edge)
   }
@@ -1115,27 +1229,30 @@ export class Flow3DScene {
       let visual = this.edgeVisuals.get(edge.id)
       if (!visual) {
         const color = flow3dEdgeColor(edge.type)
-        const material = new THREE.MeshStandardMaterial({
+        const material = new LineMaterial({
           color,
-          roughness: 0.45,
-          metalness: 0.3,
-          emissive: new THREE.Color(color),
-          emissiveIntensity: 0,
+          linewidth: EDGE_LINE_WIDTH,
+          transparent: true,
+          opacity: 0.9,
+          depthWrite: false,
         })
-        const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material)
-        mesh.userData = { kind: 'edge', id: edge.id, edgeShape: edge.edgeShape }
-        this.edgesGroup.add(mesh)
+        material.resolution.set(
+          Math.max(1, this.container.clientWidth),
+          Math.max(1, this.container.clientHeight),
+        )
+        const line = new Line2(new LineGeometry(), material)
+        line.userData = { kind: 'edge', id: edge.id }
+        line.renderOrder = 2
+        this.edgesGroup.add(line)
         visual = {
-          mesh,
+          line,
           material,
+          baseColor: new THREE.Color(color),
           points: [],
           routeSignature: '',
           colorType: edge.type,
-          edgeShape: edge.edgeShape,
-          flowMesh: null,
+          flowLine: null,
           flowMaterial: null,
-          flowTexture: null,
-          flowSpacing: FLOW_TILE_SPACING,
           labelSprite: null,
           labelMaterial: null,
           labelTexture: null,
@@ -1144,10 +1261,8 @@ export class Flow3DScene {
         }
         this.edgeVisuals.set(edge.id, visual)
       }
-      const waypoints = edge.waypoints?.length ? JSON.stringify(edge.waypoints) : ''
-      const routeSignature = `${edge.id}|${edge.source}|${edge.sourceHandle ?? ''}|${edge.target}|${edge.targetHandle ?? ''}|${edge.edgeShape}|${waypoints}|${gridSignature}`
+      const routeSignature = `${edge.id}|${edge.source}|${edge.sourceHandle ?? ''}|${edge.target}|${edge.targetHandle ?? ''}|${gridSignature}`
       let needsRoute = force || visual.routeSignature !== routeSignature
-      if (!needsRoute && this.dirtyEdgeIds.has(edge.id)) needsRoute = true
       if (!needsRoute && visual.points.length < 2) needsRoute = true
       if (!needsRoute && changes) {
         if (changes.ids.has(edge.source) || changes.ids.has(edge.target)) {
@@ -1165,10 +1280,10 @@ export class Flow3DScene {
         const path = buildEdgePath(edge, state.nodes, state.grid)
         if (!path || path.points.length < 2) {
           visual.points = []
-          visual.mesh.visible = false
+          this.setEdgeVisible(visual, false)
         } else {
           this.applyEdgeVisual(visual, edge, path.points)
-          visual.mesh.visible = true
+          this.setEdgeVisible(visual, true)
         }
         visual.routeSignature = routeSignature
       } else if (visual.colorType !== edge.type) {
@@ -1176,12 +1291,11 @@ export class Flow3DScene {
         visual.colorType = edge.type
       }
       this.syncEdgeLabel(visual, edge)
-      if (visual.points.length >= 2) visual.mesh.visible = true
+      if (visual.points.length >= 2) this.setEdgeVisible(visual, true)
     }
-    this.dirtyEdgeIds.clear()
     for (const [id, visual] of this.edgeVisuals) {
       if (seen.has(id)) continue
-      this.edgesGroup.remove(visual.mesh)
+      this.edgesGroup.remove(visual.line)
       this.clearEdgeLabel(visual)
       this.clearEdgeContent(visual)
       visual.material.dispose()
@@ -1203,17 +1317,24 @@ export class Flow3DScene {
     for (const [id, visual] of this.edgeVisuals) {
       const isSelected = selected?.kind === 'edge' && selected.id === id
       const isHovered = this.hoveredEdgeId === id
-      visual.material.emissiveIntensity = isSelected
-        ? SELECTED_EMISSIVE
+      const highlight = isSelected ? 0.28 : isHovered ? 0.14 : 0
+      visual.material.color
+        .copy(visual.baseColor)
+        .lerp(EDGE_HIGHLIGHT_COLOR, highlight)
+      visual.material.linewidth = isSelected
+        ? EDGE_LINE_SELECTED_WIDTH
         : isHovered
-          ? HOVER_EMISSIVE
-          : 0
+          ? EDGE_LINE_HOVER_WIDTH
+          : EDGE_LINE_WIDTH
+      visual.material.opacity = isSelected ? 1 : 0.9
       if (visual.flowMaterial) {
-        visual.flowMaterial.opacity = isSelected
-          ? 1
-          : visual.edgeShape === 'pipe'
-            ? 0.88
-            : 0.78
+        visual.flowMaterial.color
+          .copy(visual.baseColor)
+          .lerp(EDGE_HIGHLIGHT_COLOR, isSelected ? 0.55 : 0.45)
+        visual.flowMaterial.linewidth = isSelected
+          ? EDGE_FLOW_SELECTED_WIDTH
+          : EDGE_FLOW_WIDTH
+        visual.flowMaterial.opacity = isSelected ? 1 : 0.86
       }
     }
     for (const [id, visual] of this.frameVisuals) {
@@ -1277,37 +1398,6 @@ export class Flow3DScene {
     }
   }
 
-  private updateWaypointVisuals(state: Flow3DState) {
-    for (const mesh of this.waypointMeshes) {
-      this.waypointsGroup.remove(mesh)
-      mesh.geometry.dispose()
-      ;(mesh.material as THREE.Material).dispose()
-    }
-    this.waypointMeshes.length = 0
-    if (state.readOnly) return
-    const selected = state.selected
-    if (selected?.kind !== 'edge') return
-    const edge = state.edges.find((item) => item.id === selected.id)
-    if (!edge || edge.edgeShape !== 'pipe' || !edge.waypoints?.length) return
-    edge.waypoints.forEach((point, index) => {
-      const isSelected =
-        state.selectedWaypoint?.edgeId === edge.id && state.selectedWaypoint.index === index
-      const mesh = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.16, 0),
-        new THREE.MeshStandardMaterial({
-          color: isSelected ? 0xf59e0b : 0xf8fafc,
-          emissive: isSelected ? 0xf59e0b : 0x64748b,
-          emissiveIntensity: 0.45,
-          roughness: 0.4,
-        }),
-      )
-      mesh.position.set(...point)
-      mesh.userData = { kind: 'waypoint', edgeId: edge.id, index }
-      this.waypointsGroup.add(mesh)
-      this.waypointMeshes.push(mesh)
-    })
-  }
-
   private ensureResizeHandles(): void {
     if (!this.resizeCornerHandles.length) {
       for (let index = 0; index < 8; index += 1) {
@@ -1353,12 +1443,6 @@ export class Flow3DScene {
 
   private resizeTarget(state: Flow3DState): ResizeTarget | null {
     if (!state.resizeEnabled || state.readOnly) return null
-    if (this.resizeHoverNodeId) {
-      const hovered = state.nodes.find((node) => node.id === this.resizeHoverNodeId)
-      if (hovered && isResizablePrimitive(hovered.primitive)) {
-        return { kind: 'node', node: hovered }
-      }
-    }
     if (state.selected?.kind === 'node') {
       const selectedId = state.selected.id
       const selected = state.nodes.find((node) => node.id === selectedId)
@@ -1779,7 +1863,11 @@ export class Flow3DScene {
       }
     }
     const nodeHit = this.pickNode()
-    if (nodeHit) {
+    if (
+      nodeHit &&
+      state.selected?.kind === 'node' &&
+      state.selected.id === nodeHit.id
+    ) {
       const node = state.nodes.find((item) => item.id === nodeHit.id)
       if (node && isResizablePrimitive(node.primitive)) {
         const face = this.resizeFaceForHit(node, nodeHit.point)
@@ -2183,7 +2271,7 @@ export class Flow3DScene {
       const path = buildEdgePath(edge, nextNodes, state.grid)
       if (!path || path.points.length < 2) continue
       this.applyEdgeVisual(visual, edge, path.points)
-      visual.mesh.visible = true
+      this.setEdgeVisible(visual, true)
     }
   }
 
@@ -2363,16 +2451,6 @@ export class Flow3DScene {
     return { nodeId: data.nodeId, face: data.face }
   }
 
-  private pickWaypoint(): { edgeId: string; index: number } | null {
-    if (!this.waypointMeshes.length) return null
-    const hits = this.raycaster.intersectObjects(this.waypointMeshes, false)
-    const hit = hits[0]
-    if (!hit) return null
-    const data = hit.object.userData as { edgeId?: string; index?: number }
-    if (!data.edgeId || typeof data.index !== 'number') return null
-    return { edgeId: data.edgeId, index: data.index }
-  }
-
   private pickNode(): { id: string; point: Vec3 } | null {
     const meshes = [...this.nodeVisuals.values()].map((visual) => visual.mesh).filter((mesh) => mesh.visible)
     const hits = this.raycaster.intersectObjects(meshes, false)
@@ -2383,14 +2461,63 @@ export class Flow3DScene {
     return { id: data.id, point: toVec3(hit.point) }
   }
 
-  private pickEdge(): { id: string; point: Vec3 } | null {
-    const meshes = [...this.edgeVisuals.values()].map((visual) => visual.mesh).filter((mesh) => mesh.visible)
-    const hits = this.raycaster.intersectObjects(meshes, false)
-    const hit = hits[0]
-    if (!hit) return null
-    const data = hit.object.userData as { id?: string }
-    if (!data.id) return null
-    return { id: data.id, point: toVec3(hit.point) }
+  private pickEdge(): { id: string } | null {
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return null
+    const pointerX = (this.pointer.x * 0.5 + 0.5) * rect.width
+    const pointerY = (-this.pointer.y * 0.5 + 0.5) * rect.height
+    const threshold = 8
+    let bestId: string | null = null
+    let bestDistance = threshold
+    let bestDepth = Number.POSITIVE_INFINITY
+    const projected = new THREE.Vector3()
+    for (const [id, visual] of this.edgeVisuals) {
+      if (!visual.line.visible || visual.points.length < 2) continue
+      let minDistance = Number.POSITIVE_INFINITY
+      let minDepth = Number.POSITIVE_INFINITY
+      let previousX = 0
+      let previousY = 0
+      let previousDepth = 0
+      let hasPrevious = false
+      for (const point of visual.points) {
+        projected.set(point[0], point[1], point[2]).project(this.camera)
+        const x = (projected.x * 0.5 + 0.5) * rect.width
+        const y = (-projected.y * 0.5 + 0.5) * rect.height
+        const depth = projected.z
+        if (hasPrevious) {
+          const deltaX = x - previousX
+          const deltaY = y - previousY
+          const lengthSq = deltaX * deltaX + deltaY * deltaY
+          let t =
+            lengthSq > 1e-6
+              ? ((pointerX - previousX) * deltaX + (pointerY - previousY) * deltaY) / lengthSq
+              : 0
+          t = clampNumber(t, 0, 1)
+          const distance = Math.hypot(
+            pointerX - (previousX + deltaX * t),
+            pointerY - (previousY + deltaY * t),
+          )
+          if (distance < minDistance) {
+            minDistance = distance
+            minDepth = Math.min(previousDepth, depth)
+          }
+        }
+        previousX = x
+        previousY = y
+        previousDepth = depth
+        hasPrevious = true
+      }
+      if (
+        minDistance <= threshold &&
+        (minDistance < bestDistance - 0.01 ||
+          (Math.abs(minDistance - bestDistance) <= 0.01 && minDepth < bestDepth))
+      ) {
+        bestId = id
+        bestDistance = minDistance
+        bestDepth = minDepth
+      }
+    }
+    return bestId ? { id: bestId } : null
   }
 
   private pickFrame(): { id: string; point: Vec3 } | null {
@@ -2446,25 +2573,21 @@ export class Flow3DScene {
     if (this.activeDrag) return
     // Let TransformControls handle its own gizmo handles.
     if (this.transformControls.axis) return
+    this.completeFocusAnimation()
+    if (this.viewHelper.handleClick(event)) {
+      event.preventDefault()
+      event.stopPropagation()
+      this.focusAnimation = null
+      this.controls.enabled = false
+      this.renderer.domElement.style.cursor = 'default'
+      return
+    }
     this.updateRaycaster(event)
 
     const state = this.state
-    if (state.readOnly) {
-      const nodeHit = this.pickNode()
-      if (nodeHit) {
-        this.ignoreNextClick = true
-        state.select({ kind: 'node', id: nodeHit.id })
-      } else {
-        const edgeHit = this.pickEdge()
-        if (edgeHit) {
-          this.ignoreNextClick = true
-          state.select({ kind: 'edge', id: edgeHit.id })
-        }
-      }
-      return
-    }
+    this.controls.mouseButtons.LEFT = event.shiftKey ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE
 
-    if (state.resizeEnabled) {
+    if (!state.readOnly && state.resizeEnabled) {
       const handleHit = this.pickResizeHandle()
       if (handleHit) {
         if (handleHit.targetKind === 'frame') {
@@ -2488,7 +2611,11 @@ export class Flow3DScene {
         }
       }
       const nodeHit = this.pickNode()
-      if (nodeHit) {
+      if (
+        nodeHit &&
+        state.selected?.kind === 'node' &&
+        state.selected.id === nodeHit.id
+      ) {
         const node = state.nodes.find((item) => item.id === nodeHit.id)
         if (node && isResizablePrimitive(node.primitive)) {
           const face = this.resizeFaceForHit(node, nodeHit.point)
@@ -2508,82 +2635,35 @@ export class Flow3DScene {
       }
     }
 
-    const waypointHit = this.pickWaypoint()
-    if (waypointHit) {
-      const edge = state.edges.find((item) => item.id === waypointHit.edgeId)
-      const point = edge?.waypoints?.[waypointHit.index]
-      if (point) {
+    if (!state.readOnly) {
+      const portHit = this.pickPort()
+      if (portHit) {
         event.preventDefault()
         event.stopPropagation()
         this.ignoreNextClick = true
         this.controls.enabled = false
-        state.selectWaypoint(waypointHit)
+        const node = state.nodes.find((item) => item.id === portHit.nodeId)
+        if (!node) return
+        const startPoint = portPoint(node, portHit.face)
         this.activeDrag = {
-          kind: 'waypoint',
-          edgeId: waypointHit.edgeId,
-          index: waypointHit.index,
-          startX: event.clientX,
-          startY: event.clientY,
-          startPoint: point,
-          moved: false,
+          kind: 'connection',
+          sourceId: portHit.nodeId,
+          sourceFace: portHit.face,
+          startPoint,
+          targetId: null,
+          targetFace: null,
         }
-        this.renderer.domElement.style.cursor = 'grabbing'
+        this.showTempLine(startPoint, startPoint)
+        this.renderer.domElement.style.cursor = 'crosshair'
         return
       }
     }
 
-    const portHit = this.pickPort()
-    if (portHit) {
-      event.preventDefault()
-      event.stopPropagation()
-      this.ignoreNextClick = true
-      this.controls.enabled = false
-      const node = state.nodes.find((item) => item.id === portHit.nodeId)
-      if (!node) return
-      const startPoint = portPoint(node, portHit.face)
-      this.activeDrag = {
-        kind: 'connection',
-        sourceId: portHit.nodeId,
-        sourceFace: portHit.face,
-        startPoint,
-        targetId: null,
-        targetFace: null,
-      }
-      this.showTempLine(startPoint, startPoint)
-      this.renderer.domElement.style.cursor = 'crosshair'
-      return
-    }
-
-    const nodeHit = this.pickNode()
-    if (nodeHit) {
-      event.preventDefault()
-      event.stopPropagation()
-      this.ignoreNextClick = true
-      state.select({ kind: 'node', id: nodeHit.id })
-      return
-    }
-
-    const edgeHit = this.pickEdge()
-    if (edgeHit) {
-      event.preventDefault()
-      event.stopPropagation()
-      this.ignoreNextClick = true
-      state.select({ kind: 'edge', id: edgeHit.id })
-      return
-    }
-
-    const frameHit = this.pickFrame()
-    if (frameHit) {
-      event.preventDefault()
-      event.stopPropagation()
-      this.ignoreNextClick = true
-      state.select({ kind: 'frame', id: frameHit.id })
-      return
-    }
-
-    // Blank left click: OrbitControls pans; remember whether it was a click.
+    // Plain left press is owned by OrbitControls (rotate/pan). Selection is
+    // resolved on click when the pointer did not move beyond the drag threshold.
     this.ignoreNextClick = false
     this.pointerDown = { x: event.clientX, y: event.clientY, blank: true }
+    this.renderer.domElement.style.cursor = 'grabbing'
   }
 
   private readonly handleClick = (event: MouseEvent) => {
@@ -2591,44 +2671,60 @@ export class Flow3DScene {
     if ((event.target as Node | null) !== this.renderer.domElement) return
     if (this.ignoreNextClick) {
       this.ignoreNextClick = false
+      this.pointerDown = null
       return
     }
     const down = this.pointerDown
     this.pointerDown = null
     if (!down) return
     if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return
-    this.state?.select(null)
+    const state = this.state
+    if (!state) return
+    this.updateRaycaster(event)
+    const nodeHit = this.pickNode()
+    if (nodeHit) {
+      state.select({ kind: 'node', id: nodeHit.id })
+      return
+    }
+    const edgeHit = this.pickEdge()
+    if (edgeHit) {
+      state.select({ kind: 'edge', id: edgeHit.id })
+      return
+    }
+    const frameHit = this.pickFrame()
+    if (frameHit) {
+      state.select({ kind: 'frame', id: frameHit.id })
+      return
+    }
+    state.select(null)
   }
 
-  private readonly handleDoubleClick = (event: MouseEvent) => {
-    if (!this.state || this.state.readOnly) return
+  private readonly handleContextMenu = (event: MouseEvent) => {
+    if (this.disposed) return
     if ((event.target as Node | null) !== this.renderer.domElement) return
-    this.updateRaycaster(event)
-    const edgeHit = this.pickEdge()
-    if (!edgeHit) return
-    const edge = this.state.edges.find((item) => item.id === edgeHit.id)
-    if (!edge || edge.edgeShape !== 'pipe') return
-    const visual = this.edgeVisuals.get(edge.id)
-    if (!visual) return
-    const point = nearestPointOnPolyline(edgeHit.point, visual.points) ?? edgeHit.point
-    const waypoints = edge.waypoints ?? []
-    const source = visual.points[0] ?? point
-    const clickDistance = Math.hypot(
-      point[0] - source[0],
-      point[1] - source[1],
-      point[2] - source[2],
-    )
-    let insertIndex = 0
-    for (const waypoint of waypoints) {
-      const waypointDistance = Math.hypot(
-        waypoint[0] - source[0],
-        waypoint[1] - source[1],
-        waypoint[2] - source[2],
-      )
-      if (waypointDistance < clickDistance) insertIndex += 1
+    event.preventDefault()
+    if (!this.state) return
+    if (this.activeDrag || this.transformDragging) {
+      useFlow3DStore.getState().closeContextMenu()
+      return
     }
-    this.state.addWaypoint(edge.id, point, insertIndex)
-    this.syncState(useFlow3DStore.getState())
+    this.updateRaycaster(event)
+    const nodeHit = this.pickNode()
+    const edgeHit = nodeHit ? null : this.pickEdge()
+    const frameHit = nodeHit || edgeHit ? null : this.pickFrame()
+    const store = useFlow3DStore.getState()
+    const target: { kind: 'node' | 'edge' | 'frame'; id: string } | null = nodeHit
+      ? { kind: 'node', id: nodeHit.id }
+      : edgeHit
+        ? { kind: 'edge', id: edgeHit.id }
+        : frameHit
+          ? { kind: 'frame', id: frameHit.id }
+          : null
+    if (!target) {
+      store.closeContextMenu()
+      return
+    }
+    store.openContextMenu({ x: event.clientX, y: event.clientY, target })
   }
 
   private readonly handlePointerMove = (event: PointerEvent) => {
@@ -2642,14 +2738,10 @@ export class Flow3DScene {
     }
     if ((event.target as Node | null) !== this.renderer.domElement) return
     if (this.transformControls.axis || this.transformDragging) return
+    if (event.buttons !== 0) return
 
     if (state.resizeEnabled && this.handleResizeHover(state, event)) return
 
-    const waypointHit = this.pickWaypoint()
-    if (waypointHit) {
-      this.renderer.domElement.style.cursor = 'grab'
-      return
-    }
     const portHit = this.pickPort()
     if (portHit) {
       this.hoveredNodeId = portHit.nodeId
@@ -2710,7 +2802,7 @@ export class Flow3DScene {
       this.updatePortVisuals(state)
       this.updateSelectionVisuals(state)
     }
-    this.renderer.domElement.style.cursor = 'default'
+    this.renderer.domElement.style.cursor = 'grab'
   }
 
   private handleActiveDragMove(event: PointerEvent) {
@@ -2784,32 +2876,6 @@ export class Flow3DScene {
       return
     }
 
-    if (drag.kind === 'waypoint') {
-      const edge = state.edges.find((item) => item.id === drag.edgeId)
-      if (!edge) return
-      if (!drag.moved) {
-        if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 2) return
-        drag.moved = true
-        this.renderer.domElement.style.cursor = 'grabbing'
-      }
-      const point = this.groundPoint(drag.startPoint[1])
-      if (!point) return
-      const proposed: Vec3 = [
-        snapToGrid(point[0], state.grid.unit),
-        drag.startPoint[1],
-        snapToGrid(point[2], state.grid.unit),
-      ]
-      const clamped = clampWaypoint(proposed, edge, state.nodes, state.grid)
-      drag.startPoint = clamped
-      const mesh = this.waypointMeshes.find((item) => {
-        const data = item.userData as { edgeId?: string; index?: number }
-        return data.edgeId === drag.edgeId && data.index === drag.index
-      })
-      mesh?.position.set(...clamped)
-      this.previewEdge(edge, state, clamped)
-      return
-    }
-
     if (drag.kind === 'frame') {
       const frame = state.frames.find((item) => item.id === drag.frameId)
       if (!frame) return
@@ -2851,8 +2917,13 @@ export class Flow3DScene {
   private readonly handlePointerUp = (event: PointerEvent) => {
     const drag = this.activeDrag
     if (!drag) {
-      this.pointerDown = null
-      if (!this.transformDragging) this.controls.enabled = true
+      if (!this.transformDragging) {
+        this.controls.enabled = true
+        this.renderer.domElement.style.cursor =
+          this.hoveredNodeId || this.hoveredEdgeId || this.hoveredFrameId
+            ? 'pointer'
+            : 'grab'
+      }
       return
     }
     this.activeDrag = null
@@ -2898,6 +2969,7 @@ export class Flow3DScene {
           ;(drag.ghost.material as THREE.Material).dispose()
           drag.ghost = null
         }
+        useFlow3DStore.getState().setPlacementHint(null)
       }
       return
     }
@@ -2913,7 +2985,6 @@ export class Flow3DScene {
             drag.sourceFace,
             drag.targetId,
             drag.targetFace,
-            'line',
           )
           if (id) this.syncState(useFlow3DStore.getState())
         }
@@ -2943,15 +3014,6 @@ export class Flow3DScene {
       }
       return
     }
-    if (drag.kind === 'waypoint') {
-      this.controls.enabled = true
-      this.renderer.domElement.style.cursor = 'default'
-      if (drag.moved) {
-        useFlow3DStore.getState().moveWaypoint(drag.edgeId, drag.index, drag.startPoint)
-      }
-      this.syncState(useFlow3DStore.getState())
-      return
-    }
     if (drag.kind === 'frame') {
       this.controls.enabled = true
       this.renderer.domElement.style.cursor = 'default'
@@ -2973,14 +3035,45 @@ export class Flow3DScene {
       return
     }
     if (event.key === 'Escape') {
-      if (this.activeDrag) {
-        this.cancelActiveDrag()
+      if (this.transformDragging) {
+        this.transformControls.reset()
+        this.transformDragging = false
+        this.transformStart = null
+        this.transformLastLegal = null
+        this.pendingEdgePreviewNode = null
+        this.transformControls.enabled = false
+        this.controls.enabled = true
+        this.renderer.domElement.style.cursor = 'grab'
+        this.syncState(useFlow3DStore.getState(), {
+          forceNodes: true,
+          forceFrames: true,
+          forceEdges: true,
+        })
+        useFlow3DStore.getState().clearCameraFocus()
         event.preventDefault()
         return
       }
-      if (this.state?.selected) {
-        this.state.select(null)
+      if (this.activeDrag) {
+        this.cancelActiveDrag()
+        useFlow3DStore.getState().clearCameraFocus()
+        event.preventDefault()
         return
+      }
+      const state = this.state
+      if (
+        state?.selected ||
+        state?.focusTarget ||
+        state?.moveEnabled ||
+        state?.scaleEnabled ||
+        state?.resizeEnabled
+      ) {
+        state.select(null)
+        useFlow3DStore.getState().clearCameraFocus()
+        return
+      }
+      if (state?.contextMenu) {
+        state.closeContextMenu()
+        useFlow3DStore.getState().clearCameraFocus()
       }
     }
     if (
@@ -2990,15 +3083,6 @@ export class Flow3DScene {
       !(event.target instanceof HTMLInputElement) &&
       !(event.target instanceof HTMLTextAreaElement)
     ) {
-      if (this.state.selectedWaypoint) {
-        this.state.removeWaypoint(
-          this.state.selectedWaypoint.edgeId,
-          this.state.selectedWaypoint.index,
-        )
-        this.syncState(useFlow3DStore.getState())
-        event.preventDefault()
-        return
-      }
       if (this.state.selected) {
         this.state.deleteSelection()
         this.syncState(useFlow3DStore.getState())
@@ -3025,17 +3109,20 @@ export class Flow3DScene {
       this.removeTempLine()
     } else if (drag.kind === 'placement') {
       if (drag.ghost) this.proxyGroup.remove(drag.ghost)
+      useFlow3DStore.getState().setPlacementHint(null)
     } else if (drag.kind === 'resize') {
       this.resizeHoveredHandle = null
       this.resizeHighlightFace = null
-      this.syncState(useFlow3DStore.getState(), { forceNodes: true, forceFrames: true })
+      this.syncState(useFlow3DStore.getState(), {
+        forceNodes: true,
+        forceFrames: true,
+        forceEdges: true,
+      })
     } else if (drag.kind === 'frame') {
       this.syncState(useFlow3DStore.getState(), { forceNodes: true, forceFrames: true })
-    } else if (drag.kind === 'waypoint') {
-      this.syncState(useFlow3DStore.getState())
     }
     this.controls.enabled = true
-    this.renderer.domElement.style.cursor = 'default'
+    this.renderer.domElement.style.cursor = 'grab'
   }
 
   private createNodeProxy(node: Flow3DNode): THREE.Mesh | null {
@@ -3114,6 +3201,7 @@ export class Flow3DScene {
       ;(drag.ghost.material as THREE.Material).dispose()
     }
     this.placementGhostMaterial = null
+    useFlow3DStore.getState().setPlacementHint(null)
     const state = this.state
     if (!state || !drag.point) return
     if (drag.primitive === null) {
@@ -3158,20 +3246,6 @@ export class Flow3DScene {
     this.tempLine = null
   }
 
-  private previewEdge(edge: Flow3DEdge, state: Flow3DState, previewWaypoint: Vec3) {
-    const waypoints = (edge.waypoints ?? []).map((point, index) =>
-      this.activeDrag?.kind === 'waypoint' && this.activeDrag.index === index
-        ? previewWaypoint
-        : point,
-    )
-    const path = buildEdgePath(edge, state.nodes, state.grid, waypoints)
-    const visual = this.edgeVisuals.get(edge.id)
-    if (!path || !visual) return
-    this.applyEdgeVisual(visual, edge, path.points)
-    visual.routeSignature = ''
-    this.dirtyEdgeIds.add(edge.id)
-  }
-
   private renderLoop = () => {
     if (this.disposed) return
     this.raf = window.requestAnimationFrame(this.renderLoop)
@@ -3181,16 +3255,62 @@ export class Flow3DScene {
       this.pendingEdgePreviewNode = null
       this.previewIncidentEdges(node)
     }
-    const seconds = performance.now() / 1000
+    const now = performance.now()
+    const delta = Math.min(0.05, Math.max(0, (now - this.lastFrameTime) / 1000))
+    this.lastFrameTime = now
+    const seconds = now / 1000
     for (const visual of this.edgeVisuals.values()) {
-      if (!visual.flowTexture) continue
-      const speed = visual.edgeShape === 'pipe' ? FLOW_PIPE_SPEED : FLOW_LINE_SPEED
-      const spacing = Math.max(0.2, visual.flowSpacing)
-      visual.flowTexture.offset.x = -((seconds * speed) / spacing) % 1
+      if (!visual.flowMaterial) continue
+      visual.flowMaterial.dashOffset = -(
+        (seconds * FLOW_LINE_SPEED) %
+        (FLOW_DASH_SIZE + FLOW_GAP_SIZE)
+      )
     }
-    this.controls.update()
+    if (this.focusAnimation) {
+      const animation = this.focusAnimation
+      const progress = clampNumber(
+        (now - animation.startTime) / animation.duration,
+        0,
+        1,
+      )
+      const eased = 1 - Math.pow(1 - progress, 3)
+      this.controls.target.lerpVectors(
+        animation.fromTarget,
+        animation.toTarget,
+        eased,
+      )
+      this.camera.position.lerpVectors(
+        animation.fromPosition,
+        animation.toPosition,
+        eased,
+      )
+      this.camera.lookAt(this.controls.target)
+      if (progress >= 1) {
+        this.focusAnimation = null
+        this.controls.target.copy(animation.toTarget)
+        this.camera.position.copy(animation.toPosition)
+        if (!this.activeDrag && !this.transformDragging) {
+          this.controls.enabled = true
+        }
+        this.controls.update()
+        this.persistViewport()
+      }
+    } else if (this.viewHelper.animating) {
+      this.viewHelper.update(delta)
+      if (!this.viewHelper.animating) {
+        this.controls.enabled = true
+        this.controls.update()
+        this.persistViewport()
+      }
+    } else {
+      this.controls.update()
+    }
     this.clampTarget()
+    this.viewHelper.center.copy(this.controls.target)
     this.renderer.render(this.scene, this.camera)
+    this.renderer.autoClear = false
+    this.viewHelper.render(this.renderer)
+    this.renderer.autoClear = true
   }
 
   dispose() {
@@ -3203,13 +3323,15 @@ export class Flow3DScene {
     this.resizeObserver.disconnect()
     this.container.removeEventListener('pointerdown', this.handlePointerDown, true)
     this.container.removeEventListener('click', this.handleClick)
-    this.container.removeEventListener('dblclick', this.handleDoubleClick)
+    this.container.removeEventListener('contextmenu', this.handleContextMenu)
     window.removeEventListener('pointermove', this.handlePointerMove, true)
     window.removeEventListener('pointerup', this.handlePointerUp, true)
     window.removeEventListener('keydown', this.handleKeyDown, true)
     this.transformControls.detach()
     this.transformControls.dispose()
     this.controls.dispose()
+    this.viewHelper.dispose()
+    useFlow3DStore.getState().setPlacementHint(null)
     for (const visual of this.nodeVisuals.values()) {
       visual.material.dispose()
       visual.labelMaterial.dispose()
@@ -3223,6 +3345,7 @@ export class Flow3DScene {
       ;(visual.hit.material as THREE.Material).dispose()
     }
     for (const visual of this.edgeVisuals.values()) {
+      this.edgesGroup.remove(visual.line)
       this.clearEdgeLabel(visual)
       this.clearEdgeContent(visual)
       visual.material.dispose()

@@ -94,80 +94,79 @@
   color: #f8fafc;
 }
 
-.flow3d-drawer {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  z-index: 16;
+.flow3d-context-menu {
+  position: fixed;
+  z-index: 40;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  width: 236px;
-  padding: 12px;
+  gap: 10px;
+  width: 232px;
+  padding: 10px;
   border: 1px solid color-mix(in srgb, #94a3b8 26%, transparent);
   border-radius: 12px;
-  background: color-mix(in srgb, #111827 84%, transparent);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 30%);
+  background: color-mix(in srgb, #111827 90%, transparent);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 36%);
   backdrop-filter: blur(16px);
   color: #e2e8f0;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateX(calc(100% + 28px));
-  transition:
-    transform 180ms var(--ease-out),
-    opacity 140ms ease,
-    visibility 0s linear 180ms;
 }
 
-.flow3d-drawer.open {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateX(0);
-  transition:
-    transform 180ms var(--ease-out),
-    opacity 140ms ease;
-}
-
-.flow3d-drawer-head {
+.flow3d-context-icons {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  font-size: 13px;
+  gap: 6px;
 }
 
-.flow3d-drawer-close {
+.flow3d-context-icon {
   display: inline-flex;
+  flex: 1;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  height: 34px;
   padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
+  border: 1px solid color-mix(in srgb, #94a3b8 24%, transparent);
+  border-radius: 8px;
+  background: rgb(30 41 59 / 52%);
   color: #cbd5e1;
   cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
-.flow3d-drawer-close:hover {
-  background: rgb(148 163 184 / 16%);
-  color: #fff;
+.flow3d-context-icon svg {
+  width: 19px;
+  height: 19px;
 }
 
-.flow3d-drawer-close svg {
-  width: 14px;
-  height: 14px;
+.flow3d-context-icon:hover:not(:disabled) {
+  border-color: #60a5fa;
+  color: #f8fafc;
 }
 
-.flow3d-drawer-section {
+.flow3d-context-icon.active {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: #f8fafc;
+}
+
+.flow3d-context-icon:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.flow3d-context-divider {
+  height: 1px;
+  background: color-mix(in srgb, #94a3b8 22%, transparent);
+}
+
+.flow3d-context-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
-.flow3d-drawer-label {
+.flow3d-context-label {
   color: #94a3b8;
   font-size: 11px;
   font-weight: 600;
@@ -244,6 +243,28 @@
   opacity: 0.65;
 }
 
+
+.flow3d-context-icon-wrap {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.flow3d-context-icon-wrap .flow3d-context-icon {
+  width: 100%;
+}
+
+.flow3d-context-icon:focus-visible,
+.flow3d-swatch:focus-visible,
+.flow3d-shape-option:focus-visible,
+.flow3d-label-confirm:focus-visible,
+.flow3d-status-close:focus-visible,
+.flow3d-appearance-close:focus-visible,
+.flow3d-tool:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
 .flow3d-label-editor {
   display: flex;
   align-items: center;
@@ -254,7 +275,7 @@
   flex: 1;
   min-width: 0;
   height: 30px;
-  padding: 0 9px;
+  padding: 0 8px;
   border: 1px solid color-mix(in srgb, #94a3b8 28%, transparent);
   border-radius: 7px;
   background: rgb(15 23 42 / 62%);
@@ -318,7 +339,138 @@
 
 .flow3d-label-confirm:disabled {
   cursor: default;
-  opacity: 0.5;
+  opacity: 0.45;
+}
+
+.flow3d-status-bar {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: min(680px, calc(100% - 140px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.flow3d-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, #94a3b8 26%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, #111827 86%, transparent);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 26%);
+  backdrop-filter: blur(12px);
+  color: #cbd5e1;
+  font-size: 11px;
+  pointer-events: auto;
+}
+
+.flow3d-status-chip.active {
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+  color: #f8fafc;
+}
+
+.flow3d-status-chip strong {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.flow3d-status-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow3d-status-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(148 163 184 / 18%);
+  color: #e2e8f0;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.flow3d-status-close:hover {
+  background: rgb(148 163 184 / 32%);
+  color: #fff;
+}
+
+.flow3d-appearance-panel {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 236px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, #94a3b8 26%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, #111827 90%, transparent);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 34%);
+  backdrop-filter: blur(16px);
+  color: #e2e8f0;
+}
+
+.flow3d-appearance-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.flow3d-appearance-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.flow3d-appearance-close:hover {
+  background: rgb(148 163 184 / 16%);
+  color: #fff;
+}
+
+.flow3d-appearance-close svg {
+  width: 14px;
+  height: 14px;
+}
+
+.flow3d-appearance-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.flow3d-appearance-label {
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
 }
 
 .flow3d-opacity-row {
@@ -348,75 +500,45 @@
   text-align: right;
 }
 
-.flow3d-switch-list {
+.flow3d-empty-hint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 5;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-}
-
-.flow3d-switch-row {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, #94a3b8 24%, transparent);
-  border-radius: 8px;
-  background: rgb(30 41 59 / 46%);
-  color: #cbd5e1;
-  font: inherit;
+  gap: 6px;
+  max-width: 360px;
+  padding: 14px 18px;
+  border: 1px dashed color-mix(in srgb, #94a3b8 26%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, #111827 55%, transparent);
+  color: #94a3b8;
   font-size: 12px;
-  cursor: pointer;
-  transition:
-    border-color 120ms ease,
-    background-color 120ms ease,
-    color 120ms ease;
+  text-align: center;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
-.flow3d-switch-row:hover:not(:disabled) {
-  border-color: #60a5fa;
-  color: #f8fafc;
+.flow3d-empty-hint strong {
+  color: #e2e8f0;
+  font-size: 13px;
 }
 
-.flow3d-switch-row.active {
-  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+.flow3d-appearance-trigger.active {
+  color: var(--accent);
   background: color-mix(in srgb, var(--accent) 20%, transparent);
-  color: #f8fafc;
 }
 
-.flow3d-switch-row:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-
-.flow3d-switch-track {
-  position: relative;
-  display: inline-block;
-  flex: none;
-  width: 30px;
-  height: 17px;
-  border-radius: 999px;
-  background: rgb(148 163 184 / 28%);
-  transition: background-color 140ms ease;
-}
-
-.flow3d-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: #cbd5e1;
-  transition:
-    transform 140ms var(--ease-out, ease),
-    background-color 140ms ease;
-}
-
-.flow3d-switch-row.active .flow3d-switch-track {
-  background: color-mix(in srgb, var(--accent) 60%, transparent);
-}
-
-.flow3d-switch-row.active .flow3d-switch-thumb {
-  background: #f8fafc;
-  transform: translateX(13px);
+@media (prefers-reduced-motion: reduce) {
+  .flow3d-context-menu,
+  .flow3d-status-chip,
+  .flow3d-appearance-panel,
+  .flow3d-tool,
+  .flow3d-swatch,
+  .flow3d-shape-option,
+  .flow3d-context-icon {
+    transition-duration: 0.01ms !important;
+  }
 }

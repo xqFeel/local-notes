@@ -1,230 +1,115 @@
-import * as THREE from 'three'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { clampNumber, type Vec3 } from '../model/geometry'
+import type { Vec3 } from '../model/geometry'
 
-export const PIPE_RADIUS = 0.08
-export const LINE_RADIUS = 0.032
-export const PIPE_FLOW_RADIUS = PIPE_RADIUS + 0.008
-export const LINE_FLOW_RADIUS = LINE_RADIUS + 0.024
-export const LINE_CORNER_RADIUS = 0.16
-export const FLOW_TILE_SPACING = 0.9
+export const LINE_CORNER_RADIUS = 0.22
+export const EDGE_LINE_WIDTH = 3
+export const EDGE_LINE_HOVER_WIDTH = 3.8
+export const EDGE_LINE_SELECTED_WIDTH = 4.6
+export const EDGE_FLOW_WIDTH = 4.6
+export const EDGE_FLOW_SELECTED_WIDTH = 5.6
+export const FLOW_DASH_SIZE = 0.32
+export const FLOW_GAP_SIZE = 1.05
+export const FLOW_LINE_SPEED = 1.65
 
-export class PolylineCurve3 extends THREE.Curve<THREE.Vector3> {
-  private readonly points: THREE.Vector3[]
-  private readonly lengths: number[]
-  private readonly totalLength: number
+const CORNER_SEGMENTS = 5
 
-  constructor(points: Vec3[]) {
-    super()
-    this.points = points.map((point) => new THREE.Vector3(...point))
-    const lengths = [0]
-    let total = 0
-    for (let index = 1; index < this.points.length; index += 1) {
-      total += this.points[index]!.distanceTo(this.points[index - 1]!)
-      lengths.push(total)
-    }
-    this.lengths = lengths
-    this.totalLength = total
-  }
-
-  override getPoint(t: number, optionalTarget = new THREE.Vector3()): THREE.Vector3 {
-    const target = optionalTarget
-    if (!this.points.length) return target.set(0, 0, 0)
-    if (this.points.length === 1 || this.totalLength <= 1e-9) {
-      return target.copy(this.points[0]!)
-    }
-    const distance = clampNumber(t, 0, 1) * this.totalLength
-    let low = 1
-    let high = this.lengths.length - 1
-    while (low < high) {
-      const mid = (low + high) >> 1
-      if (this.lengths[mid]! < distance) low = mid + 1
-      else high = mid
-    }
-    const index = low
-    const segmentStart = this.lengths[index - 1]!
-    const segmentLength = this.lengths[index]! - segmentStart
-    const alpha =
-      segmentLength > 1e-9 ? clampNumber((distance - segmentStart) / segmentLength, 0, 1) : 0
-    return target
-      .copy(this.points[index - 1]!)
-      .lerp(this.points[index]!, alpha)
-  }
+function distance(a: Vec3, b: Vec3): number {
+  return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
 }
 
-export function createPolylineCurve(points: Vec3[]): PolylineCurve3 {
-  return new PolylineCurve3(points)
+function appendUnique(points: Vec3[], point: Vec3): void {
+  const previous = points[points.length - 1]
+  if (previous && distance(previous, point) < 1e-4) return
+  points.push(point)
 }
 
-/** Builds a curve with softly rounded orthogonal corners for thin lines. */
-export function createRoundedCurve(
-  points: Vec3[],
-  radius: number,
-): THREE.Curve<THREE.Vector3> {
-  const vectors: THREE.Vector3[] = []
+/**
+ * Samples a route into a smooth Bezier-smoothed polyline. Straight segments
+ * stay as two endpoints; only right-angle corners add a few quadratic Bezier
+ * samples, keeping vertex count low for Line2 rendering.
+ */
+export function sampleRoundedPath(points: Vec3[], radius: number): Vec3[] {
+  const vectors: Vec3[] = []
   for (const point of points) {
-    const next = new THREE.Vector3(...point)
-    if (!vectors.length || next.distanceTo(vectors[vectors.length - 1]!) > 1e-4) {
-      vectors.push(next)
+    const previous = vectors[vectors.length - 1]
+    if (!previous || distance(previous, point) > 1e-4) {
+      vectors.push([point[0], point[1], point[2]])
     }
   }
-  if (vectors.length < 3) return new PolylineCurve3(points)
+  if (vectors.length < 3) {
+    return vectors.length ? vectors : points
+  }
 
-  const path = new THREE.CurvePath<THREE.Vector3>()
-  let segmentStart = vectors[0]!
+  const sampled: Vec3[] = [[vectors[0]![0], vectors[0]![1], vectors[0]![2]]]
+  let lastAdded = sampled[0]!
+
   for (let index = 1; index < vectors.length - 1; index += 1) {
     const previous = vectors[index - 1]!
     const current = vectors[index]!
     const next = vectors[index + 1]!
-    const incoming = current.clone().sub(previous)
-    const outgoing = next.clone().sub(current)
-    const incomingLength = incoming.length()
-    const outgoingLength = outgoing.length()
-    if (incomingLength < 1e-4 || outgoingLength < 1e-4) continue
-    const trim = Math.min(
-      radius,
-      incomingLength * 0.42,
-      outgoingLength * 0.42,
+    const inX = current[0] - previous[0]
+    const inY = current[1] - previous[1]
+    const inZ = current[2] - previous[2]
+    const outX = next[0] - current[0]
+    const outY = next[1] - current[1]
+    const outZ = next[2] - current[2]
+    const inLength = Math.hypot(inX, inY, inZ)
+    const outLength = Math.hypot(outX, outY, outZ)
+    if (inLength < 1e-4 || outLength < 1e-4) continue
+
+    const inUnit: Vec3 = [inX / inLength, inY / inLength, inZ / inLength]
+    const outUnit: Vec3 = [outX / outLength, outY / outLength, outZ / outLength]
+    const availableIn =
+      (current[0] - lastAdded[0]) * inUnit[0] +
+      (current[1] - lastAdded[1]) * inUnit[1] +
+      (current[2] - lastAdded[2]) * inUnit[2]
+    const trim = Math.max(
+      0,
+      Math.min(
+        radius,
+        inLength * 0.42,
+        outLength * 0.42,
+        Math.max(0, availableIn) * 0.95,
+      ),
     )
+
     if (trim < 1e-3) {
-      path.add(new THREE.LineCurve3(segmentStart, current))
-      segmentStart = current
+      appendUnique(sampled, current)
+      lastAdded = sampled[sampled.length - 1]!
       continue
     }
-    const cornerStart = current
-      .clone()
-      .addScaledVector(incoming.normalize(), -trim)
-    const cornerEnd = current.clone().addScaledVector(outgoing.normalize(), trim)
-    if (segmentStart.distanceTo(cornerStart) > 1e-4) {
-      path.add(new THREE.LineCurve3(segmentStart.clone(), cornerStart))
+
+    const cornerStart: Vec3 = [
+      current[0] - inUnit[0] * trim,
+      current[1] - inUnit[1] * trim,
+      current[2] - inUnit[2] * trim,
+    ]
+    const cornerEnd: Vec3 = [
+      current[0] + outUnit[0] * trim,
+      current[1] + outUnit[1] * trim,
+      current[2] + outUnit[2] * trim,
+    ]
+    appendUnique(sampled, cornerStart)
+    for (let step = 1; step <= CORNER_SEGMENTS; step += 1) {
+      const t = step / CORNER_SEGMENTS
+      const inverse = 1 - t
+      const weightStart = inverse * inverse
+      const weightControl = 2 * inverse * t
+      const weightEnd = t * t
+      appendUnique(sampled, [
+        weightStart * cornerStart[0] +
+          weightControl * current[0] +
+          weightEnd * cornerEnd[0],
+        weightStart * cornerStart[1] +
+          weightControl * current[1] +
+          weightEnd * cornerEnd[1],
+        weightStart * cornerStart[2] +
+          weightControl * current[2] +
+          weightEnd * cornerEnd[2],
+      ])
     }
-    path.add(new THREE.QuadraticBezierCurve3(cornerStart, current.clone(), cornerEnd))
-    segmentStart = cornerEnd
-  }
-  const last = vectors[vectors.length - 1]!
-  if (segmentStart.distanceTo(last) > 1e-4) {
-    path.add(new THREE.LineCurve3(segmentStart.clone(), last.clone()))
-  }
-  if (!path.curves.length) return new PolylineCurve3(points)
-  return path
-}
-
-export function createTubeGeometry(
-  curve: THREE.Curve<THREE.Vector3>,
-  radius: number,
-  radialSegments: number,
-  length: number,
-): THREE.TubeGeometry {
-  const tubularSegments = Math.max(8, Math.min(256, Math.ceil(length / 0.16)))
-  return new THREE.TubeGeometry(curve, tubularSegments, radius, radialSegments, false)
-}
-
-function cylindricalPart(
-  radius: number,
-  length: number,
-  center: THREE.Vector3,
-  direction: THREE.Vector3,
-  radialSegments = 12,
-): THREE.BufferGeometry {
-  const geometry = new THREE.CylinderGeometry(
-    radius,
-    radius,
-    Math.max(0.001, length),
-    radialSegments,
-    1,
-    false,
-  )
-  const quaternion = new THREE.Quaternion().setFromUnitVectors(
-    new THREE.Vector3(0, 1, 0),
-    direction.clone().normalize(),
-  )
-  const matrix = new THREE.Matrix4().compose(
-    center,
-    quaternion,
-    new THREE.Vector3(1, 1, 1),
-  )
-  geometry.applyMatrix4(matrix)
-  return geometry
-}
-
-/**
- * Merged pipe body: straight cylinders, ball elbows at right-angle turns and
- * flanges near both ports, giving a mechanical pipe look instead of a fat line.
- */
-export function createPipeGeometry(points: Vec3[], radius: number): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = []
-  const vectors = points.map((point) => new THREE.Vector3(...point))
-  const directions: THREE.Vector3[] = []
-
-  for (let index = 0; index < vectors.length - 1; index += 1) {
-    const start = vectors[index]!
-    const end = vectors[index + 1]!
-    const delta = end.clone().sub(start)
-    const length = delta.length()
-    if (length < 1e-4) continue
-    const direction = delta.clone().normalize()
-    directions.push(direction)
-    const midpoint = start.clone().add(end).multiplyScalar(0.5)
-    parts.push(cylindricalPart(radius, length, midpoint, direction, 14))
+    lastAdded = sampled[sampled.length - 1]!
   }
 
-  for (let index = 1; index < vectors.length - 1; index += 1) {
-    const joint = new THREE.SphereGeometry(radius * 1.05, 14, 10)
-    joint.translate(vectors[index]!.x, vectors[index]!.y, vectors[index]!.z)
-    parts.push(joint)
-  }
-
-  if (vectors.length >= 2) {
-    const first = vectors[0]!
-    const last = vectors[vectors.length - 1]!
-    const firstDirection = directions[0]
-    const lastDirection = directions[directions.length - 1]
-    const firstLength = first.distanceTo(vectors[1]!)
-    const lastLength = vectors[vectors.length - 2]!.distanceTo(last)
-    if (firstDirection && firstLength > 0.2) {
-      const center = first.clone().addScaledVector(firstDirection, 0.07)
-      parts.push(cylindricalPart(radius * 1.4, 0.075, center, firstDirection, 16))
-    }
-    if (lastDirection && lastLength > 0.2) {
-      const center = last.clone().addScaledVector(lastDirection, -0.07)
-      parts.push(cylindricalPart(radius * 1.4, 0.075, center, lastDirection, 16))
-    }
-  }
-
-  if (!parts.length) return new THREE.BufferGeometry()
-  if (parts.length === 1) return parts[0]!
-  const merged = mergeGeometries(parts, false)
-  for (const part of parts) part.dispose()
-  return merged ?? new THREE.BufferGeometry()
-}
-
-/** Directional glow pattern repeated around and along a tube. */
-export function createFlowTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas')
-  canvas.width = 64
-  canvas.height = 32
-  const context = canvas.getContext('2d')
-  if (context) {
-    context.clearRect(0, 0, canvas.width, canvas.height)
-    context.lineCap = 'round'
-    context.lineJoin = 'round'
-    context.lineWidth = 6
-    context.strokeStyle = '#ffffff'
-    context.shadowColor = 'rgba(255, 255, 255, 0.9)'
-    context.shadowBlur = 6
-    context.beginPath()
-    context.moveTo(22, 7)
-    context.lineTo(42, 16)
-    context.lineTo(22, 25)
-    context.stroke()
-  }
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.wrapS = THREE.RepeatWrapping
-  texture.wrapT = THREE.RepeatWrapping
-  texture.colorSpace = THREE.SRGBColorSpace
-  texture.minFilter = THREE.LinearFilter
-  texture.magFilter = THREE.LinearFilter
-  texture.generateMipmaps = false
-  texture.anisotropy = Math.min(8, Math.max(1, maxAnisotropy))
-  return texture
+  appendUnique(sampled, vectors[vectors.length - 1]!)
+  return sampled.length >= 2 ? sampled : vectors
 }

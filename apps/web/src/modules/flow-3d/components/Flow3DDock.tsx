@@ -1,14 +1,9 @@
 import { Tooltip } from '@local-notes/ui'
-import clsx from 'clsx'
 import { FLOW3D_PRIMITIVES, type Flow3DPrimitive } from '../model/types'
 
 export interface Flow3DDockProps {
   readOnly: boolean
-  moveEnabled: boolean
-  scaleEnabled: boolean
   onStartPlacement: (primitive: Flow3DPrimitive | 'frame') => void
-  onToggleMove: () => void
-  onToggleScale: () => void
   onFitAll: () => void
   onResetView: () => void
 }
@@ -57,11 +52,7 @@ const PRIMITIVE_ICONS: Record<Flow3DPrimitive | 'frame', JSX.Element> = {
 /** Left tool dock for 3D Flow models and view helpers. */
 export function Flow3DDock({
   readOnly,
-  moveEnabled,
-  scaleEnabled,
   onStartPlacement,
-  onToggleMove,
-  onToggleScale,
   onFitAll,
   onResetView,
 }: Flow3DDockProps) {
@@ -95,29 +86,6 @@ export function Flow3DDock({
             }}
           >
             {PRIMITIVE_ICONS.frame}
-          </button>
-        </Tooltip>
-      </div>
-      <div className="flow3d-dock-divider" />
-      <div className="flow3d-dock-group">
-        <Tooltip content={moveEnabled ? '关闭移动控制器' : '开启移动控制器'}>
-          <button
-            type="button"
-            className={clsx('flow3d-tool flow3d-tool-text', moveEnabled && 'active')}
-            aria-pressed={moveEnabled}
-            onClick={onToggleMove}
-          >
-            移动
-          </button>
-        </Tooltip>
-        <Tooltip content={scaleEnabled ? '关闭缩放控制器' : '开启缩放控制器'}>
-          <button
-            type="button"
-            className={clsx('flow3d-tool flow3d-tool-text', scaleEnabled && 'active')}
-            aria-pressed={scaleEnabled}
-            onClick={onToggleScale}
-          >
-            缩放
           </button>
         </Tooltip>
       </div>

@@ -8,7 +8,6 @@ import {
   clampNodeSize,
   clampNodeToGrid,
   clampNumber,
-  clampWaypoint,
   findFreeNodePosition,
   frameBounds,
   aabbContains,
@@ -32,18 +31,58 @@ import {
   oppositeFace,
   type Flow3DDocument,
   type Flow3DEdge,
-  type Flow3DEdgeShape,
   type Flow3DFace,
   type Flow3DFrame,
   type Flow3DGrid,
   type Flow3DNode,
   type Flow3DPrimitive,
   type Flow3DSelection,
-  type Flow3DSelectionWaypoint,
   type Flow3DSnapshot,
 } from '../model/types'
 
 const HISTORY_LIMIT = 100
+
+export interface Flow3DContextMenu {
+  x: number
+  y: number
+  target: Flow3DSelection
+}
+
+export type Flow3DFocusTarget = Pick<Flow3DSelection, 'kind' | 'id'> & {
+  kind: 'node' | 'frame'
+}
+
+function sameSelection(
+  left: Flow3DSelection | null | undefined,
+  right: Flow3DSelection | null | undefined,
+): boolean {
+  return Boolean(left && right && left.kind === right.kind && left.id === right.id)
+}
+
+const RESET_TRANSFORM_STATE = {
+  moveEnabled: false,
+  scaleEnabled: false,
+  resizeEnabled: false,
+  contextMenu: null,
+} as const
+
+function focusTargetExists(
+  target: Flow3DFocusTarget | null,
+  nodes: Flow3DNode[],
+  frames: Flow3DFrame[],
+): boolean {
+  if (!target) return false
+  if (target.kind === 'node') return nodes.some((node) => node.id === target.id)
+  return frames.some((frame) => frame.id === target.id)
+}
+
+function isResizableNode(node: Flow3DNode): boolean {
+  return (
+    node.primitive === 'box' ||
+    node.primitive === 'roundedBox' ||
+    node.primitive === 'cylinder'
+  )
+}
 
 function snapshotOf(state: Pick<Flow3DState, 'frames' | 'nodes' | 'edges' | 'sequence'>): Flow3DSnapshot {
   return {
@@ -126,17 +165,26 @@ export interface Flow3DState {
   moveEnabled: boolean
   scaleEnabled: boolean
   resizeEnabled: boolean
+  contextMenu: Flow3DContextMenu | null
+  focusTarget: Flow3DFocusTarget | null
+  appearanceOpen: boolean
+  placementHint: string | null
   nodeOpacity: number
   selected: Flow3DSelection | null
-  selectedWaypoint: Flow3DSelectionWaypoint | null
   past: Flow3DSnapshot[]
   future: Flow3DSnapshot[]
   setReadOnly: (value: boolean) => void
   setMoveEnabled: (value: boolean) => void
   setScaleEnabled: (value: boolean) => void
   setResizeEnabled: (value: boolean) => void
+  openContextMenu: (menu: Flow3DContextMenu) => void
+  closeContextMenu: () => void
+  toggleCameraFocus: (target: Flow3DFocusTarget) => void
+  clearCameraFocus: () => void
+  toggleAppearance: () => void
+  closeAppearance: () => void
+  setPlacementHint: (hint: string | null) => void
   select: (selection: Flow3DSelection | null) => void
-  selectWaypoint: (selection: Flow3DSelectionWaypoint | null) => void
   hydrate: (flow: Record<string, unknown>) => { repaired: boolean }
   addNode: (
     primitive: Flow3DPrimitive,
@@ -158,13 +206,8 @@ export interface Flow3DState {
     sourceHandle: Flow3DFace,
     target: string,
     targetHandle: Flow3DFace,
-    edgeShape?: Flow3DEdgeShape,
   ) => string | null
   setEdgeType: (id: string, type: ActivityEdgeType) => void
-  setEdgeShape: (id: string, shape: Flow3DEdgeShape) => void
-  addWaypoint: (edgeId: string, point: Vec3, index?: number) => number | null
-  moveWaypoint: (edgeId: string, index: number, point: Vec3) => void
-  removeWaypoint: (edgeId: string, index: number) => void
   deleteSelection: () => void
   undo: () => void
   redo: () => void
@@ -181,9 +224,12 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
   moveEnabled: false,
   scaleEnabled: false,
   resizeEnabled: false,
+  contextMenu: null,
+  focusTarget: null,
+  appearanceOpen: false,
+  placementHint: null,
   nodeOpacity: DEFAULT_NODE_OPACITY,
   selected: null,
-  selectedWaypoint: null,
   past: [],
   future: [],
 
@@ -192,6 +238,13 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
   setMoveEnabled: (value) =>
     set((state) => {
       if (state.readOnly) return {}
+      if (
+        value &&
+        state.selected?.kind !== 'node' &&
+        state.selected?.kind !== 'frame'
+      ) {
+        return {}
+      }
       return {
         moveEnabled: value,
         ...(value ? { scaleEnabled: false, resizeEnabled: false } : {}),
@@ -201,6 +254,7 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
   setScaleEnabled: (value) =>
     set((state) => {
       if (state.readOnly) return {}
+      if (value && state.selected?.kind !== 'node') return {}
       return {
         scaleEnabled: value,
         ...(value ? { moveEnabled: false, resizeEnabled: false } : {}),
@@ -210,15 +264,61 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
   setResizeEnabled: (value) =>
     set((state) => {
       if (state.readOnly) return {}
+      if (value) {
+        if (state.selected?.kind === 'frame') {
+          // Frames always support corner resizing.
+        } else if (state.selected?.kind === 'node') {
+          const node = state.nodes.find((item) => item.id === state.selected!.id)
+          if (!node || !isResizableNode(node)) return {}
+        } else {
+          return {}
+        }
+      }
       return {
         resizeEnabled: value,
         ...(value ? { moveEnabled: false, scaleEnabled: false } : {}),
       }
     }),
 
-  select: (selected) => set({ selected, selectedWaypoint: null }),
+  openContextMenu: (contextMenu) =>
+    set((state) => {
+      const same = sameSelection(state.selected, contextMenu.target)
+      return {
+        ...(same ? {} : RESET_TRANSFORM_STATE),
+        contextMenu,
+        selected: contextMenu.target,
+      }
+    }),
 
-  selectWaypoint: (selectedWaypoint) => set({ selectedWaypoint }),
+  closeContextMenu: () => set((state) => (state.contextMenu ? { contextMenu: null } : {})),
+
+  toggleCameraFocus: (target) =>
+    set((state) => {
+      if (sameSelection(state.focusTarget, target)) {
+        return { focusTarget: null }
+      }
+      return { focusTarget: { kind: target.kind, id: target.id } }
+    }),
+
+  clearCameraFocus: () => set({ focusTarget: null }),
+
+  toggleAppearance: () =>
+    set((state) => ({ appearanceOpen: !state.appearanceOpen })),
+
+  closeAppearance: () =>
+    set((state) => (state.appearanceOpen ? { appearanceOpen: false } : {})),
+
+  setPlacementHint: (placementHint) => set({ placementHint }),
+
+  select: (selected) =>
+    set((state) => {
+      const same = sameSelection(state.selected, selected)
+      return {
+        selected,
+        contextMenu: null,
+        ...(same ? {} : RESET_TRANSFORM_STATE),
+      }
+    }),
 
   hydrate: (flow) => {
     const { document, repaired } = sanitizeFlow3D(flow)
@@ -266,7 +366,10 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
       nodeOpacity: globalOpacity,
       version: state.version + 1,
       selected: null,
-      selectedWaypoint: null,
+      ...RESET_TRANSFORM_STATE,
+      focusTarget: null,
+      appearanceOpen: false,
+      placementHint: null,
       past: [],
       future: [],
     }))
@@ -318,8 +421,8 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
       nodes: [...state.nodes, node],
       sequence,
       version: state.version + 1,
+      ...RESET_TRANSFORM_STATE,
       selected: { kind: 'node', id },
-      selectedWaypoint: null,
     })
     return id
   },
@@ -358,8 +461,8 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
       frames: [...state.frames, nextFrame],
       sequence,
       version: state.version + 1,
+      ...RESET_TRANSFORM_STATE,
       selected: { kind: 'frame', id },
-      selectedWaypoint: null,
     })
     return id
   },
@@ -672,7 +775,7 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
     })
   },
 
-  addEdge: (source, sourceHandle, target, targetHandle, edgeShape = 'line') => {
+  addEdge: (source, sourceHandle, target, targetHandle) => {
     const state = get()
     if (state.readOnly) return null
     if (source === target) return null
@@ -709,16 +812,15 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
       sourceHandle,
       targetHandle,
       type: 'flow',
-      edgeShape,
-      ...(edgeShape === 'pipe' ? { waypoints: [] } : {}),
+      edgeShape: 'line',
     }
     set({
       ...withHistory(state),
       edges: [...state.edges, edge],
       sequence,
       version: state.version + 1,
+      ...RESET_TRANSFORM_STATE,
       selected: { kind: 'edge', id },
-      selectedWaypoint: null,
     })
     return id
   },
@@ -735,89 +837,6 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
     })
   },
 
-  setEdgeShape: (id, shape) => {
-    const state = get()
-    if (state.readOnly) return
-    const edge = state.edges.find((item) => item.id === id)
-    if (!edge || edge.edgeShape === shape) return
-    const nextEdge: Flow3DEdge = { ...edge, edgeShape: shape }
-    if (shape === 'line') delete nextEdge.waypoints
-    else if (!nextEdge.waypoints) nextEdge.waypoints = []
-    set({
-      ...withHistory(state),
-      edges: state.edges.map((item) => (item.id === id ? nextEdge : item)),
-      version: state.version + 1,
-      selectedWaypoint: null,
-    })
-  },
-
-  addWaypoint: (edgeId, point, index) => {
-    const state = get()
-    if (state.readOnly) return null
-    const edge = state.edges.find((item) => item.id === edgeId)
-    if (!edge || edge.edgeShape !== 'pipe') return null
-    const waypoints = edge.waypoints ?? []
-    if (waypoints.length >= 12) return null
-    const clamped = clampWaypoint(point, edge, state.nodes, state.grid)
-    const insertAt = index === undefined ? waypoints.length : clampNumber(index, 0, waypoints.length)
-    const next = [...waypoints]
-    next.splice(insertAt, 0, clamped)
-    set({
-      ...withHistory(state),
-      edges: state.edges.map((item) =>
-        item.id === edgeId ? { ...item, waypoints: next } : item,
-      ),
-      version: state.version + 1,
-      selected: { kind: 'edge', id: edgeId },
-      selectedWaypoint: { edgeId, index: insertAt },
-    })
-    return insertAt
-  },
-
-  moveWaypoint: (edgeId, index, point) => {
-    const state = get()
-    if (state.readOnly) return
-    const edge = state.edges.find((item) => item.id === edgeId)
-    if (!edge || edge.edgeShape !== 'pipe') return
-    const waypoints = edge.waypoints ?? []
-    if (index < 0 || index >= waypoints.length) return
-    const clamped = clampWaypoint(point, edge, state.nodes, state.grid)
-    const current = waypoints[index]!
-    if (
-      Math.abs(clamped[0] - current[0]) < 0.0001 &&
-      Math.abs(clamped[1] - current[1]) < 0.0001 &&
-      Math.abs(clamped[2] - current[2]) < 0.0001
-    ) {
-      return
-    }
-    const next = waypoints.map((item, itemIndex) => (itemIndex === index ? clamped : item))
-    set({
-      ...withHistory(state),
-      edges: state.edges.map((item) =>
-        item.id === edgeId ? { ...item, waypoints: next } : item,
-      ),
-      version: state.version + 1,
-    })
-  },
-
-  removeWaypoint: (edgeId, index) => {
-    const state = get()
-    if (state.readOnly) return
-    const edge = state.edges.find((item) => item.id === edgeId)
-    if (!edge || !edge.waypoints || index < 0 || index >= edge.waypoints.length) return
-    const next = edge.waypoints.filter((_, itemIndex) => itemIndex !== index)
-    set({
-      ...withHistory(state),
-      edges: state.edges.map((item) =>
-        item.id === edgeId
-          ? { ...item, waypoints: next.length ? next : [] }
-          : item,
-      ),
-      version: state.version + 1,
-      selectedWaypoint: null,
-    })
-  },
-
   deleteSelection: () => {
     const state = get()
     if (state.readOnly || !state.selected) return
@@ -828,8 +847,11 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
         ...withHistory(state),
         ...next,
         version: state.version + 1,
+        ...RESET_TRANSFORM_STATE,
         selected: null,
-        selectedWaypoint: null,
+        ...(state.focusTarget?.kind === 'node' && state.focusTarget.id === selected.id
+          ? { focusTarget: null }
+          : {}),
       })
       return
     }
@@ -838,8 +860,8 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
         ...withHistory(state),
         edges: state.edges.filter((edge) => edge.id !== selected.id),
         version: state.version + 1,
+        ...RESET_TRANSFORM_STATE,
         selected: null,
-        selectedWaypoint: null,
       })
       return
     }
@@ -852,8 +874,11 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
         return rest as Flow3DNode
       }),
       version: state.version + 1,
+      ...RESET_TRANSFORM_STATE,
       selected: null,
-      selectedWaypoint: null,
+      ...(state.focusTarget?.kind === 'frame' && state.focusTarget.id === selected.id
+        ? { focusTarget: null }
+        : {}),
     })
   },
 
@@ -867,7 +892,10 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
       past: state.past.slice(0, -1),
       future: [snapshotOf(state), ...state.future].slice(0, HISTORY_LIMIT),
       selected: null,
-      selectedWaypoint: null,
+      ...RESET_TRANSFORM_STATE,
+      focusTarget: focusTargetExists(state.focusTarget, previous.nodes, previous.frames)
+        ? state.focusTarget
+        : null,
     })
   },
 
@@ -881,7 +909,10 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
       past: trimHistory([...state.past, snapshotOf(state)]),
       future: state.future.slice(1),
       selected: null,
-      selectedWaypoint: null,
+      ...RESET_TRANSFORM_STATE,
+      focusTarget: focusTargetExists(state.focusTarget, next.nodes, next.frames)
+        ? state.focusTarget
+        : null,
     })
   },
 }))

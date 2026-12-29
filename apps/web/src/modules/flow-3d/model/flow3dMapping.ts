@@ -8,7 +8,6 @@ import {
   MIN_NODE_OPACITY,
   defaultNodeSize,
   isFlow3DFace,
-  isFlow3DEdgeShape,
   isFlow3DPrimitive,
   oppositeFace,
   type Flow3DCanonicalShape,
@@ -405,8 +404,7 @@ export function serializeFlow3DDocument(
       space3d: {
         sourceHandle,
         targetHandle,
-        edgeShape: isFlow3DEdgeShape(edge.edgeShape) ? edge.edgeShape : 'line',
-        ...(edge.waypoints?.length ? { waypoints: edge.waypoints } : {}),
+        edgeShape: 'line',
       },
     }
     if (edge.label !== undefined) baseItem.label = edge.label
@@ -488,8 +486,7 @@ export function normalizeSpace3DEdge(raw: Record<string, unknown>) {
   return {
     sourceHandle,
     targetHandle,
-    edgeShape: isFlow3DEdgeShape(space.edgeShape) ? space.edgeShape : 'line',
-    waypoints: Array.isArray(space.waypoints) ? space.waypoints : undefined,
+    edgeShape: 'line' as const,
   }
 }
 

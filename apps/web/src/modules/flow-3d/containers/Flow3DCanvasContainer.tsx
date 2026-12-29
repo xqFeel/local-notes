@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react'
+import { Flow3DAppearancePanel } from '../components/Flow3DAppearancePanel'
+import { Flow3DContextMenu } from '../components/Flow3DContextMenu'
 import { Flow3DDock } from '../components/Flow3DDock'
-import { Flow3DDrawer } from '../components/Flow3DDrawer'
+import { Flow3DStatusBar } from '../components/Flow3DStatusBar'
 import type { Flow3DPrimitive } from '../model/types'
 import { Flow3DScene } from '../scene/Flow3DScene'
 import { useFlow3DStore } from '../store/flow3dStore'
@@ -11,17 +13,17 @@ export interface Flow3DCanvasContainerProps {
   viewportKey: string
 }
 
-/** React host for the imperative Three.js canvas plus dock/drawer overlays. */
+/** React host for the imperative Three.js canvas plus dock/context-menu overlays. */
 export function Flow3DCanvasContainer({
   readOnly,
   viewportKey,
 }: Flow3DCanvasContainerProps) {
+
   const hostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<Flow3DScene | null>(null)
-  const moveEnabled = useFlow3DStore((state) => state.moveEnabled)
-  const scaleEnabled = useFlow3DStore((state) => state.scaleEnabled)
-  const setMoveEnabled = useFlow3DStore((state) => state.setMoveEnabled)
-  const setScaleEnabled = useFlow3DStore((state) => state.setScaleEnabled)
+  const isEmpty = useFlow3DStore(
+    (state) => state.nodes.length === 0 && state.frames.length === 0,
+  )
 
   useEffect(() => {
     useFlow3DStore.getState().setReadOnly(readOnly)
@@ -34,13 +36,15 @@ export function Flow3DCanvasContainer({
     sceneRef.current = scene
     scene.syncState(useFlow3DStore.getState())
     const unsubscribe = useFlow3DStore.subscribe((state, previous) => {
+      if (state.focusTarget !== previous.focusTarget) {
+        scene.focusOn(state.focusTarget)
+      }
       if (state.version !== previous.version) {
         scene.syncState(state)
         return
       }
       if (
         state.selected !== previous.selected ||
-        state.selectedWaypoint !== previous.selectedWaypoint ||
         state.readOnly !== previous.readOnly ||
         state.moveEnabled !== previous.moveEnabled ||
         state.scaleEnabled !== previous.scaleEnabled ||
@@ -69,9 +73,22 @@ export function Flow3DCanvasContainer({
         return
       }
       const mod = event.ctrlKey || event.metaKey
-      if (!mod || event.altKey) return
       const key = event.key.toLowerCase()
       const store = useFlow3DStore.getState()
+      if (!mod && !event.altKey && key === 'f') {
+        const selected = store.selected
+        if (selected && (selected.kind === 'node' || selected.kind === 'frame')) {
+          event.preventDefault()
+          store.toggleCameraFocus({ kind: selected.kind, id: selected.id })
+        }
+        return
+      }
+      if (!mod && !event.altKey && event.key === 'Home') {
+        event.preventDefault()
+        sceneRef.current?.fitAll()
+        return
+      }
+      if (!mod || event.altKey) return
       if (store.readOnly) return
       if (key === 'z') {
         event.preventDefault()
@@ -96,15 +113,20 @@ export function Flow3DCanvasContainer({
       <div ref={hostRef} className="flow3d-canvas-host" />
       <Flow3DDock
         readOnly={readOnly}
-        moveEnabled={moveEnabled}
-        scaleEnabled={scaleEnabled}
         onStartPlacement={startPlacement}
-        onToggleMove={() => setMoveEnabled(!moveEnabled)}
-        onToggleScale={() => setScaleEnabled(!scaleEnabled)}
         onFitAll={() => sceneRef.current?.fitAll()}
         onResetView={() => sceneRef.current?.resetView()}
       />
-      <Flow3DDrawer />
+      {!readOnly && isEmpty ? (
+        <div className="flow3d-empty-hint" aria-hidden="true">
+          <strong>从左侧工具栏选择模型，点击画布放置</strong>
+          <span>空白左键拖动旋转 · Shift/中键拖动平移 · 滚轮缩放</span>
+          <span>右键对象打开属性与变换菜单</span>
+        </div>
+      ) : null}
+      <Flow3DStatusBar />
+      <Flow3DAppearancePanel />
+      <Flow3DContextMenu />
     </section>
   )
 }

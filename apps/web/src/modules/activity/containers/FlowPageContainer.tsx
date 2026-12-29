@@ -16,6 +16,7 @@ import {
   Tooltip,
   type StatusTone,
 } from '@local-notes/ui'
+import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { confirmAction, notice } from '@/modules/feedback'
@@ -488,6 +489,8 @@ export function FlowPageContainer() {
   const canRedo3D = useFlow3DStore((state) => state.future.length > 0)
   const undo3D = useFlow3DStore((state) => state.undo)
   const redo3D = useFlow3DStore((state) => state.redo)
+  const appearanceOpen3D = useFlow3DStore((state) => state.appearanceOpen)
+  const toggleAppearance3D = useFlow3DStore((state) => state.toggleAppearance)
   const is3DView = dimension === '3d'
   const canUndo = is3DView ? canUndo3D : canUndo2D
   const canRedo = is3DView ? canRedo3D : canRedo2D
@@ -603,6 +606,30 @@ export function FlowPageContainer() {
               />
             </svg>
           </IconButton>
+          {is3DView ? (
+            <IconButton
+              label="外观"
+              title="外观设置"
+              className={clsx(
+                'flow3d-appearance-trigger',
+                appearanceOpen3D && 'active',
+              )}
+              data-flow3d-appearance-trigger="true"
+              onClick={toggleAppearance3D}
+            >
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"
+                  stroke="currentColor"
+                  strokeWidth="1.25"
+                  strokeLinecap="round"
+                />
+                <circle cx="5" cy="4.5" r="1.7" fill="var(--surface, #0f172a)" stroke="currentColor" strokeWidth="1.25" />
+                <circle cx="10.8" cy="8" r="1.7" fill="var(--surface, #0f172a)" stroke="currentColor" strokeWidth="1.25" />
+                <circle cx="6.8" cy="11.5" r="1.7" fill="var(--surface, #0f172a)" stroke="currentColor" strokeWidth="1.25" />
+              </svg>
+            </IconButton>
+          ) : null}
           {canManageFiles ? (
             <>
               <IconButton label="修改文件名" onClick={() => setRenameOpen(true)}>
