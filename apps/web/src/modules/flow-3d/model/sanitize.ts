@@ -59,9 +59,13 @@ function sanitizeGrid(raw: unknown): Flow3DGrid {
   }
   const unit = clampNumber(numberOr(raw.unit, DEFAULT_FLOW3D_GRID.unit), 0.25, 10)
   const maxRaw = Array.isArray(raw.max) ? raw.max : DEFAULT_FLOW3D_GRID.max
-  const max = [0, 1, 2].map((index) =>
+  let max = [0, 1, 2].map((index) =>
     clampNumber(positiveOr(maxRaw[index], DEFAULT_FLOW3D_GRID.max[index]!), 4, 200),
   ) as [number, number, number]
+  // Older files used the 24x12x24 default; upgrade to the larger world box.
+  if (max[0] === 24 && max[1] === 12 && max[2] === 24) {
+    max = [...DEFAULT_FLOW3D_GRID.max] as [number, number, number]
+  }
   return { unit, max }
 }
 

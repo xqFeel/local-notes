@@ -120,12 +120,12 @@ export interface Flow3DSelectionWaypoint {
 
 export const DEFAULT_FLOW3D_GRID: Flow3DGrid = {
   unit: 1,
-  max: [24, 12, 24],
+  max: [48, 24, 48],
 }
 
 export const FLOW3D_MIN_SIZE = 0.5
 export const FLOW3D_MAX_SIZE = 12
-export const DEFAULT_NODE_OPACITY = 0.75
+export const DEFAULT_NODE_OPACITY = 0.95
 export const MIN_NODE_OPACITY = 0.15
 export const MAX_NODE_OPACITY = 1
 

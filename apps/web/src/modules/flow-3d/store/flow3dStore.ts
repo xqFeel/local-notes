@@ -2,6 +2,9 @@ import { create } from 'zustand'
 import type { ActivityEdgeType } from '@/modules/activity'
 import { FLOW3D_NODE_THEMES } from '../model/presets'
 import {
+  FLOW3D_MIN_FRAME_SIZE,
+  FRAME_CLEARANCE,
+  aabbIntersects,
   clampNodeSize,
   clampNodeToGrid,
   clampNumber,
@@ -145,6 +148,7 @@ export interface Flow3DState {
   resizeNode: (id: string, size: Vec3) => void
   resizeNodeGeometry: (id: string, position: Vec3, size: Vec3) => void
   moveFrame: (id: string, position: Vec3) => void
+  resizeFrameGeometry: (id: string, position: Vec3, size: Vec3) => void
   setNodeLabel: (id: string, label: string) => void
   setNodeTheme: (id: string, theme: string) => void
   setNodeOpacity: (opacity: number) => void
@@ -241,7 +245,16 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
           bestIndex = entry.index
         }
       }
-      globalOpacity = bestValue
+      const legacyDefaultOpacity = 0.75
+      const allLegacyDefault = document.nodes.every((node) => {
+        const value = clampNumber(
+          node.opacity ?? DEFAULT_NODE_OPACITY,
+          MIN_NODE_OPACITY,
+          MAX_NODE_OPACITY,
+        )
+        return Math.abs(value - legacyDefaultOpacity) < 0.001
+      })
+      globalOpacity = allLegacyDefault ? DEFAULT_NODE_OPACITY : bestValue
     }
     const nodes = document.nodes.map((node) => ({ ...node, opacity: globalOpacity }))
     set((state) => ({
@@ -370,17 +383,22 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
     ) {
       return
     }
+    const candidate = { ...node, x: resolved[0], y: resolved[1], z: resolved[2] }
     let parentId = node.parentId
     if (parentId) {
       const frame = state.frames.find((item) => item.id === parentId)
-      if (frame) {
-        const candidate = { ...node, x: resolved[0], y: resolved[1], z: resolved[2] }
-        if (!aabbContains(frameBounds(frame), nodeBounds(candidate), 0.05)) {
-          parentId = undefined
-        }
-      } else {
+      if (
+        !frame ||
+        !aabbContains(frameBounds(frame), nodeBounds(candidate), 0.05)
+      ) {
         parentId = undefined
       }
+    }
+    if (!parentId) {
+      const containing = state.frames.find((frame) =>
+        aabbContains(frameBounds(frame), nodeBounds(candidate), 0.05),
+      )
+      if (containing) parentId = containing.id
     }
     set({
       ...withHistory(state),
@@ -451,6 +469,12 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
         parentId = undefined
       }
     }
+    if (!parentId) {
+      const containing = state.frames.find((frame) =>
+        aabbContains(frameBounds(frame), nodeBounds(candidate), 0.05),
+      )
+      if (containing) parentId = containing.id
+    }
     candidate = { ...candidate, parentId }
     set({
       ...withHistory(state),
@@ -493,6 +517,64 @@ export const useFlow3DStore = create<Flow3DState>((set, get) => ({
           ? { ...node, x: node.x + dx, y: node.y + dy, z: node.z + dz }
           : node,
       ),
+      version: state.version + 1,
+    })
+  },
+
+  resizeFrameGeometry: (id, position, size) => {
+    const state = get()
+    if (state.readOnly) return
+    const frame = state.frames.find((item) => item.id === id)
+    if (!frame) return
+    const bounds = {
+      min: [-state.grid.max[0] / 2, 0, -state.grid.max[2] / 2] as Vec3,
+      max: [state.grid.max[0] / 2, state.grid.max[1], state.grid.max[2] / 2] as Vec3,
+    }
+    const nextSize: Vec3 = [0, 0, 0]
+    for (let index = 0; index < 3; index += 1) {
+      const limit = Math.max(FLOW3D_MIN_FRAME_SIZE, state.grid.max[index]! - 0.5)
+      nextSize[index] = clampNumber(
+        size[index]!,
+        FLOW3D_MIN_FRAME_SIZE,
+        limit,
+      )
+    }
+    const nextPosition: Vec3 = [
+      clampNumber(position[0], bounds.min[0] + nextSize[0] / 2, bounds.max[0] - nextSize[0] / 2),
+      clampNumber(position[1], bounds.min[1] + nextSize[1] / 2, bounds.max[1] - nextSize[1] / 2),
+      clampNumber(position[2], bounds.min[2] + nextSize[2] / 2, bounds.max[2] - nextSize[2] / 2),
+    ]
+    if (
+      Math.abs(nextSize[0] - frame.width) < 0.0001 &&
+      Math.abs(nextSize[1] - frame.height) < 0.0001 &&
+      Math.abs(nextSize[2] - frame.depth) < 0.0001 &&
+      Math.abs(nextPosition[0] - frame.x) < 0.0001 &&
+      Math.abs(nextPosition[1] - frame.y) < 0.0001 &&
+      Math.abs(nextPosition[2] - frame.z) < 0.0001
+    ) {
+      return
+    }
+    const candidate: Flow3DFrame = {
+      ...frame,
+      x: nextPosition[0],
+      y: nextPosition[1],
+      z: nextPosition[2],
+      width: nextSize[0],
+      height: nextSize[1],
+      depth: nextSize[2],
+    }
+    const candidateBounds = frameBounds(candidate)
+    if (
+      state.frames.some(
+        (other) =>
+          other.id !== id && aabbIntersects(candidateBounds, frameBounds(other), FRAME_CLEARANCE),
+      )
+    ) {
+      return
+    }
+    set({
+      ...withHistory(state),
+      frames: state.frames.map((item) => (item.id === id ? candidate : item)),
       version: state.version + 1,
     })
   },

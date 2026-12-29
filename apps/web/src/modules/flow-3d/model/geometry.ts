@@ -515,3 +515,410 @@ export function resolveAnchoredResize(
   }
   return { position: bestPosition, size: bestSize }
 }
+
+export const FLOW3D_MIN_FRAME_SIZE = 2
+
+export function buildFrameResizeAnchor(
+  frame: Flow3DFrame,
+  signs: { x: 1 | -1; y: 1 | -1; z: 1 | -1 },
+): ResizeAnchor {
+  const minX = frame.x - frame.width / 2
+  const maxX = frame.x + frame.width / 2
+  const minY = frame.y - frame.height / 2
+  const maxY = frame.y + frame.height / 2
+  const minZ = frame.z - frame.depth / 2
+  const maxZ = frame.z + frame.depth / 2
+  return {
+    x: { fixed: signs.x > 0 ? minX : maxX, direction: signs.x },
+    y: { fixed: signs.y > 0 ? minY : maxY, direction: signs.y },
+    z: { fixed: signs.z > 0 ? minZ : maxZ, direction: signs.z },
+  }
+}
+
+export function resolveAnchoredFrameResize(
+  frame: Flow3DFrame,
+  desiredSize: Vec3,
+  anchor: ResizeAnchor,
+  frames: Flow3DFrame[],
+  grid: Flow3DGrid,
+): NodeResizeResult {
+  const bounds = worldBounds(grid)
+  const originalSize: Vec3 = [frame.width, frame.height, frame.depth]
+  const originalPosition: Vec3 = [frame.x, frame.y, frame.z]
+  const axes = ['x', 'y', 'z'] as const
+  const size: Vec3 = [0, 0, 0]
+  for (let index = 0; index < 3; index += 1) {
+    const axisAnchor = anchor[axes[index]!]
+    const maxByBounds = axisAnchor
+      ? axisAnchor.direction > 0
+        ? bounds.max[index]! - axisAnchor.fixed
+        : axisAnchor.fixed - bounds.min[index]!
+      : Math.max(
+          frame[axes[index]!] + originalSize[index]! / 2,
+          bounds.max[index]! - (frame[axes[index]!] - originalSize[index]! / 2),
+        )
+    const maxByGrid = Math.max(FLOW3D_MIN_FRAME_SIZE, grid.max[index]! - 0.5)
+    const limit = Math.max(FLOW3D_MIN_FRAME_SIZE, Math.min(maxByBounds, maxByGrid))
+    size[index] = clampNumber(desiredSize[index]!, FLOW3D_MIN_FRAME_SIZE, limit)
+  }
+
+  const positionFor = (nextSize: Vec3): Vec3 => {
+    const result: Vec3 = [frame.x, frame.y, frame.z]
+    for (let index = 0; index < 3; index += 1) {
+      const axisAnchor = anchor[axes[index]!]
+      if (axisAnchor) {
+        result[index] = axisAnchor.fixed + axisAnchor.direction * nextSize[index]! / 2
+      }
+    }
+    return result
+  }
+  const frameFor = (nextSize: Vec3, position: Vec3): Flow3DFrame => ({
+    ...frame,
+    x: position[0],
+    y: position[1],
+    z: position[2],
+    width: nextSize[0],
+    height: nextSize[1],
+    depth: nextSize[2],
+  })
+  const overlaps = (position: Vec3, nextSize: Vec3): boolean => {
+    const candidate = frameBounds(frameFor(nextSize, position))
+    return frames.some(
+      (other) =>
+        other.id !== frame.id &&
+        aabbIntersects(candidate, frameBounds(other), FRAME_CLEARANCE),
+    )
+  }
+
+  const desiredPosition = positionFor(size)
+  if (!overlaps(desiredPosition, size)) {
+    return { position: desiredPosition, size }
+  }
+  if (overlaps(originalPosition, originalSize)) {
+    return { position: originalPosition, size: originalSize }
+  }
+
+  let low = 0
+  let high = 1
+  let bestPosition = originalPosition
+  let bestSize = originalSize
+  for (let iteration = 0; iteration < 18; iteration += 1) {
+    const mid = (low + high) / 2
+    const candidateSize: Vec3 = [
+      originalSize[0] + (size[0] - originalSize[0]) * mid,
+      originalSize[1] + (size[1] - originalSize[1]) * mid,
+      originalSize[2] + (size[2] - originalSize[2]) * mid,
+    ]
+    const candidatePosition = positionFor(candidateSize)
+    if (!overlaps(candidatePosition, candidateSize)) {
+      low = mid
+      bestPosition = candidatePosition
+      bestSize = candidateSize
+    } else {
+      high = mid
+    }
+  }
+  return { position: bestPosition, size: bestSize }
+}
+
+export const FRAME_SNAP_DISTANCE = 0.1
+export const FRAME_SNAP_GAP = 0.2
+
+function frameInsideSnapAxis(
+  center: number,
+  half: number,
+  min: number,
+  max: number,
+): number | null {
+  if (max - min < 2 * half + 0.1) return null
+  if (max - min < 2 * half + 2 * FRAME_SNAP_GAP) return (min + max) / 2
+  const innerMin = min + FRAME_SNAP_GAP + half
+  const innerMax = max - FRAME_SNAP_GAP - half
+  if (center <= innerMin + FRAME_SNAP_DISTANCE) return innerMin
+  if (center >= innerMax - FRAME_SNAP_DISTANCE) return innerMax
+  return null
+}
+
+function frameOutsideSnapAxis(
+  center: number,
+  half: number,
+  min: number,
+  max: number,
+): number | null {
+  if (center < min) {
+    if (center + half > min - FRAME_SNAP_GAP - FRAME_SNAP_DISTANCE) {
+      return min - FRAME_SNAP_GAP - half
+    }
+    return null
+  }
+  if (center > max) {
+    if (center - half < max + FRAME_SNAP_GAP + FRAME_SNAP_DISTANCE) {
+      return max + FRAME_SNAP_GAP + half
+    }
+    return null
+  }
+  return null
+}
+
+/**
+ * Frame interception snap with hysteresis:
+ * - a child node snaps flush inside its frame; it only leaves once dragged
+ *   beyond the movement threshold past the border;
+ * - an external node is held flush outside until its centre enters deeper
+ *   than the threshold, then snaps inside.
+ * Only XZ is snapped; Y is preserved.
+ */
+export function snapNodeToFrames(
+  node: Pick<Flow3DNode, 'x' | 'y' | 'z' | 'width' | 'height' | 'depth' | 'parentId'>,
+  position: Vec3,
+  frames: Flow3DFrame[],
+  grid: Flow3DGrid,
+  previousPosition?: Vec3,
+): Vec3 {
+  if (!frames.length) return position
+  const bounds = worldBounds(grid)
+  const halfW = node.width / 2
+  const halfD = node.depth / 2
+  const nodeMinY = position[1] - node.height / 2
+  const nodeMaxY = position[1] + node.height / 2
+  const threshold = FRAME_SNAP_DISTANCE
+  let best: { position: Vec3; distance: number } | null = null
+
+  for (const frame of frames) {
+    const frameBox = frameBounds(frame)
+    if (nodeMaxY < frameBox.min[1] || nodeMinY > frameBox.max[1]) continue
+    const cx = position[0]
+    const cz = position[2]
+    const minX = frameBox.min[0]
+    const maxX = frameBox.max[0]
+    const minZ = frameBox.min[2]
+    const maxZ = frameBox.max[2]
+    const fitsInside =
+      maxX - minX >= 2 * halfW + 0.1 && maxZ - minZ >= 2 * halfD + 0.1
+    const previous = previousPosition ?? position
+    const previousCenterInside =
+      previous[0] > minX &&
+      previous[0] < maxX &&
+      previous[2] > minZ &&
+      previous[2] < maxZ
+    const wasInside = node.parentId === frame.id || previousCenterInside
+    let targetInside = wasInside
+
+    if (fitsInside) {
+      if (wasInside) {
+        const outsideBeyondThreshold =
+          cx < minX - threshold ||
+          cx > maxX + threshold ||
+          cz < minZ - threshold ||
+          cz > maxZ + threshold
+        targetInside = !outsideBeyondThreshold
+      } else {
+        const entryX = Math.min(threshold, halfW + FRAME_SNAP_GAP)
+        const entryZ = Math.min(threshold, halfD + FRAME_SNAP_GAP)
+        const depthX = Math.min(cx - minX, maxX - cx)
+        const depthZ = Math.min(cz - minZ, maxZ - cz)
+        targetInside = depthX > entryX && depthZ > entryZ
+      }
+    } else {
+      targetInside = false
+    }
+
+    let nextX = cx
+    let nextZ = cz
+    if (targetInside) {
+      const snappedX = frameInsideSnapAxis(cx, halfW, minX, maxX)
+      const snappedZ = frameInsideSnapAxis(cz, halfD, minZ, maxZ)
+      if (snappedX === null && snappedZ === null) continue
+      nextX = snappedX ?? cx
+      nextZ = snappedZ ?? cz
+    } else {
+      const centerInside =
+        cx >= minX && cx <= maxX && cz >= minZ && cz <= maxZ
+      if (centerInside) {
+        // Centre is still within the frame border band; push to nearest side.
+        const dxMin = cx - minX
+        const dxMax = maxX - cx
+        const dzMin = cz - minZ
+        const dzMax = maxZ - cz
+        const minDistance = Math.min(dxMin, dxMax, dzMin, dzMax)
+        if (minDistance === dxMin) nextX = minX - FRAME_SNAP_GAP - halfW
+        else if (minDistance === dxMax) nextX = maxX + FRAME_SNAP_GAP + halfW
+        else if (minDistance === dzMin) nextZ = minZ - FRAME_SNAP_GAP - halfD
+        else nextZ = maxZ + FRAME_SNAP_GAP + halfD
+        // Keep the other axis near an outer border snap if applicable.
+        if (minDistance === dxMin || minDistance === dxMax) {
+          const snappedZ = frameOutsideSnapAxis(cz, halfD, minZ, maxZ)
+          if (snappedZ !== null) nextZ = snappedZ
+        } else {
+          const snappedX = frameOutsideSnapAxis(cx, halfW, minX, maxX)
+          if (snappedX !== null) nextX = snappedX
+        }
+      } else {
+        const snappedX = frameOutsideSnapAxis(cx, halfW, minX, maxX)
+        const snappedZ = frameOutsideSnapAxis(cz, halfD, minZ, maxZ)
+        if (snappedX === null && snappedZ === null) continue
+        nextX = snappedX ?? cx
+        nextZ = snappedZ ?? cz
+      }
+    }
+
+    if (Math.abs(nextX - cx) < 1e-4 && Math.abs(nextZ - cz) < 1e-4) continue
+    const clampedX = clampNumber(nextX, bounds.min[0] + halfW, bounds.max[0] - halfW)
+    const clampedZ = clampNumber(nextZ, bounds.min[2] + halfD, bounds.max[2] - halfD)
+    const distance = Math.hypot(clampedX - cx, clampedZ - cz)
+    if (!best || distance < best.distance) {
+      best = {
+        position: [clampedX, position[1], clampedZ],
+        distance,
+      }
+    }
+  }
+  return best ? best.position : position
+}
+
+/**
+ * Applies Frame-edge snapping to a resize result while preserving the
+ * opposite anchor face/corner. A node anchored inside a frame cannot grow
+ * across its inner border; an outside node stops flush outside the border.
+ */
+export function constrainResizeToFrames(
+  startNode: Flow3DNode,
+  position: Vec3,
+  size: Vec3,
+  anchor: ResizeAnchor,
+  frames: Flow3DFrame[],
+  grid: Flow3DGrid,
+): NodeResizeResult {
+  if (!frames.length) return { position, size }
+  void grid
+  const nextSize: Vec3 = [size[0], size[1], size[2]]
+  const nextPosition: Vec3 = [position[0], position[1], position[2]]
+  const originalSize: Vec3 = [startNode.width, startNode.height, startNode.depth]
+  const startBox = nodeBounds(startNode)
+  const axes: Array<{ key: 'x' | 'z'; index: 0 | 2 }> = [
+    { key: 'x', index: 0 },
+    { key: 'z', index: 2 },
+  ]
+
+  for (const frame of frames) {
+    const frameBox = frameBounds(frame)
+    const candidateMinY = position[1] - nextSize[1] / 2
+    const candidateMaxY = position[1] + nextSize[1] / 2
+    if (candidateMaxY <= frameBox.min[1] + 1e-4 || candidateMinY >= frameBox.max[1] - 1e-4) {
+      continue
+    }
+    const startInside =
+      startNode.parentId === frame.id ||
+      (startNode.x > frameBox.min[0] &&
+        startNode.x < frameBox.max[0] &&
+        startNode.z > frameBox.min[2] &&
+        startNode.z < frameBox.max[2])
+
+    for (const { key, index } of axes) {
+      const anchorAxis = anchor[key]
+      const changed = Math.abs(nextSize[index] - originalSize[index]) > 1e-4
+      if (startInside) {
+        const lo = frameBox.min[index] + FRAME_SNAP_GAP
+        const hi = frameBox.max[index] - FRAME_SNAP_GAP
+        if (anchorAxis) {
+          const boundary = anchorAxis.direction > 0 ? hi : lo
+          const maxSize =
+            anchorAxis.direction > 0 ? boundary - anchorAxis.fixed : anchorAxis.fixed - boundary
+          if (maxSize > 0) {
+            if (nextSize[index] > maxSize) {
+              nextSize[index] = maxSize
+            } else if (changed) {
+              const edge = anchorAxis.fixed + anchorAxis.direction * nextSize[index]
+              const distance = (boundary - edge) * anchorAxis.direction
+              if (distance >= 0 && distance <= FRAME_SNAP_DISTANCE) {
+                nextSize[index] = maxSize
+              }
+            }
+          }
+        } else if (changed && startNode.primitive !== 'cylinder') {
+          const center = position[index]
+          const maxSize = 2 * Math.min(center - lo, hi - center)
+          if (maxSize > 0) {
+            if (nextSize[index] > maxSize) nextSize[index] = maxSize
+            else if (changed) {
+              const edge = center + nextSize[index] / 2
+              if (hi - edge <= FRAME_SNAP_DISTANCE) nextSize[index] = maxSize
+            }
+          }
+        } else if (changed && startNode.primitive === 'cylinder') {
+          const center = position[index]
+          const maxSize = 2 * Math.min(center - lo, hi - center)
+          if (maxSize > 0 && nextSize[index] > maxSize) nextSize[index] = maxSize
+        }
+      } else {
+        const startMin = startBox.min[index]
+        const startMax = startBox.max[index]
+        if (startMax <= frameBox.min[index] + 1e-4) {
+          const boundary = frameBox.min[index] - FRAME_SNAP_GAP
+          if (anchorAxis) {
+            if (anchorAxis.direction > 0) {
+              const maxSize = boundary - anchorAxis.fixed
+              if (maxSize > 0) {
+                if (nextSize[index] > maxSize) nextSize[index] = maxSize
+                else if (changed) {
+                  const edge = anchorAxis.fixed + nextSize[index]
+                  if (boundary - edge <= FRAME_SNAP_DISTANCE) nextSize[index] = maxSize
+                }
+              }
+            }
+          } else if (changed) {
+            const center = position[index]
+            if (center < boundary) {
+              const maxSize = 2 * (boundary - center)
+              if (maxSize > 0) {
+                if (nextSize[index] > maxSize) nextSize[index] = maxSize
+                else if (boundary - (center + nextSize[index] / 2) <= FRAME_SNAP_DISTANCE) {
+                  nextSize[index] = maxSize
+                }
+              }
+            }
+          }
+        } else if (startMin >= frameBox.max[index] - 1e-4) {
+          const boundary = frameBox.max[index] + FRAME_SNAP_GAP
+          if (anchorAxis) {
+            if (anchorAxis.direction < 0) {
+              const maxSize = anchorAxis.fixed - boundary
+              if (maxSize > 0) {
+                if (nextSize[index] > maxSize) nextSize[index] = maxSize
+                else if (changed) {
+                  const edge = anchorAxis.fixed - nextSize[index]
+                  if (edge - boundary <= FRAME_SNAP_DISTANCE) nextSize[index] = maxSize
+                }
+              }
+            }
+          } else if (changed) {
+            const center = position[index]
+            if (center > boundary) {
+              const maxSize = 2 * (center - boundary)
+              if (maxSize > 0) {
+                if (nextSize[index] > maxSize) nextSize[index] = maxSize
+                else if (center - nextSize[index] / 2 - boundary <= FRAME_SNAP_DISTANCE) {
+                  nextSize[index] = maxSize
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (startNode.primitive === 'cylinder') {
+      const diameter = Math.min(nextSize[0], nextSize[2])
+      nextSize[0] = diameter
+      nextSize[2] = diameter
+    }
+    for (const { key, index } of axes) {
+      const anchorAxis = anchor[key]
+      if (anchorAxis) {
+        nextPosition[index] = anchorAxis.fixed + anchorAxis.direction * nextSize[index] / 2
+      }
+    }
+  }
+
+  return { position: nextPosition, size: nextSize }
+}

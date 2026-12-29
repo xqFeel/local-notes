@@ -100,7 +100,7 @@ export function Flow3DDock({
       </div>
       <div className="flow3d-dock-divider" />
       <div className="flow3d-dock-group">
-        <Tooltip content={moveEnabled ? '关闭移动' : '开启移动（可拖动所有模型）'}>
+        <Tooltip content={moveEnabled ? '关闭移动控制器' : '开启移动控制器'}>
           <button
             type="button"
             className={clsx('flow3d-tool flow3d-tool-text', moveEnabled && 'active')}
@@ -110,7 +110,7 @@ export function Flow3DDock({
             移动
           </button>
         </Tooltip>
-        <Tooltip content={scaleEnabled ? '关闭缩放' : '开启缩放（可缩放所有模型）'}>
+        <Tooltip content={scaleEnabled ? '关闭缩放控制器' : '开启缩放控制器'}>
           <button
             type="button"
             className={clsx('flow3d-tool flow3d-tool-text', scaleEnabled && 'active')}

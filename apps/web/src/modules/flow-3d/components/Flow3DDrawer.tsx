@@ -15,15 +15,71 @@ import {
 } from '../model/types'
 import { useFlow3DStore } from '../store/flow3dStore'
 
+/** Global transform switches shared by model and Frame drawers. */
+function TransformSwitches() {
+  const readOnly = useFlow3DStore((state) => state.readOnly)
+  const moveEnabled = useFlow3DStore((state) => state.moveEnabled)
+  const scaleEnabled = useFlow3DStore((state) => state.scaleEnabled)
+  const resizeEnabled = useFlow3DStore((state) => state.resizeEnabled)
+  const setMoveEnabled = useFlow3DStore((state) => state.setMoveEnabled)
+  const setScaleEnabled = useFlow3DStore((state) => state.setScaleEnabled)
+  const setResizeEnabled = useFlow3DStore((state) => state.setResizeEnabled)
+
+  return (
+    <section className="flow3d-drawer-section">
+      <span className="flow3d-drawer-label">变换（全部对象）</span>
+      <div className="flow3d-switch-list">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={moveEnabled}
+          className={clsx('flow3d-switch-row', moveEnabled && 'active')}
+          disabled={readOnly}
+          onClick={() => setMoveEnabled(!moveEnabled)}
+        >
+          <span>移动</span>
+          <span className="flow3d-switch-track" aria-hidden="true">
+            <span className="flow3d-switch-thumb" />
+          </span>
+        </button>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={scaleEnabled}
+          className={clsx('flow3d-switch-row', scaleEnabled && 'active')}
+          disabled={readOnly}
+          onClick={() => setScaleEnabled(!scaleEnabled)}
+        >
+          <span>缩放</span>
+          <span className="flow3d-switch-track" aria-hidden="true">
+            <span className="flow3d-switch-thumb" />
+          </span>
+        </button>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={resizeEnabled}
+          className={clsx('flow3d-switch-row', resizeEnabled && 'active')}
+          disabled={readOnly}
+          onClick={() => setResizeEnabled(!resizeEnabled)}
+        >
+          <span>调整尺寸</span>
+          <span className="flow3d-switch-track" aria-hidden="true">
+            <span className="flow3d-switch-thumb" />
+          </span>
+        </button>
+      </div>
+    </section>
+  )
+}
+
 /** Right-top inspector: label/opacity/color/shape for models plus global transform switches. */
 export function Flow3DDrawer() {
   const selected = useFlow3DStore((state) => state.selected)
   const nodes = useFlow3DStore((state) => state.nodes)
   const edges = useFlow3DStore((state) => state.edges)
+  const frames = useFlow3DStore((state) => state.frames)
   const readOnly = useFlow3DStore((state) => state.readOnly)
-  const moveEnabled = useFlow3DStore((state) => state.moveEnabled)
-  const scaleEnabled = useFlow3DStore((state) => state.scaleEnabled)
-  const resizeEnabled = useFlow3DStore((state) => state.resizeEnabled)
   const globalOpacity = useFlow3DStore((state) => state.nodeOpacity)
   const select = useFlow3DStore((state) => state.select)
   const setNodeLabel = useFlow3DStore((state) => state.setNodeLabel)
@@ -32,15 +88,14 @@ export function Flow3DDrawer() {
   const setNodePrimitive = useFlow3DStore((state) => state.setNodePrimitive)
   const setEdgeType = useFlow3DStore((state) => state.setEdgeType)
   const setEdgeShape = useFlow3DStore((state) => state.setEdgeShape)
-  const setMoveEnabled = useFlow3DStore((state) => state.setMoveEnabled)
-  const setScaleEnabled = useFlow3DStore((state) => state.setScaleEnabled)
-  const setResizeEnabled = useFlow3DStore((state) => state.setResizeEnabled)
 
   const selectedNode =
     selected?.kind === 'node' ? nodes.find((node) => node.id === selected.id) ?? null : null
   const selectedEdge =
     selected?.kind === 'edge' ? edges.find((edge) => edge.id === selected.id) ?? null : null
-  const open = Boolean(selectedNode || selectedEdge)
+  const selectedFrame =
+    selected?.kind === 'frame' ? frames.find((frame) => frame.id === selected.id) ?? null : null
+  const open = Boolean(selectedNode || selectedEdge || selectedFrame)
   const [labelDraft, setLabelDraft] = useState('')
 
   const selectedNodeId = selectedNode?.id ?? null
@@ -69,7 +124,7 @@ export function Flow3DDrawer() {
       aria-hidden={!open}
     >
       <div className="flow3d-drawer-head">
-        <strong>{selectedNode ? '模型' : '连线'}</strong>
+        <strong>{selectedNode ? '模型' : selectedEdge ? '连线' : 'Frame'}</strong>
         <button
           type="button"
           className="flow3d-drawer-close"
@@ -201,52 +256,11 @@ export function Flow3DDrawer() {
             </div>
           </section>
 
-          <section className="flow3d-drawer-section">
-            <span className="flow3d-drawer-label">变换（全部模型）</span>
-            <div className="flow3d-switch-list">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={moveEnabled}
-                className={clsx('flow3d-switch-row', moveEnabled && 'active')}
-                disabled={readOnly}
-                onClick={() => setMoveEnabled(!moveEnabled)}
-              >
-                <span>移动</span>
-                <span className="flow3d-switch-track" aria-hidden="true">
-                  <span className="flow3d-switch-thumb" />
-                </span>
-              </button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={scaleEnabled}
-                className={clsx('flow3d-switch-row', scaleEnabled && 'active')}
-                disabled={readOnly}
-                onClick={() => setScaleEnabled(!scaleEnabled)}
-              >
-                <span>缩放</span>
-                <span className="flow3d-switch-track" aria-hidden="true">
-                  <span className="flow3d-switch-thumb" />
-                </span>
-              </button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={resizeEnabled}
-                className={clsx('flow3d-switch-row', resizeEnabled && 'active')}
-                disabled={readOnly}
-                onClick={() => setResizeEnabled(!resizeEnabled)}
-              >
-                <span>调整尺寸</span>
-                <span className="flow3d-switch-track" aria-hidden="true">
-                  <span className="flow3d-switch-thumb" />
-                </span>
-              </button>
-            </div>
-          </section>
+          <TransformSwitches />
         </>
       ) : null}
+
+      {selectedFrame ? <TransformSwitches /> : null}
 
       {selectedEdge ? (
         <>

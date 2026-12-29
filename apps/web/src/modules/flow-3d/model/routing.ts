@@ -16,6 +16,8 @@ export const EDGE_ENDPOINT_LEAD = 0.34
 
 const EPS = 1e-4
 const ROUTE_MARGIN = 0.8
+const LOCAL_OBSTACLE_MARGIN = 2
+const MAX_ASTAR_EXPANSIONS = 150000
 
 function pointStrictlyInBox(point: Vec3, box: AABB): boolean {
   return (
@@ -71,6 +73,20 @@ function axisSegmentHitsBoxInterior(a: Vec3, b: Vec3, box: AABB): boolean {
     maxZ > box.min[2] + EPS &&
     minZ < box.max[2] - EPS
   )
+}
+
+export function polylineIntersectsBox(points: Vec3[], box: AABB): boolean {
+  for (let index = 0; index < points.length - 1; index += 1) {
+    if (segmentIntersectsBox(points[index]!, points[index + 1]!, box)) return true
+  }
+  return false
+}
+
+function polylineHitsAnyBox(points: Vec3[], boxes: AABB[]): boolean {
+  for (const box of boxes) {
+    if (polylineIntersectsBox(points, box)) return true
+  }
+  return false
 }
 
 function addScaled(point: Vec3, direction: Vec3, amount: number): Vec3 {
@@ -175,6 +191,7 @@ class MinHeap {
   }
 }
 
+/** Sparse A* on the coordinate-compressed grid: memory is proportional to visited cells. */
 function findOrthogonalLeg(
   start: Vec3,
   goal: Vec3,
@@ -204,24 +221,20 @@ function findOrthogonalLeg(
 
   const strideX = ny * nz
   const strideY = nz
-  const total = nx * strideX
   const startIdx = sx * strideX + sy * strideY + sz
   const goalIdx = gx * strideX + gy * strideY + gz
-  const gScore = new Float64Array(total)
-  gScore.fill(Number.POSITIVE_INFINITY)
-  const cameFrom = new Int32Array(total)
-  cameFrom.fill(-1)
-  const closed = new Uint8Array(total)
+  if (startIdx === goalIdx) return [start, goal]
 
-  const heuristic = (ix: number, iy: number, iz: number): number =>
-    Math.abs(xs[ix]! - goal[0]) + Math.abs(ys[iy]! - goal[1]) + Math.abs(zs[iz]! - goal[2])
-
-  const open = new MinHeap()
-  gScore[startIdx] = 0
-  open.push(startIdx, heuristic(sx, sy, sz))
-
+  const gScore = new Map<number, number>()
+  const cameFrom = new Map<number, number>()
+  const closed = new Set<number>()
   const blockedCache = new Map<number, boolean>()
-  const isBlocked = (a: Vec3, b: Vec3, edgeKey: number): boolean => {
+  const heuristic = (ix: number, iy: number, iz: number): number =>
+    Math.abs(xs[ix]! - goal[0]) +
+    Math.abs(ys[iy]! - goal[1]) +
+    Math.abs(zs[iz]! - goal[2])
+
+  const axisBlocked = (a: Vec3, b: Vec3, edgeKey: number): boolean => {
     const cached = blockedCache.get(edgeKey)
     if (cached !== undefined) return cached
     let blocked = false
@@ -235,132 +248,128 @@ function findOrthogonalLeg(
     return blocked
   }
 
-  const relax = (
-    currentIdx: number,
-    neighborIdx: number,
-    cost: number,
-    currentPoint: Vec3,
-    neighborPoint: Vec3,
-    nix: number,
-    niy: number,
-    niz: number,
-    edgeKey: number,
-  ) => {
-    if (closed[neighborIdx]) return
-    if (isBlocked(currentPoint, neighborPoint, edgeKey)) return
-    const tentative = gScore[currentIdx]! + cost
-    if (tentative >= gScore[neighborIdx]!) return
-    gScore[neighborIdx] = tentative
-    cameFrom[neighborIdx] = currentIdx
-    open.push(neighborIdx, tentative + heuristic(nix, niy, niz))
-  }
+  const open = new MinHeap()
+  gScore.set(startIdx, 0)
+  open.push(startIdx, heuristic(sx, sy, sz))
+  let expansions = 0
 
   while (open.size > 0) {
     const currentIdx = open.pop()!
-    if (closed[currentIdx]) continue
-    closed[currentIdx] = 1
+    if (closed.has(currentIdx)) continue
+    closed.add(currentIdx)
+    expansions += 1
+    if (expansions > MAX_ASTAR_EXPANSIONS) return null
     if (currentIdx === goalIdx) break
+
     const ix = Math.floor(currentIdx / strideX)
     const rem = currentIdx - ix * strideX
     const iy = Math.floor(rem / strideY)
     const iz = rem - iy * strideY
     const currentPoint: Vec3 = [xs[ix]!, ys[iy]!, zs[iz]!]
+    const currentScore = gScore.get(currentIdx)!
+
+    const relax = (
+      neighborIdx: number,
+      cost: number,
+      neighborPoint: Vec3,
+      nix: number,
+      niy: number,
+      niz: number,
+      edgeKey: number,
+    ) => {
+      if (closed.has(neighborIdx)) return
+      if (axisBlocked(currentPoint, neighborPoint, edgeKey)) return
+      const tentative = currentScore + cost
+      if (tentative >= (gScore.get(neighborIdx) ?? Number.POSITIVE_INFINITY)) return
+      gScore.set(neighborIdx, tentative)
+      cameFrom.set(neighborIdx, currentIdx)
+      open.push(neighborIdx, tentative + heuristic(nix, niy, niz))
+    }
 
     if (ix > 0) {
       const nix = ix - 1
       relax(
-        currentIdx,
         currentIdx - strideX,
         xs[ix]! - xs[nix]!,
-        currentPoint,
         [xs[nix]!, ys[iy]!, zs[iz]!],
         nix,
         iy,
         iz,
-        currentIdx * 2,
+        currentIdx * 6,
       )
     }
     if (ix < nx - 1) {
       const nix = ix + 1
       relax(
-        currentIdx,
         currentIdx + strideX,
         xs[nix]! - xs[ix]!,
-        currentPoint,
         [xs[nix]!, ys[iy]!, zs[iz]!],
         nix,
         iy,
         iz,
-        currentIdx * 2 + 1,
+        currentIdx * 6 + 1,
       )
     }
     if (iy > 0) {
       const niy = iy - 1
       relax(
-        currentIdx,
         currentIdx - strideY,
         ys[iy]! - ys[niy]!,
-        currentPoint,
         [xs[ix]!, ys[niy]!, zs[iz]!],
         ix,
         niy,
         iz,
-        (currentIdx + total) * 2,
+        currentIdx * 6 + 2,
       )
     }
     if (iy < ny - 1) {
       const niy = iy + 1
       relax(
-        currentIdx,
         currentIdx + strideY,
         ys[niy]! - ys[iy]!,
-        currentPoint,
         [xs[ix]!, ys[niy]!, zs[iz]!],
         ix,
         niy,
         iz,
-        (currentIdx + total) * 2 + 1,
+        currentIdx * 6 + 3,
       )
     }
     if (iz > 0) {
       const niz = iz - 1
       relax(
-        currentIdx,
         currentIdx - 1,
         zs[iz]! - zs[niz]!,
-        currentPoint,
         [xs[ix]!, ys[iy]!, zs[niz]!],
         ix,
         iy,
         niz,
-        (currentIdx + total * 2) * 2,
+        currentIdx * 6 + 4,
       )
     }
     if (iz < nz - 1) {
       const niz = iz + 1
       relax(
-        currentIdx,
         currentIdx + 1,
         zs[niz]! - zs[iz]!,
-        currentPoint,
         [xs[ix]!, ys[iy]!, zs[niz]!],
         ix,
         iy,
         niz,
-        (currentIdx + total * 2) * 2 + 1,
+        currentIdx * 6 + 5,
       )
     }
   }
 
-  if (cameFrom[goalIdx] === -1 && startIdx !== goalIdx) return null
+  if (!cameFrom.has(goalIdx)) return null
   const indices: number[] = []
   let cursor = goalIdx
-  while (cursor !== -1) {
+  while (true) {
     indices.push(cursor)
     if (cursor === startIdx) break
-    cursor = cameFrom[cursor]!
+    const previous = cameFrom.get(cursor)
+    if (previous === undefined) return null
+    cursor = previous
   }
-  if (indices[indices.length - 1] !== startIdx) return null
   indices.reverse()
   const points: Vec3[] = indices.map((idx) => {
     const ix = Math.floor(idx / strideX)
@@ -372,6 +381,60 @@ function findOrthogonalLeg(
   points[0] = start
   points[points.length - 1] = goal
   return points
+}
+
+const AXIS_ORDERS: Array<[number, number, number]> = [
+  [0, 2, 1],
+  [2, 0, 1],
+  [0, 1, 2],
+  [2, 1, 0],
+  [1, 0, 2],
+  [1, 2, 0],
+]
+
+function directLegHits(a: Vec3, b: Vec3, obstacles: AABB[]): boolean {
+  for (const box of obstacles) {
+    if (axisSegmentHitsBoxInterior(a, b, box)) return true
+  }
+  return false
+}
+
+function buildDirectLeg(a: Vec3, b: Vec3, obstacles: AABB[]): Vec3[] | null {
+  if (distance(a, b) < 1e-5) return [a]
+  for (const order of AXIS_ORDERS) {
+    const points: Vec3[] = [a]
+    const current: Vec3 = [a[0], a[1], a[2]]
+    let blocked = false
+    for (const axis of order) {
+      const target = b[axis]!
+      if (Math.abs(current[axis]! - target) <= 1e-5) continue
+      const next: Vec3 = [current[0], current[1], current[2]]
+      next[axis] = target
+      if (directLegHits(current, next, obstacles)) {
+        blocked = true
+        break
+      }
+      points.push(next)
+      current[0] = next[0]
+      current[1] = next[1]
+      current[2] = next[2]
+    }
+    if (!blocked) return points
+  }
+  return null
+}
+
+function tryDirectRoute(
+  anchors: Vec3[],
+  obstacles: AABB[],
+): Vec3[] | null {
+  const result: Vec3[] = [anchors[0]!]
+  for (let index = 0; index < anchors.length - 1; index += 1) {
+    const leg = buildDirectLeg(anchors[index]!, anchors[index + 1]!, obstacles)
+    if (!leg) return null
+    result.push(...leg.slice(1))
+  }
+  return result
 }
 
 function fallbackLeg(a: Vec3, b: Vec3): Vec3[] {
@@ -416,6 +479,101 @@ function simplifyOrthogonal(points: Vec3[]): Vec3[] {
   return result
 }
 
+function localObstacles(obstacles: AABB[], anchors: Vec3[]): AABB[] {
+  if (obstacles.length <= 8) return obstacles
+  let minX = Number.POSITIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (const point of anchors) {
+    minX = Math.min(minX, point[0])
+    minY = Math.min(minY, point[1])
+    minZ = Math.min(minZ, point[2])
+    maxX = Math.max(maxX, point[0])
+    maxY = Math.max(maxY, point[1])
+    maxZ = Math.max(maxZ, point[2])
+  }
+  minX -= LOCAL_OBSTACLE_MARGIN
+  minY -= LOCAL_OBSTACLE_MARGIN
+  minZ -= LOCAL_OBSTACLE_MARGIN
+  maxX += LOCAL_OBSTACLE_MARGIN
+  maxY += LOCAL_OBSTACLE_MARGIN
+  maxZ += LOCAL_OBSTACLE_MARGIN
+  return obstacles.filter(
+    (box) =>
+      box.max[0] >= minX &&
+      box.min[0] <= maxX &&
+      box.max[1] >= minY &&
+      box.min[1] <= maxY &&
+      box.max[2] >= minZ &&
+      box.min[2] <= maxZ,
+  )
+}
+
+function buildGrids(
+  anchors: Vec3[],
+  obstacles: AABB[],
+  routeBounds: AABB,
+  start: Vec3,
+  end: Vec3,
+): AxisGrids {
+  const xValues: number[] = [routeBounds.min[0], routeBounds.max[0], start[0], end[0]]
+  const yValues: number[] = [routeBounds.min[1], routeBounds.max[1], start[1], end[1]]
+  const zValues: number[] = [routeBounds.min[2], routeBounds.max[2], start[2], end[2]]
+  for (const anchor of anchors) {
+    xValues.push(anchor[0])
+    yValues.push(anchor[1])
+    zValues.push(anchor[2])
+  }
+  for (const box of obstacles) {
+    xValues.push(
+      clampNumber(box.min[0], routeBounds.min[0], routeBounds.max[0]),
+      clampNumber(box.max[0], routeBounds.min[0], routeBounds.max[0]),
+    )
+    yValues.push(
+      clampNumber(box.min[1], routeBounds.min[1], routeBounds.max[1]),
+      clampNumber(box.max[1], routeBounds.min[1], routeBounds.max[1]),
+    )
+    zValues.push(
+      clampNumber(box.min[2], routeBounds.min[2], routeBounds.max[2]),
+      clampNumber(box.max[2], routeBounds.min[2], routeBounds.max[2]),
+    )
+  }
+  return {
+    xs: uniqueSorted(xValues),
+    ys: uniqueSorted(yValues),
+    zs: uniqueSorted(zValues),
+  }
+}
+
+function routeAnchorsWithObstacles(
+  anchors: Vec3[],
+  obstacles: AABB[],
+  routeBounds: AABB,
+  start: Vec3,
+  end: Vec3,
+): Vec3[] | null {
+  if (!anchors.length) return null
+  const direct = tryDirectRoute(anchors, obstacles)
+  if (direct) return simplifyOrthogonal(direct)
+
+  const grids = buildGrids(anchors, obstacles, routeBounds, start, end)
+  const routedPoints: Vec3[] = [anchors[0]!]
+  for (let index = 0; index < anchors.length - 1; index += 1) {
+    const leg = findOrthogonalLeg(
+      anchors[index]!,
+      anchors[index + 1]!,
+      grids,
+      obstacles,
+    )
+    if (!leg) return null
+    routedPoints.push(...leg.slice(1))
+  }
+  return simplifyOrthogonal(routedPoints)
+}
+
 export function edgeObstacles(edge: Flow3DEdge, nodes: Flow3DNode[]): AABB[] {
   void edge
   return nodes.map((node) => expandAABB(nodeBounds(node), EDGE_ROUTE_CLEARANCE))
@@ -428,9 +586,9 @@ export interface EdgePath {
 }
 
 /**
- * Routes an edge as an obstacle-free orthogonal polyline. Every segment is
- * axis-aligned; nodes are inflated by clearance so neither thin lines nor
- * pipes can intersect a model body.
+ * Routes an edge as an obstacle-free orthogonal polyline. Nodes are inflated
+ * by clearance; the fast path tests simple orthogonal connectors first and
+ * falls back to a sparse A* restricted to nearby obstacles.
  */
 export function buildEdgePath(
   edge: Flow3DEdge,
@@ -451,7 +609,10 @@ export function buildEdgePath(
     clampPoint(point, routeBounds),
   )
 
-  const attemptRoute = (clearance: number, lead: number): Vec3[] | null => {
+  const attemptRoute = (
+    clearance: number,
+    lead: number,
+  ): Vec3[] | null => {
     const leadStart = clampPoint(
       addScaled(start, endpoints.sourceNormal, lead),
       routeBounds,
@@ -465,54 +626,30 @@ export function buildEdgePath(
     )
     if (!anchors.length) return null
 
-    const obstacles = nodes.map((node) =>
+    const allObstacles = nodes.map((node) =>
       expandAABB(nodeBounds(node), clearance),
     )
-    const xValues: number[] = [routeBounds.min[0], routeBounds.max[0], start[0], end[0]]
-    const yValues: number[] = [routeBounds.min[1], routeBounds.max[1], start[1], end[1]]
-    const zValues: number[] = [routeBounds.min[2], routeBounds.max[2], start[2], end[2]]
-    for (const anchor of anchors) {
-      xValues.push(anchor[0])
-      yValues.push(anchor[1])
-      zValues.push(anchor[2])
+    const nearby = localObstacles(allObstacles, anchors)
+    if (nearby.length < allObstacles.length) {
+      const localRoute = routeAnchorsWithObstacles(anchors, nearby, routeBounds, start, end)
+      if (localRoute) {
+        const excluded = allObstacles.filter((box) => !nearby.includes(box))
+        if (!polylineHitsAnyBox(localRoute, excluded)) {
+          return simplifyOrthogonal([start, ...localRoute, end])
+        }
+      }
     }
-    for (const box of obstacles) {
-      xValues.push(
-        clampNumber(box.min[0], routeBounds.min[0], routeBounds.max[0]),
-        clampNumber(box.max[0], routeBounds.min[0], routeBounds.max[0]),
-      )
-      yValues.push(
-        clampNumber(box.min[1], routeBounds.min[1], routeBounds.max[1]),
-        clampNumber(box.max[1], routeBounds.min[1], routeBounds.max[1]),
-      )
-      zValues.push(
-        clampNumber(box.min[2], routeBounds.min[2], routeBounds.max[2]),
-        clampNumber(box.max[2], routeBounds.min[2], routeBounds.max[2]),
-      )
-    }
-    const grids: AxisGrids = {
-      xs: uniqueSorted(xValues),
-      ys: uniqueSorted(yValues),
-      zs: uniqueSorted(zValues),
-    }
-
-    const routedPoints: Vec3[] = [anchors[0]!]
-    for (let index = 0; index < anchors.length - 1; index += 1) {
-      const from = anchors[index]!
-      const to = anchors[index + 1]!
-      const leg = findOrthogonalLeg(from, to, grids, obstacles)
-      if (!leg) return null
-      routedPoints.push(...leg.slice(1))
-    }
-    return simplifyOrthogonal([start, ...routedPoints, end])
+    const globalRoute = routeAnchorsWithObstacles(anchors, allObstacles, routeBounds, start, end)
+    if (!globalRoute) return null
+    return simplifyOrthogonal([start, ...globalRoute, end])
   }
 
-  const points =
-    attemptRoute(EDGE_ROUTE_CLEARANCE, EDGE_ENDPOINT_LEAD) ??
+  let points = attemptRoute(EDGE_ROUTE_CLEARANCE, EDGE_ENDPOINT_LEAD)
+  if (!points) {
     // Nodes can legally sit only 0.2 apart; retry with a tighter clearance so
     // facing ports still get a straight, non-clipping route through the gap.
-    attemptRoute(0.09, 0.09)
-
+    points = attemptRoute(0.09, 0.09)
+  }
   if (points) return { points, sourcePoint: start, targetPoint: end }
 
   const leadStart = clampPoint(
