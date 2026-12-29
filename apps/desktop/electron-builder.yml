@@ -17,6 +17,10 @@ extraResources:
     to: THIRD_PARTY_LICENSES.md
 asar: true
 npmRebuild: false
+electronLanguages:
+  - zh-CN
+  - zh-TW
+  - en-US
 win:
   target:
     - target: nsis
@@ -30,3 +34,4 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: 知笺
+  deleteAppDataOnUninstall: false
