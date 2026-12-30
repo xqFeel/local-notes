@@ -1,10 +1,21 @@
+import {
+  normalizeImageAlignment,
+  type ImageAlignment,
+} from './image-alignment'
+
 const FENCE_RE = /^\s*(```|~~~)/
 const INDENTED_RE = /^(?: {4}|\t)/
 const TABLE_DELIMITER_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/
 const TABLE_WIDTH_MARKER_RE =
   /^\s*<!--\s*local-notes:table-widths:\s*(.*?)\s*-->\s*$/i
+const IMAGE_ALIGN_MARKER_RE =
+  /^((?:[ \t]*>[ \t]?)*)\s*<!--\s*local-notes:image-align:(left|center|right)\s*-->\s*$/i
+const IMAGE_MARKDOWN_RE = /!\[[^\]]*\]\([^)]*\)/g
 
 const BLANK_PARAGRAPH_TOKEN = 'LOCALNOTESBLANKPARAGRAPH7F3A'
+const EMPTY_TODO_TOKEN = 'LOCALNOTESEMPTYTODO7F5C'
+const EMPTY_TODO_LINE_RE =
+  /^((?:[ \t]*>[ \t]?)*[ \t]*(?:[*+-]|\d+[.)])[ \t]+\[[ xX]\])([ \t]*)(\r?)$/
 const MAX_TABLE_WIDTH = 100_000
 
 /**
@@ -180,6 +191,200 @@ export function stripBlankParagraphSentinels(blocks: SnapshotBlocks): void {
     }
     if (block.children?.length) stripBlankParagraphSentinels(block.children)
   }
+}
+
+/**
+ * GFM only recognizes `[ ]` / `[x]` as a task-list marker when non-whitespace
+ * content follows it on the same line. Empty todo items therefore need a
+ * temporary token before BlockSuite parses the Markdown, otherwise they turn
+ * into bulleted list items containing the literal text "[ ]".
+ *
+ * Leave fenced code blocks untouched.
+ */
+export function expandEmptyTaskListItems(markdown: string): string {
+  if (!markdown) return markdown
+  const lines = markdown.split('\n')
+  let fence: string | null = null
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? ''
+    const nextFence = toggleFence(fence, line)
+    if (nextFence !== undefined) {
+      fence = nextFence
+      continue
+    }
+    if (fence) continue
+
+    const match = EMPTY_TODO_LINE_RE.exec(line)
+    if (!match) continue
+    lines[index] = `${match[1]} ${EMPTY_TODO_TOKEN}${match[3]}`
+  }
+
+  return lines.join('\n')
+}
+
+/** Remove temporary empty-todo tokens after BlockSuite created the todo blocks. */
+export function stripEmptyTodoSentinels(blocks: SnapshotBlocks): void {
+  for (const block of asBlockList(blocks)) {
+    if (
+      block.flavour === 'affine:list' &&
+      block.props &&
+      block.props.type === 'todo' &&
+      blockText(block.props) === EMPTY_TODO_TOKEN
+    ) {
+      setBlockText(block.props, '')
+    }
+    if (block.children?.length) stripEmptyTodoSentinels(block.children)
+  }
+}
+
+function countImagesInLine(line: string): number {
+  let count = 0
+  mapOutsideCode(line, (text) => {
+    count += (text.match(IMAGE_MARKDOWN_RE) ?? []).length
+    return text
+  })
+  return count
+}
+
+function imageLinePrefix(line: string): string {
+  const match = /^((?:[ \t]*>[ \t]?)*)/.exec(line)
+  return match?.[1] ?? ''
+}
+
+function imageAlignMarker(prefix: string, align: ImageAlignment): string {
+  return `${prefix}<!-- local-notes:image-align:${align} -->`
+}
+
+export interface ExtractedImageAlignments {
+  markdown: string
+  alignments: Array<ImageAlignment | undefined>
+}
+
+/**
+ * Read and strip local-notes image alignment comments before importing.
+ * A marker applies to the next image occurrence in document order.
+ */
+export function extractImageAlignments(markdown: string): ExtractedImageAlignments {
+  if (!markdown.includes('local-notes:image-align')) {
+    return { markdown, alignments: [] }
+  }
+  const lines = markdown.split('\n')
+  const out: string[] = []
+  const pending: ImageAlignment[] = []
+  const alignments: Array<ImageAlignment | undefined> = []
+  let fence: string | null = null
+
+  for (const line of lines) {
+    const nextFence = toggleFence(fence, line)
+    if (nextFence !== undefined) {
+      fence = nextFence
+      out.push(line)
+      continue
+    }
+    if (fence) {
+      out.push(line)
+      continue
+    }
+
+    const marker = IMAGE_ALIGN_MARKER_RE.exec(line)
+    if (marker) {
+      pending.push(normalizeImageAlignment(marker[2]))
+      continue
+    }
+
+    out.push(line)
+    let count = countImagesInLine(line)
+    while (count > 0) {
+      alignments.push(pending.length ? pending.shift() : undefined)
+      count -= 1
+    }
+  }
+
+  return { markdown: out.join('\n'), alignments }
+}
+
+/** Insert image-alignment comments before matching Markdown image lines on export. */
+export function insertImageAlignments(
+  markdown: string,
+  alignments: Array<ImageAlignment | undefined>,
+): string {
+  if (!alignments.some((align) => normalizeImageAlignment(align) !== 'center')) {
+    return markdown
+  }
+  const lines = markdown.split('\n')
+  const out: string[] = []
+  let fence: string | null = null
+  let imageIndex = 0
+
+  for (const line of lines) {
+    const nextFence = toggleFence(fence, line)
+    if (nextFence !== undefined) {
+      fence = nextFence
+      out.push(line)
+      continue
+    }
+    if (fence) {
+      out.push(line)
+      continue
+    }
+
+    const count = countImagesInLine(line)
+    if (count === 0) {
+      out.push(line)
+      continue
+    }
+
+    const lineAlignments = Array.from({ length: count }, (_, offset) =>
+      normalizeImageAlignment(alignments[imageIndex + offset]),
+    )
+    imageIndex += count
+    if (lineAlignments.some((align) => align !== 'center')) {
+      const prefix = imageLinePrefix(line)
+      for (const align of lineAlignments) {
+        out.push(imageAlignMarker(prefix, align))
+      }
+    }
+    out.push(line)
+  }
+
+  return out.join('\n')
+}
+
+/** Read image block alignment in snapshot order for export. */
+export function collectImageAlignments(
+  blocks: SnapshotBlocks,
+): Array<ImageAlignment | undefined> {
+  const result: Array<ImageAlignment | undefined> = []
+  const visit = (items: SnapshotBlockLike[]) => {
+    for (const block of items) {
+      if (block.flavour === 'affine:image') {
+        result.push(normalizeImageAlignment(block.props?.align))
+      }
+      if (block.children?.length) visit(block.children)
+    }
+  }
+  visit(asBlockList(blocks))
+  return result
+}
+
+/** Attach alignment props to every imported image block so the model persists it. */
+export function applyImageAlignments(
+  blocks: SnapshotBlocks,
+  alignments: Array<ImageAlignment | undefined>,
+): void {
+  let imageIndex = 0
+  const visit = (items: SnapshotBlockLike[]) => {
+    for (const block of items) {
+      if (block.flavour === 'affine:image') {
+        if (!block.props) block.props = {}
+        block.props.align = normalizeImageAlignment(alignments[imageIndex])
+        imageIndex += 1
+      }
+      if (block.children?.length) visit(block.children)
+    }
+  }
+  visit(asBlockList(blocks))
 }
 
 /**

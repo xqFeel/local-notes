@@ -234,6 +234,19 @@
   display: none !important;
 }
 
+/* Image alignment chosen from the image toolbar. */
+.bs-editor-host affine-image[data-image-align='left'] affine-page-image {
+  align-items: flex-start;
+}
+
+.bs-editor-host affine-image[data-image-align='center'] affine-page-image {
+  align-items: center;
+}
+
+.bs-editor-host affine-image[data-image-align='right'] affine-page-image {
+  align-items: flex-end;
+}
+
 /* read-only BlockSuite document view for direct-reference groups */
 .bs-editor[data-readonly='true'] .bs-editor-host {
   caret-color: transparent;

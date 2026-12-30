@@ -15,6 +15,8 @@ export {
 export type { SplitFrontmatter } from './blocksuite/frontmatter'
 export { extractOutline } from './blocksuite/outline'
 export type { OutlineItem } from './blocksuite/outline'
+export { normalizeImageAlignment } from './blocksuite/image-alignment'
+export type { ImageAlignment } from './blocksuite/image-alignment'
 export {
   appendEmptyParagraph,
   copyDocumentSelection,

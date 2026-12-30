@@ -38,14 +38,20 @@ import {
 import { documentLinkIcon } from './doc-icons'
 import { localDocMenus } from './local-doc-menu'
 import {
+  applyImageAlignments,
   applyTableWidths,
+  collectImageAlignments,
   collectTableWidths,
   expandBlankParagraphs,
+  expandEmptyTaskListItems,
+  extractImageAlignments,
   extractTableWidths,
+  insertImageAlignments,
   insertTableWidths,
   markEmptyParagraphs,
   restoreBlankParagraphs,
   stripBlankParagraphSentinels,
+  stripEmptyTodoSentinels,
   type SnapshotBlockLike,
 } from './markdown-utils'
 import { HtmlPreviewProvider, MermaidPreviewProvider, PREVIEW_LANGUAGES } from './code-preview'
@@ -457,13 +463,17 @@ export async function createDocumentSession(
   const adapter = new MarkdownAdapter(transformer, seedStore.provider)
   const imageAssets = await prepareImageAssets(body, notePath, workspace.blobSync, options.assetUrl)
 
+  const { markdown: bodyWithoutImageAlign, alignments: imageAlignments } =
+    extractImageAlignments(body)
   const { markdown: bodyWithoutTableWidths, widths: tableWidths } =
-    extractTableWidths(body)
+    extractTableWidths(bodyWithoutImageAlign)
   const snapshot = await adapter.toDocSnapshot({
-    file: expandBlankParagraphs(bodyWithoutTableWidths),
+    file: expandBlankParagraphs(expandEmptyTaskListItems(bodyWithoutTableWidths)),
     assets: imageAssets.manager,
   })
   stripBlankParagraphSentinels(snapshot.blocks as unknown as SnapshotBlockLike)
+  stripEmptyTodoSentinels(snapshot.blocks as unknown as SnapshotBlockLike)
+  applyImageAlignments(snapshot.blocks as unknown as SnapshotBlockLike, imageAlignments)
   applyTableWidths(snapshot.blocks as unknown as SnapshotBlockLike, tableWidths)
   const docId =
     frontmatter.noteId ||
@@ -577,6 +587,9 @@ export async function exportSessionMarkdown(
   }
 
   const assets = await createAssetsManager(session.workspace.blobSync)
+  const imageAlignments = collectImageAlignments(
+    snapshot.blocks as unknown as SnapshotBlockLike,
+  )
   const tableWidths = collectTableWidths(snapshot.blocks as unknown as SnapshotBlockLike)
   markEmptyParagraphs(snapshot.blocks as unknown as SnapshotBlockLike)
   const { file } = await session.adapter.fromDocSnapshot({ snapshot, assets })
@@ -598,6 +611,7 @@ export async function exportSessionMarkdown(
   })
   result = restoreBlankParagraphs(result)
   result = insertTableWidths(result, tableWidths)
+  result = insertImageAlignments(result, imageAlignments)
 
   return joinFrontmatter(session.frontmatter.raw, result)
 }

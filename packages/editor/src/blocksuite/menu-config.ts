@@ -127,12 +127,16 @@ export function configureSlashMenu(std: unknown) {
 
 import { updateBlockType } from '@blocksuite/affine-block-note'
 import { insertTableBlockCommand } from '@blocksuite/affine-block-table'
+import { ImageBlockModel } from '@blocksuite/affine-model'
 import { textConversionConfigs } from '@blocksuite/affine-rich-text'
 import { getSelectedModelsCommand } from '@blocksuite/affine-shared/commands'
 import {
   ActionPlacement,
   ToolbarRegistryIdentifier,
+  type ToolbarContext,
 } from '@blocksuite/affine-shared/services'
+import { html } from 'lit'
+import { normalizeImageAlignment } from './image-alignment'
 
 const MOVED_CONVERSIONS = new Set([
   'affine:list/bulleted',
@@ -149,13 +153,84 @@ function conversionKey(config: {
   return `${config.flavour}/${config.type ?? ''}`
 }
 
-export function configureToolbar(std: unknown) {
-  const registry = (std as StdLike).get(ToolbarRegistryIdentifier) as {
-    getModuleBy: (flavour: string) => {
-      actions: Array<Record<string, unknown>>
-      [key: string]: unknown
-    } | null
+type ToolbarRegistryLike = {
+  getModuleBy: (flavour: string) => {
+    actions: Array<Record<string, unknown>>
+    [key: string]: unknown
+  } | null
+}
+
+function alignmentIcon(path: string) {
+  return html`<svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    width="1em"
+    height="1em"
+    fill="none"
+    style="user-select:none;flex-shrink:0"
+  >
+    <path
+      fill="currentColor"
+      fill-rule="evenodd"
+      d=${path}
+      clip-rule="evenodd"
+    />
+  </svg>`
+}
+
+const IMAGE_ALIGNMENT_ACTIONS = [
+  {
+    id: 'c.align.1-left',
+    value: 'left',
+    label: '左对齐',
+    icon: 'M20.75 6a.75.75 0 0 0-.75-.75H5a.75.75 0 0 0 0 1.5h15a.75.75 0 0 0 .75-.75m-7 6a.75.75 0 0 0-.75-.75H5a.75.75 0 0 0 0 1.5h8a.75.75 0 0 0 .75-.75m3 6a.75.75 0 0 0-.75-.75H5a.75.75 0 0 0 0 1.5h11a.75.75 0 0 0 .75-.75',
+  },
+  {
+    id: 'c.align.2-center',
+    value: 'center',
+    label: '居中对齐',
+    icon: 'M3.75 6a.75.75 0 0 1 .75-.75h15a.75.75 0 0 1 0 1.5h-15A.75.75 0 0 1 3.75 6m3.5 6a.75.75 0 0 1 .75-.75h8a.75.75 0 0 1 0 1.5H8a.75.75 0 0 1-.75-.75M6 17.25a.75.75 0 0 0 0 1.5h12a.75.75 0 0 0 0-1.5z',
+  },
+  {
+    id: 'c.align.3-right',
+    value: 'right',
+    label: '右对齐',
+    icon: 'M4.25 6A.75.75 0 0 1 5 5.25h15a.75.75 0 0 1 0 1.5H5A.75.75 0 0 1 4.25 6m7 6a.75.75 0 0 1 .75-.75h8a.75.75 0 0 1 0 1.5h-8a.75.75 0 0 1-.75-.75m-3 6a.75.75 0 0 1 .75-.75h11a.75.75 0 0 1 0 1.5H9a.75.75 0 0 1-.75-.75',
+  },
+] as const
+
+function imageAlignmentOf(ctx: ToolbarContext): string {
+  const model = ctx.getCurrentModelByType(ImageBlockModel)
+  return normalizeImageAlignment(
+    model ? (model.props as { align?: unknown }).align : undefined,
+  )
+}
+
+function configureImageToolbar(registry: ToolbarRegistryLike) {
+  const config = registry.getModuleBy('affine:image')
+  if (!config) return
+  if (config.actions.some((action) => String(action.id).startsWith('c.align.'))) {
+    return
   }
+
+  for (const option of IMAGE_ALIGNMENT_ACTIONS) {
+    config.actions.push({
+      id: option.id,
+      placement: ActionPlacement.Normal,
+      tooltip: option.label,
+      icon: alignmentIcon(option.icon),
+      active: (ctx: ToolbarContext) => imageAlignmentOf(ctx) === option.value,
+      disabled: (ctx: ToolbarContext) => ctx.store.readonly,
+      run: (ctx: ToolbarContext) => {
+        const model = ctx.getCurrentModelByType(ImageBlockModel)
+        if (!model || ctx.store.readonly) return
+        ctx.store.updateBlock(model, { align: option.value } as never)
+      },
+    })
+  }
+}
+
+function configureNoteToolbar(registry: ToolbarRegistryLike) {
   const config = registry.getModuleBy('affine:note')
   if (!config) return
 
@@ -219,4 +294,10 @@ export function configureToolbar(std: unknown) {
     0,
     ...actions,
   )
+}
+
+export function configureToolbar(std: unknown) {
+  const registry = (std as StdLike).get(ToolbarRegistryIdentifier) as ToolbarRegistryLike
+  configureNoteToolbar(registry)
+  configureImageToolbar(registry)
 }

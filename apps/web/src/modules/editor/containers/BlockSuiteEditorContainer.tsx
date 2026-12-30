@@ -12,6 +12,7 @@ import {
   copyDocumentSelection,
   deleteDocumentSelection,
   hasBlockSelection,
+  normalizeImageAlignment,
   setDocumentReferenceIndex,
   undoDocumentSession,
   type DocumentSession,
@@ -302,7 +303,22 @@ async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
 function filesFrom(event: ClipboardEvent | DragEvent): File[] {
   const transfer = event instanceof ClipboardEvent ? event.clipboardData : event.dataTransfer
   if (!transfer) return []
-  return Array.from(transfer.files).filter((file) => file.type.startsWith('image/'))
+  const files = Array.from(transfer.files).filter((file) => file.type.startsWith('image/'))
+  if (files.length) return files
+  return Array.from(transfer.items ?? [])
+    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => Boolean(file))
+}
+
+function syncImageAlignmentAttributes(root: HTMLElement, store: DocumentSession['store']) {
+  root.querySelectorAll<HTMLElement>('affine-image[data-block-id]').forEach((element) => {
+    const blockId = element.getAttribute('data-block-id')
+    const model = blockId ? store.getModelById(blockId) : null
+    if (!model || model.flavour !== 'affine:image') return
+    const align = normalizeImageAlignment((model.props as { align?: unknown }).align)
+    if (element.dataset.imageAlign !== align) element.dataset.imageAlign = align
+  })
 }
 
 interface BlockText {
@@ -635,7 +651,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
         : undefined
 
       userEditedRef.current = true
-      store.addBlock('affine:image', { sourceId: blobId }, parent, index)
+      store.addBlock('affine:image', { sourceId: blobId, align: 'center' } as never, parent, index)
       scheduleExport()
     }
 
@@ -1128,6 +1144,29 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
       }
       activeViewportRef.current = viewport
       editorElRef.current = next.host
+
+      const syncImageAlignment = () => syncImageAlignmentAttributes(next.host, next.store)
+      let imageAlignmentFrame = 0
+      const scheduleImageAlignmentSync = () => {
+        if (imageAlignmentFrame) return
+        imageAlignmentFrame = requestAnimationFrame(() => {
+          imageAlignmentFrame = 0
+          syncImageAlignment()
+        })
+      }
+      const imageAlignmentObserver = new MutationObserver(scheduleImageAlignmentSync)
+      imageAlignmentObserver.observe(next.host, { childList: true, subtree: true })
+      const imageAlignmentSubscription = next.store.slots.blockUpdated.subscribe((event) => {
+        if (event.flavour === 'affine:image') scheduleImageAlignmentSync()
+      })
+      syncImageAlignment()
+      disposablesRef.current.push({
+        dispose: () => {
+          imageAlignmentObserver.disconnect()
+          imageAlignmentSubscription.unsubscribe()
+          if (imageAlignmentFrame) cancelAnimationFrame(imageAlignmentFrame)
+        },
+      })
 
       const refSlots = next.std.getOptional(RefNodeSlotsProvider)
       if (refSlots) {
