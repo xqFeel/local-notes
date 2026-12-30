@@ -1,6 +1,6 @@
 {
   "name": "@local-notes/desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "MIT",
   "description": "笺术桌面端（Electron Windows 打包）",
