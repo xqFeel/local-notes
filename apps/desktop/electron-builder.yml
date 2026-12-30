@@ -42,4 +42,9 @@ nsis:
   shortcutName: 笺术
   installerIcon: icon.ico
   uninstallerIcon: icon.ico
+  installerSidebar: installerSidebar.bmp
+  uninstallerSidebar: uninstallerSidebar.bmp
+  installerHeader: installerHeader.bmp
+  include: installer.nsh
+  runAfterFinish: true
   deleteAppDataOnUninstall: false
