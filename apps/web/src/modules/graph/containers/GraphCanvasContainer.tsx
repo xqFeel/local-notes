@@ -197,7 +197,6 @@ export interface GraphCanvasContainerProps {
   docId?: number
   depth?: number
   limit?: number
-  tag?: string
   folder?: string
   includeUnresolved?: boolean
 }
@@ -209,7 +208,6 @@ export function GraphCanvasContainer({
   docId,
   depth = 1,
   limit = 2000,
-  tag: tagProp,
   folder: folderProp,
   includeUnresolved = false,
 }: GraphCanvasContainerProps) {
@@ -269,16 +267,10 @@ export function GraphCanvasContainer({
   const [layout, setLayout] = useState<GraphLayout>('force')
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
-  const [tag, setTag] = useState(tagProp ?? '')
   const [folder, setFolder] = useState(folderProp ?? '')
   const [showUnresolved, setShowUnresolved] = useState(includeUnresolved)
-  const [tags, setTags] = useState<Array<{ name: string; count: number }>>([])
   const [folders, setFolders] = useState<string[]>([])
   const [localMatchCount, setLocalMatchCount] = useState<number | null>(null)
-
-  useEffect(() => {
-    setTag(tagProp ?? '')
-  }, [tagProp])
 
   useEffect(() => {
     setFolder(folderProp ?? '')
@@ -316,7 +308,7 @@ export function GraphCanvasContainer({
   const globalSearch = scope === 'global' ? debouncedQuery : ''
   const filtersActive =
     query.trim() !== '' ||
-    (scope === 'global' && (tag !== '' || folder !== '')) ||
+    (scope === 'global' && folder !== '') ||
     showUnresolved
 
   function focusNodeId(): string | number | null {
@@ -781,7 +773,6 @@ export function GraphCanvasContainer({
         if (docId !== undefined) params.set('doc', String(docId))
         else if (path) params.set('path', path)
       } else {
-        if (tag) params.set('tag', tag)
         if (folder) params.set('folder', folder)
         if (debouncedQuery) params.set('q', debouncedQuery)
       }
@@ -996,7 +987,6 @@ export function GraphCanvasContainer({
   function handleClearFilters(): void {
     setQuery('')
     setDebouncedQuery('')
-    setTag('')
     setFolder('')
     setShowUnresolved(false)
   }
@@ -1141,7 +1131,7 @@ export function GraphCanvasContainer({
     if (!initializedRef.current) return
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scope, path, docId, depth, limit, tag, folder, showUnresolved, globalSearch])
+  }, [scope, path, docId, depth, limit, folder, showUnresolved, globalSearch])
 
   // Local graph search highlights matching nodes client-side.
   useEffect(() => {
@@ -1189,14 +1179,6 @@ export function GraphCanvasContainer({
     if (scope !== 'global') return
     let cancelled = false
     api
-      .get<{ items: Array<{ name: string; count: number }> }>('/tags')
-      .then((result) => {
-        if (!cancelled) setTags(result.items ?? [])
-      })
-      .catch(() => {
-        /* tags are optional */
-      })
-    api
       .get<{ nodes: TreeApiNode[] }>('/tree')
       .then((result) => {
         if (!cancelled) setFolders(collectFolders(result.nodes ?? []))
@@ -1231,7 +1213,7 @@ export function GraphCanvasContainer({
   const title = scope === 'global' ? '全部图谱' : '关系图谱'
   const subtitle =
     scope === 'global'
-      ? '按标签与目录筛选，点击节点查看引用关系，双击打开文档'
+      ? '按目录筛选，点击节点查看引用关系，双击打开文档'
       : centerTitle
         ? `当前文档：${centerTitle}`
         : '当前文档的引用关系'
@@ -1239,7 +1221,7 @@ export function GraphCanvasContainer({
   const handleRetry = useCallback(() => {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scope, path, docId, depth, limit, tag, folder, showUnresolved, debouncedQuery])
+  }, [scope, path, docId, depth, limit, folder, showUnresolved, debouncedQuery])
 
   type StageHandlers = {
     onSearchSubmit: () => void
@@ -1298,9 +1280,6 @@ export function GraphCanvasContainer({
         query={query}
         onQueryChange={setQuery}
         onSearchSubmit={stableHandlers.onSearchSubmit}
-        tags={tags}
-        tag={tag}
-        onTagChange={setTag}
         folders={folders}
         folder={folder}
         onFolderChange={setFolder}

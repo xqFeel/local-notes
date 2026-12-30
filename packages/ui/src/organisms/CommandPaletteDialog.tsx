@@ -110,13 +110,16 @@ export function CommandPaletteDialog({
 
   useEffect(() => {
     if (!open) return
-    setActiveIndex(0)
     const frame = window.requestAnimationFrame(() => {
       inputRef.current?.focus()
       inputRef.current?.select()
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [open, query])
+  }, [open])
+
+  useEffect(() => {
+    setActiveIndex(0)
+  }, [query])
 
   useEffect(() => {
     setActiveIndex((index) => Math.min(index, Math.max(0, flat.length - 1)))
@@ -201,28 +204,32 @@ export function CommandPaletteDialog({
           {groups.map((group) => (
             <div key={group.name} className="ui-command-group">
               <div className="ui-command-group-title">{group.name}</div>
-              {group.items.map((item) => {
-                const index = flat.indexOf(item)
-                const active = index === activeIndex
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    data-active={active}
-                    className={clsx('ui-command-item', active && 'active')}
-                    onPointerEnter={() => setActiveIndex(index)}
-                    onClick={() => {
-                      onClose()
-                      item.perform()
-                    }}
-                  >
-                    <span className="ui-command-item-label">{item.label}</span>
-                    {item.hint ? <span className="ui-command-item-hint">{item.hint}</span> : null}
-                  </button>
-                )
-              })}
+              <div className="ui-command-group-items">
+                {group.items.map((item) => {
+                  const index = flat.indexOf(item)
+                  const active = index === activeIndex
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      data-active={active}
+                      className={clsx('ui-command-item', active && 'active')}
+                      onPointerEnter={() => setActiveIndex(index)}
+                      onClick={() => {
+                        onClose()
+                        item.perform()
+                      }}
+                    >
+                      <span className="ui-command-item-label">{item.label}</span>
+                      {item.hint ? (
+                        <span className="ui-command-item-hint">{item.hint}</span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           ))}
         </div>

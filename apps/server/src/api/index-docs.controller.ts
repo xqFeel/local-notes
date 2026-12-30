@@ -14,12 +14,11 @@ import { globalGraph, localGraph } from '../graph'
 import { all, connect, get, type Db } from '../index/db'
 import {
   documentLinks,
-  documentsForTag,
   getDocument,
   getDocumentByPath,
   getDocumentByNoteId,
   listDocumentRefs,
-  listTags,
+  quickSearchDocuments,
   resolveTarget,
   searchDocuments,
 } from '../index/repository'
@@ -66,13 +65,12 @@ export class IndexDocsController {
     return { accepted: true, state: 'rebuilding' }
   }
 
-  // ---- search / tags -------------------------------------------------
+  // ---- search --------------------------------------------------------
   @Get('search')
   search(
     @Query('q') q?: string,
     @Query('limit') limitRaw?: string,
     @Query('offset') offsetRaw?: string,
-    @Query('tag') tag?: string,
     @Query('folder') folder?: string,
   ) {
     if (typeof q !== 'string' || q.length < 1) {
@@ -84,26 +82,21 @@ export class IndexDocsController {
       searchDocuments(db, q, {
         limit,
         offset,
-        tag: tag ?? null,
         folder: folder ?? null,
       }),
     )
   }
 
-  @Get('tags')
-  tags() {
-    return withDb((db) => ({ items: listTags(db) }))
-  }
-
-  @Get('tags/:name/docs')
-  tagDocuments(
-    @Param('name') name: string,
+  @Get('search/quick')
+  quickSearch(
+    @Query('q') q?: string,
     @Query('limit') limitRaw?: string,
-    @Query('offset') offsetRaw?: string,
   ) {
-    const limit = intParam(limitRaw, 20, { min: 1, max: 100, name: 'limit' })
-    const offset = intParam(offsetRaw, 0, { min: 0, name: 'offset' })
-    return withDb((db) => documentsForTag(db, name, { limit, offset }))
+    if (typeof q !== 'string' || q.length < 1) {
+      throw new ApiError(400, 'BAD_REQUEST', 'q is required')
+    }
+    const limit = intParam(limitRaw, 5, { min: 1, max: 5, name: 'limit' })
+    return withDb((db) => quickSearchDocuments(db, q, { limit }))
   }
 
   // ---- docs ----------------------------------------------------------
@@ -244,7 +237,6 @@ export class IndexDocsController {
     @Query('path') path?: string,
     @Query('depth') depthRaw?: string,
     @Query('limit') limitRaw?: string,
-    @Query('tag') tag?: string,
     @Query('folder') folder?: string,
     @Query('q') q?: string,
     @Query('include_unresolved') includeUnresolvedRaw?: string,
@@ -284,7 +276,6 @@ export class IndexDocsController {
       }
       return globalGraph(db, {
         limit,
-        tag: tag ?? null,
         folder: folder ?? null,
         query: q ?? null,
         includeUnresolved,
@@ -296,7 +287,6 @@ export class IndexDocsController {
   stats() {
     return withDb((db) => {
       const documents = all<{ c: number }>(db, 'SELECT COUNT(*) AS c FROM documents')[0]
-      const tags = all<{ c: number }>(db, 'SELECT COUNT(DISTINCT tag_id) AS c FROM doc_tags')[0]
       const links = all<{ c: number }>(db, 'SELECT COUNT(*) AS c FROM links WHERE resolved = 1')[0]
       const unresolved = all<{ c: number }>(
         db,
@@ -308,7 +298,6 @@ export class IndexDocsController {
       )
       return {
         documents: Number(documents?.c ?? 0),
-        tags: Number(tags?.c ?? 0),
         links: Number(links?.c ?? 0),
         unresolved: Number(unresolved?.c ?? 0),
         indexed_at: indexedRow?.value ?? null,

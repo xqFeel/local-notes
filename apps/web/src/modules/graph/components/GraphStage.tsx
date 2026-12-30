@@ -38,9 +38,6 @@ export interface GraphStageProps {
   query: string
   onQueryChange: (value: string) => void
   onSearchSubmit: () => void
-  tags: Array<{ name: string; count: number }>
-  tag: string
-  onTagChange: (value: string) => void
   folders: string[]
   folder: string
   onFolderChange: (value: string) => void
@@ -67,7 +64,7 @@ export interface GraphStageProps {
 
 const LAYOUT_OPTIONS: Array<{ value: GraphLayout; label: string; hint: string }> = [
   { value: 'force', label: '力导向', hint: '按引用关系自动展开布局' },
-  { value: 'cluster', label: '分组', hint: '按标签/分类分组排列' },
+  { value: 'cluster', label: '分组', hint: '按目录/分类分组排列' },
   { value: 'radial', label: '径向', hint: '按连接度由内向外环形排列' },
 ]
 
@@ -116,9 +113,6 @@ export const GraphStage = memo(function GraphStage({
   query,
   onQueryChange,
   onSearchSubmit,
-  tags,
-  tag,
-  onTagChange,
   folders,
   folder,
   onFolderChange,
@@ -210,40 +204,22 @@ export const GraphStage = memo(function GraphStage({
           </label>
 
           {scope === 'global' ? (
-            <>
-              <label className="graph-select">
-                <span className="sr-only">按标签筛选</span>
-                <select
-                  value={tag}
-                  onChange={(event) => onTagChange(event.target.value)}
-                  aria-label="按标签筛选"
-                >
-                  <option value="">全部标签</option>
-                  {tags.map((item) => (
-                    <option key={item.name} value={item.name}>
-                      #{item.name} ({item.count})
-                    </option>
-                  ))}
-                </select>
-                <ChevronDownIcon width={14} height={14} aria-hidden="true" />
-              </label>
-              <label className="graph-select">
-                <span className="sr-only">按目录筛选</span>
-                <select
-                  value={folder}
-                  onChange={(event) => onFolderChange(event.target.value)}
-                  aria-label="按目录筛选"
-                >
-                  <option value="">全部目录</option>
-                  {folders.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDownIcon width={14} height={14} aria-hidden="true" />
-              </label>
-            </>
+            <label className="graph-select">
+              <span className="sr-only">按目录筛选</span>
+              <select
+                value={folder}
+                onChange={(event) => onFolderChange(event.target.value)}
+                aria-label="按目录筛选"
+              >
+                <option value="">全部目录</option>
+                {folders.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+              <ChevronDownIcon width={14} height={14} aria-hidden="true" />
+            </label>
           ) : null}
 
           <div className="graph-layout-switch" role="group" aria-label="布局方式">
@@ -318,7 +294,7 @@ export const GraphStage = memo(function GraphStage({
               <h2>{filtersActive ? '没有符合条件的节点' : '暂无关系数据'}</h2>
               <p>
                 {filtersActive
-                  ? '调整搜索词、标签或目录筛选后再试。'
+                  ? '调整搜索词或目录筛选后再试。'
                   : '文档之间建立本地 Markdown 引用后，这里会自动生成关系图。'}
               </p>
               {filtersActive ? (

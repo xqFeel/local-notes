@@ -5,9 +5,8 @@ import { parse as parseYaml } from 'yaml'
 
 const md = new MarkdownIt('commonmark', { html: false })
 
-export const PARSE_VERSION = 4
+export const PARSE_VERSION = 6
 export const NOTE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
-const TAG_RE = /(?<![\p{L}\p{N}_/#])#([\p{L}\p{N}_/-]+)/gu
 const REMOTE_PREFIXES = ['#', 'http://', 'https://', 'mailto:', '//', 'data:']
 
 export interface ParsedLink {
@@ -31,7 +30,6 @@ export interface ParsedMarkdown {
   frontmatter_title: string | null
   frontmatter: Record<string, unknown>
   links: ParsedLink[]
-  tags: string[]
   warnings: ParseWarning[]
   body_text: string
 }
@@ -109,18 +107,6 @@ export function noteIdFromMetadata(
   return { noteId: value, error: null }
 }
 
-function frontmatterTags(metadata: Record<string, unknown>): string[] {
-  const raw = metadata.tags
-  if (raw === undefined || raw === null) return []
-  let values: string[]
-  if (typeof raw === 'string') values = raw.split(',')
-  else if (Array.isArray(raw)) values = raw.map((item) => String(item))
-  else return []
-  return values
-    .map((value) => value.trim().replace(/^#+/, ''))
-    .filter((value) => value.length > 0)
-}
-
 function isLocalLink(href: string): boolean {
   if (!href || REMOTE_PREFIXES.some((prefix) => href.startsWith(prefix))) return false
   const pathPart = href.split('#', 1)[0].toLowerCase()
@@ -139,18 +125,11 @@ function scanInline(
   token: Token,
   line: number,
   links: ParsedLink[],
-  tags: string[],
   bodyParts: string[],
 ): void {
   for (const child of token.children ?? []) {
     if (child.type === 'text') {
       bodyParts.push(child.content)
-      TAG_RE.lastIndex = 0
-      let match: RegExpExecArray | null
-      while ((match = TAG_RE.exec(child.content)) !== null) {
-        tags.push(match[1])
-        if (match[0].length === 0) TAG_RE.lastIndex += 1
-      }
     } else if (child.type === 'code_inline') {
       bodyParts.push(child.content)
     } else if (child.type === 'link_open') {
@@ -168,27 +147,12 @@ function scanInline(
   }
 }
 
-function dedupeTags(names: string[]): string[] {
-  const result: string[] = []
-  const seen = new Set<string>()
-  for (const name of names) {
-    const normalized = name.trim().replace(/^#+/, '')
-    if (!normalized) continue
-    const key = casefold(normalized)
-    if (seen.has(key)) continue
-    seen.add(key)
-    result.push(normalized)
-  }
-  return result
-}
-
 export function parseMarkdown(text: string, path: string): ParsedMarkdown {
   const { metadata, content, lineOffset } = splitFrontmatter(text)
   const stem = posix.basename(path).replace(/\.[^.]+$/, '')
   const warnings: ParseWarning[] = []
 
   const links: ParsedLink[] = []
-  const inlineTags: string[] = []
   const bodyParts: string[] = []
   let firstH1: string | null = null
 
@@ -206,7 +170,7 @@ export function parseMarkdown(text: string, path: string): ParsedMarkdown {
       }
     } else if (token.type === 'inline') {
       const line = (token.map ? token.map[0] : 0) + 1 + lineOffset
-      scanInline(token, line, links, inlineTags, bodyParts)
+      scanInline(token, line, links, bodyParts)
     } else if (token.type === 'fence' || token.type === 'code_block') {
       bodyParts.push(token.content)
     }
@@ -223,7 +187,11 @@ export function parseMarkdown(text: string, path: string): ParsedMarkdown {
       ? String(rawTitle).trim()
       : null
   const title = frontmatterTitle ?? firstH1 ?? stem
-  const tags = dedupeTags([...frontmatterTags(metadata), ...inlineTags])
+  // Internal BlockSuite markers (table widths / image alignment) are not
+  // searchable document content; strip them from the indexed body text.
+  const bodyText = normalizeSpace(
+    bodyParts.join(' ').replace(/<!--\s*local-notes:[^>]*?-->/gi, ' '),
+  )
 
   return {
     path,
@@ -233,8 +201,7 @@ export function parseMarkdown(text: string, path: string): ParsedMarkdown {
     frontmatter_title: frontmatterTitle,
     frontmatter: metadata,
     links,
-    tags,
     warnings,
-    body_text: normalizeSpace(bodyParts.join(' ')),
+    body_text: bodyText,
   }
 }

@@ -1,5 +1,5 @@
 const KEY = 'local-notes:recent-docs'
-const MAX = 10
+const MAX = 5
 
 export function readRecentDocs(): string[] {
   try {

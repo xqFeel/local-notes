@@ -7,7 +7,6 @@ export interface GraphNode extends NodeObject {
   title: string
   path: string
   note_id?: string | null
-  tags: string[]
   degree: number
   kind: 'doc' | 'unresolved'
   __group?: string
@@ -98,10 +97,8 @@ export function endpointId(value: GraphLink['source']): string | number {
 
 export function nodeGroup(node: GraphNode): string {
   if (node.kind === 'unresolved') return '未解析'
-  const meaningful = node.tags.find((tag) => tag !== 'AI' && tag !== '工具')
-  if (meaningful) return meaningful
-  if (node.tags.length > 0) return node.tags[0]
-  return '未分类'
+  if (node.path.includes('/')) return node.path.split('/')[0]
+  return node.path ? '根目录' : '未分类'
 }
 
 export function nodeRadius(node: GraphNode): number {

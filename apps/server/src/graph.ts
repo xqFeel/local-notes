@@ -57,27 +57,6 @@ function degrees(db: Db, ids: number[]): Map<number, number> {
   return result
 }
 
-function tagsFor(db: Db, ids: number[]): Map<number, string[]> {
-  const result = new Map<number, string[]>()
-  if (ids.length === 0) return result
-  const rows = all<{ doc_id: number; name: string }>(
-    db,
-    `SELECT dt.doc_id, t.name
-       FROM doc_tags dt
-       JOIN tags t ON t.id = dt.tag_id
-      WHERE dt.doc_id IN (${placeholders(ids.length)})
-      ORDER BY t.name COLLATE NOCASE`,
-    ids,
-  )
-  for (const row of rows) {
-    const key = Number(row.doc_id)
-    const list = result.get(key) ?? []
-    list.push(row.name)
-    result.set(key, list)
-  }
-  return result
-}
-
 function nodesFor(
   db: Db,
   ids: number[],
@@ -86,7 +65,6 @@ function nodesFor(
   const result = new Map<number, Record<string, unknown>>()
   if (ids.length === 0) return result
   const degreeMapResolved = degreeMap ?? degrees(db, ids)
-  const tagMap = tagsFor(db, ids)
   const rows = all<{ id: number; title: string; path: string; note_id: string | null }>(
     db,
     `SELECT id, title, path, note_id FROM documents WHERE id IN (${placeholders(ids.length)})`,
@@ -99,7 +77,6 @@ function nodesFor(
       title: row.title,
       path: row.path,
       note_id: row.note_id,
-      tags: tagMap.get(id) ?? [],
       degree: degreeMapResolved.get(id) ?? 0,
       kind: 'doc',
     })
@@ -176,7 +153,6 @@ function unresolvedFor(
         title: row.target_raw,
         path: '',
         note_id: null,
-        tags: [],
         degree: 0,
         kind: 'unresolved',
       }
@@ -294,22 +270,15 @@ export function globalGraph(
   db: Db,
   options: {
     limit?: number
-    tag?: string | null
     folder?: string | null
     query?: string | null
     includeUnresolved?: boolean
   } = {},
 ): Record<string, unknown> {
   const limit = Math.max(1, Math.min(options.limit ?? 2000, 5000))
-  let joins = ''
   const clauses: string[] = []
   const params: SqlParam[] = []
 
-  if (options.tag) {
-    joins += ' JOIN doc_tags dt ON dt.doc_id = d.id JOIN tags t ON t.id = dt.tag_id'
-    clauses.push('t.name_norm = ?')
-    params.push(casefold(options.tag.replace(/^#+/, '')))
-  }
   if (options.folder) {
     const normalized = options.folder.replace(/\/+$/, '')
     clauses.push('(d.path = ? OR d.path LIKE ?)')
@@ -326,7 +295,6 @@ export function globalGraph(
     db,
     `SELECT d.id, d.title, d.path, d.note_id
        FROM documents d
-       ${joins}
        ${where}
       ORDER BY d.title COLLATE NOCASE`,
     params,

@@ -4,14 +4,25 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTreeStore, type TreeNode } from '@/modules/tree'
 
-interface SearchResponse {
-  items: Array<{
-    doc_id: number
-    title: string
-    path: string
-    snippet: string
-  }>
+interface QuickSearchItem {
+  doc_id: number
+  title: string
+  path: string
+  snippet?: string
 }
+
+interface QuickSearchResponse {
+  name: QuickSearchItem[]
+  title: QuickSearchItem[]
+  content: QuickSearchItem[]
+  total: number
+}
+
+const RECENT_LIMIT = 5
+const SEARCH_GROUP_LIMIT = 5
+const GROUP_NAME = '按文档名称匹配'
+const GROUP_TITLE = '按文档标题匹配'
+const GROUP_CONTENT = '按文档内容匹配'
 
 export interface CommandPaletteContainerProps {
   open: boolean
@@ -31,11 +42,10 @@ function fallbackTitle(path: string): string {
   return (path.split('/').pop() ?? path).replace(/\.(md|markdown)$/i, '')
 }
 
-/** Container for the quick-search palette: recent docs, debounced search, hotkey. */
+/** Container for the quick-search palette: recent docs, grouped search, hotkey. */
 export function CommandPaletteContainer({ open, onOpenChange }: CommandPaletteContainerProps) {
   const navigate = useNavigate()
   const treeNodes = useTreeStore((state) => state.nodes)
-  const treeLoaded = useTreeStore((state) => state.loaded)
   const loadTree = useTreeStore((state) => state.load)
 
   const [query, setQuery] = useState('')
@@ -50,7 +60,7 @@ export function CommandPaletteContainer({ open, onOpenChange }: CommandPaletteCo
 
   function documentCommand(path: string, title: string, group: string): PaletteCommand {
     return {
-      id: `doc:${path}`,
+      id: `${group}:${path}`,
       label: title,
       hint: path,
       group,
@@ -63,8 +73,9 @@ export function CommandPaletteContainer({ open, onOpenChange }: CommandPaletteCo
     if (!open) return
     setQuery('')
     setResults([])
-    if (!treeLoaded) void loadTree()
-  }, [open, treeLoaded, loadTree])
+    setSearching(false)
+    if (!useTreeStore.getState().loaded) void loadTree()
+  }, [open, loadTree])
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -88,18 +99,29 @@ export function CommandPaletteContainer({ open, onOpenChange }: CommandPaletteCo
     setSearching(true)
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
-      fetch(`/api/search?q=${encodeURIComponent(value)}&limit=10`, {
-        signal: controller.signal,
-      })
+      fetch(
+        `/api/search/quick?q=${encodeURIComponent(value)}&limit=${SEARCH_GROUP_LIMIT}`,
+        {
+          signal: controller.signal,
+        },
+      )
         .then(async (response) => {
           if (!response.ok) throw new Error(`HTTP ${response.status}`)
-          return (await response.json()) as SearchResponse
+          return (await response.json()) as QuickSearchResponse
         })
         .then((data) => {
           if (controller.signal.aborted) return
-          setResults(
-            data.items.map((item) => documentCommand(item.path, item.title, '搜索结果')),
-          )
+          const next: PaletteCommand[] = []
+          for (const item of (data.name ?? []).slice(0, SEARCH_GROUP_LIMIT)) {
+            next.push(documentCommand(item.path, item.title, GROUP_NAME))
+          }
+          for (const item of (data.title ?? []).slice(0, SEARCH_GROUP_LIMIT)) {
+            next.push(documentCommand(item.path, item.title, GROUP_TITLE))
+          }
+          for (const item of (data.content ?? []).slice(0, SEARCH_GROUP_LIMIT)) {
+            next.push(documentCommand(item.path, item.title, GROUP_CONTENT))
+          }
+          setResults(next)
           setSearching(false)
         })
         .catch(() => {
@@ -125,10 +147,10 @@ export function CommandPaletteContainer({ open, onOpenChange }: CommandPaletteCo
     // Ignore remembered paths whose files are gone, e.g. after a delete.
     const stored = readRecentDocs().filter((path) => byPath.has(path))
     const paths = stored.length
-      ? stored
-      : files
+      ? stored.slice(0, RECENT_LIMIT)
+      : [...files]
           .sort((a, b) => (b.mtime_ns ?? 0) - (a.mtime_ns ?? 0))
-          .slice(0, 8)
+          .slice(0, RECENT_LIMIT)
           .map((node) => node.path)
 
     return paths.map((path) => {
@@ -148,8 +170,8 @@ export function CommandPaletteContainer({ open, onOpenChange }: CommandPaletteCo
       commands={commands}
       results={results}
       searching={searching}
-      maxResults={10}
-      groupOrder={['最近文档', '搜索结果']}
+      maxResults={SEARCH_GROUP_LIMIT * 3}
+      groupOrder={['最近文档', GROUP_NAME, GROUP_TITLE, GROUP_CONTENT]}
     />
   )
 }

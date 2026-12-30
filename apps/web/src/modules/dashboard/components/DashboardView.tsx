@@ -12,21 +12,14 @@ import type { TreeNode } from '@/modules/tree'
 
 export interface DashboardStats {
   documents: number
-  tags: number
   links: number
   unresolved: number
   indexed_at: string | null
 }
 
-export interface DashboardTag {
-  name: string
-  count: number
-}
-
 export interface DashboardViewProps {
   loading: boolean
   stats: DashboardStats | null
-  tags: DashboardTag[]
   recent: TreeNode[]
   workspaceReady: boolean
   defaultVaultPath: string
@@ -59,7 +52,7 @@ function DashboardSkeleton() {
   return (
     <div className="dashboard-skeleton" role="status" aria-label="正在整理工作台…">
       <div className="stats-grid">
-        {[0, 1, 2, 3].map((index) => (
+        {[0, 1, 2].map((index) => (
           <article key={index} className="stat-card skeleton-card">
             <Skeleton width={42} height={10} radius="6px" />
             <Skeleton width={62 + (index % 2) * 10} height={28} radius="8px" />
@@ -93,25 +86,6 @@ function DashboardSkeleton() {
                 </div>
                 <Skeleton width={58 + (index % 2) * 12} height={10} radius="5px" />
               </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="dashboard-panel skeleton-panel">
-          <div className="panel-head">
-            <div className="skeleton-title-group">
-              <Skeleton width={54} height={14} radius="6px" />
-              <Skeleton width={38} height={9} radius="5px" />
-            </div>
-          </div>
-          <div className="skeleton-tags">
-            {[0, 1, 2, 3, 4, 5].map((index) => (
-              <Skeleton
-                key={index}
-                width={54 + (index % 3) * 14}
-                height={24}
-                radius="999px"
-              />
             ))}
           </div>
           <div className="skeleton-index-note">
@@ -322,11 +296,10 @@ function WorkspaceSetup({
   )
 }
 
-/** Presentational landing dashboard with workspace setup, stats, recent docs and tags. */
+/** Presentational landing dashboard with workspace setup, stats and recent docs. */
 export function DashboardView({
   loading,
   stats,
-  tags,
   recent,
   workspaceReady,
   defaultVaultPath,
@@ -409,11 +382,6 @@ export function DashboardView({
               <span className="stat-note">Markdown 文件</span>
             </article>
             <article className="stat-card">
-              <span className="stat-label">标签</span>
-              <strong>{stats?.tags ?? 0}</strong>
-              <span className="stat-note">主题分类</span>
-            </article>
-            <article className="stat-card">
               <span className="stat-label">关联</span>
               <strong>{stats?.links ?? 0}</strong>
               <span className="stat-note">已解析引用</span>
@@ -454,26 +422,6 @@ export function DashboardView({
               ) : (
                 <p className="panel-empty">索引中还没有文档。</p>
               )}
-            </section>
-
-            <section className="dashboard-panel">
-              <div className="panel-head">
-                <h2>标签</h2>
-                <span className="panel-meta">{stats?.tags ?? 0} 个</span>
-              </div>
-              {tags.length ? (
-                <div className="tag-list">
-                  {tags.map((tag) => (
-                    <span key={tag.name} className="tag-chip">
-                      #{tag.name}
-                      <small>{tag.count}</small>
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className="panel-empty">还没有标签。</p>
-              )}
-
               <div className="index-note">
                 <span className={clsx('index-dot', loading && 'busy')} />
                 {loading ? '正在同步索引…' : '索引已就绪'}

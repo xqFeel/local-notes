@@ -14,7 +14,7 @@ import {
 } from '@/modules/folder-import'
 import { useEventsStore } from '@/modules/realtime'
 import { useTreeStore, type TreeNode } from '@/modules/tree'
-import { DashboardView, type DashboardStats, type DashboardTag } from '../components/DashboardView'
+import { DashboardView, type DashboardStats } from '../components/DashboardView'
 import '../dashboard.css'
 
 function flatten(nodes: TreeNode[]): TreeNode[] {
@@ -23,14 +23,13 @@ function flatten(nodes: TreeNode[]): TreeNode[] {
   )
 }
 
-/** Container for the landing dashboard: workspace setup, stats, tags and recent docs. */
+/** Container for the landing dashboard: workspace setup, stats and recent docs. */
 export function DashboardContainer() {
   const navigate = useNavigate()
   const version = useEventsStore((state) => state.version)
   const loadTree = useTreeStore((state) => state.load)
 
   const [stats, setStats] = useState<DashboardStats | null>(null)
-  const [tags, setTags] = useState<DashboardTag[]>([])
   const [recent, setRecent] = useState<TreeNode[]>([])
   const [loading, setLoading] = useState(true)
   const [defaultVaultPath, setDefaultVaultPath] = useState('')
@@ -58,27 +57,18 @@ export function DashboardContainer() {
       const statsRequest = api.get<DashboardStats>('/stats', {
         signal: controller.signal,
       })
-      const tagsRequest = api.get<{ items: DashboardTag[] }>('/tags', {
-        signal: controller.signal,
-      })
       const vaultRequest = vaultLoadedRef.current
         ? Promise.resolve(null)
         : api.get<{ path?: string; default_path?: string }>('/vault', {
             signal: controller.signal,
           })
-      const [statsResult, tagsResult, vaultResult] = await Promise.allSettled([
+      const [statsResult, vaultResult] = await Promise.allSettled([
         statsRequest,
-        tagsRequest,
         vaultRequest,
       ])
       if (token !== loadTokenRef.current) return
       if (statsResult.status === 'fulfilled') setStats(statsResult.value)
       else if (!background) setStats(null)
-      if (tagsResult.status === 'fulfilled') {
-        setTags(tagsResult.value.items.slice(0, 10))
-      } else if (!background) {
-        setTags([])
-      }
       if (vaultResult.status === 'fulfilled' && vaultResult.value) {
         setDefaultVaultPath(vaultResult.value.default_path ?? '')
         setCurrentVaultPath(vaultResult.value.path ?? '')
@@ -222,7 +212,6 @@ export function DashboardContainer() {
     <DashboardView
       loading={loading}
       stats={stats}
-      tags={tags}
       recent={recent}
       workspaceReady={workspaceReady}
       defaultVaultPath={defaultVaultPath}

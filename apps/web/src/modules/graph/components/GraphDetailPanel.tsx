@@ -72,16 +72,6 @@ export const GraphDetailPanel = memo(function GraphDetailPanel({
         </p>
       )}
 
-      {node.tags.length > 0 ? (
-        <div className="graph-detail-tags" aria-label="标签">
-          {node.tags.map((tag) => (
-            <span key={tag} className="graph-tag">
-              #{tag}
-            </span>
-          ))}
-        </div>
-      ) : null}
-
       <div className="graph-detail-stats">
         <span>
           <strong>{neighbors.length}</strong> 个直接关联

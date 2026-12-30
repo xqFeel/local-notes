@@ -1,6 +1,6 @@
 import { all, get, run, type Db, type SqlParam } from './db'
 
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -49,22 +49,9 @@ CREATE INDEX IF NOT EXISTS idx_links_target_norm ON links(target_norm);
 CREATE INDEX IF NOT EXISTS idx_links_unresolved  ON links(resolved, target_norm);
 CREATE INDEX IF NOT EXISTS idx_links_resolved_source ON links(resolved, source_doc_id);
 CREATE INDEX IF NOT EXISTS idx_links_resolved_target ON links(resolved, target_doc_id);
-
-CREATE TABLE IF NOT EXISTS tags (
-  id        INTEGER PRIMARY KEY,
-  name      TEXT NOT NULL,
-  name_norm TEXT NOT NULL UNIQUE
-);
-
-CREATE TABLE IF NOT EXISTS doc_tags (
-  doc_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-  PRIMARY KEY (doc_id, tag_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_doc_tags_tag ON doc_tags(tag_id);
 `
 
+// Keep legacy tag tables in the drop list so old local indexes are cleaned up.
 const TABLES = ['docs_fts', 'links', 'doc_tags', 'tags', 'documents']
 
 function createFts(db: Db): void {
