@@ -17,16 +17,6 @@ const FlowPageContainer = lazy(() =>
     default: module.FlowPageContainer,
   })),
 )
-const FlowTemplatesPageContainer = lazy(() =>
-  import('@/modules/flow-templates').then((module) => ({
-    default: module.FlowTemplatesPageContainer,
-  })),
-)
-const FlowTemplateEditorContainer = lazy(() =>
-  import('@/modules/flow-templates').then((module) => ({
-    default: module.FlowTemplateEditorContainer,
-  })),
-)
 const GlobalGraphPageContainer = lazy(() =>
   import('@/modules/graph').then((module) => ({
     default: module.GlobalGraphPageContainer,
@@ -67,22 +57,6 @@ export function App() {
           element={
             <Suspense fallback={null}>
               <FlowPageContainer />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/flow-templates"
-          element={
-            <Suspense fallback={null}>
-              <FlowTemplatesPageContainer />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/flow-templates/:id"
-          element={
-            <Suspense fallback={null}>
-              <FlowTemplateEditorContainer />
             </Suspense>
           }
         />

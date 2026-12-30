@@ -10,7 +10,7 @@ import {
   routePathFromParam,
 } from '@local-notes/shared'
 import { PromptDialog } from '@local-notes/ui'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { confirmAction, notice } from '@/modules/feedback'
@@ -24,6 +24,7 @@ import {
 } from '@/modules/folder-import'
 import { useEventsStore } from '@/modules/realtime'
 import { FileTreeView } from '../components/FileTreeView'
+import { FlowCreationDialog } from '../components/FlowCreationDialog'
 import { TreeExpansionContext } from '../context/TreeExpansionContext'
 import { MoveDialog, type MoveDirectoryOption } from '../components/MoveDialog'
 import { PermissionDialog } from '../components/PermissionDialog'
@@ -37,13 +38,8 @@ import {
 import { ROOT_DROP_TARGET, useTreeDragStore, type TreeDragItem } from '../store/treeDragStore'
 import { useTreeStore } from '../store/treeStore'
 import { useTreeRouteStore } from '../store/treeRouteStore'
+import { isPathLockedBy, useLocksStore } from '../store/lockStore'
 import '../tree.css'
-
-const FlowCreationDialogContainer = lazy(() =>
-  import('@/modules/flow-templates').then((module) => ({
-    default: module.FlowCreationDialogContainer,
-  })),
-)
 
 type CreateKind = 'folder' | 'doc'
 
@@ -132,6 +128,9 @@ export function FileTreeContainer() {
   const load = useTreeStore((state) => state.load)
   const refresh = useTreeStore((state) => state.refresh)
   const refreshPaths = useTreeStore((state) => state.refreshPaths)
+  const lockPaths = useLocksStore((state) => state.paths)
+  const lockUnlocks = useLocksStore((state) => state.unlocks)
+  const locksLoaded = useLocksStore((state) => state.loaded)
 
   const groups = useLinkedGroupsStore((state) => state.groups)
   const trees = useLinkedGroupsStore((state) => state.trees)
@@ -174,6 +173,10 @@ export function FileTreeContainer() {
   useEffect(() => {
     if (!groupsLoaded) void loadGroups()
   }, [groupsLoaded, loadGroups])
+
+  useEffect(() => {
+    if (!locksLoaded) void useLocksStore.getState().load()
+  }, [locksLoaded])
 
   useEffect(() => {
     useTreeRouteStore.getState().setRoute({
@@ -380,18 +383,26 @@ export function FileTreeContainer() {
               } satisfies MoveDirectoryOption,
             ]
           : []),
-        ...collectDirectories(sourceNodesForMove as TreeNode[]).filter((option) =>
-          isValidMoveTarget(
-            option.path,
-            toDragItem(moveNodeState.node, moveNodeState.groupId),
-          ),
+        ...collectDirectories(sourceNodesForMove as TreeNode[]).filter(
+          (option) =>
+            !isPathLockedBy(lockPaths, lockUnlocks, option.path) &&
+            isValidMoveTarget(
+              option.path,
+              toDragItem(moveNodeState.node, moveNodeState.groupId),
+            ),
         ),
       ]
     : []
 
+  function rootDropCandidate(): TreeDragItem | null {
+    const item = useTreeDragStore.getState().dragging
+    if (!item || item.groupId || parentPath(item.path) === '') return null
+    return item
+  }
+
   function onRootDragOver(event: DragEvent<HTMLDivElement>) {
-    if (!dragging || dragging.groupId) return
-    if (parentPath(dragging.path) === '') return
+    const item = rootDropCandidate()
+    if (!item) return
     event.preventDefault()
     event.stopPropagation()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
@@ -402,18 +413,20 @@ export function FileTreeContainer() {
 
   function onRootDragLeave(event: DragEvent<HTMLDivElement>) {
     const next = event.relatedTarget
-    if (next instanceof Node && event.currentTarget.contains(next)) return
+    // During an active HTML5 drag Chrome often reports relatedTarget as null;
+    // only clear when the pointer actually moved to a node outside the tree.
+    if (!(next instanceof Node)) return
+    if (event.currentTarget.contains(next)) return
     const state = useTreeDragStore.getState()
     if (state.target === ROOT_DROP_TARGET) state.setTarget(null)
   }
 
   function onRootDrop(event: DragEvent<HTMLDivElement>) {
-    if (!dragging || dragging.groupId) return
+    const item = rootDropCandidate()
+    if (!item) return
     event.preventDefault()
     event.stopPropagation()
-    const item = dragging
     useTreeDragStore.getState().reset()
-    if (parentPath(item.path) === '') return
     void moveNode(item, '')
   }
 
@@ -598,25 +611,23 @@ export function FileTreeContainer() {
       />
 
       {flowDialog ? (
-        <Suspense fallback={null}>
-          <FlowCreationDialogContainer
-            open
-            baseDir={flowDialog.baseDir}
-            groupId={flowDialog.groupId}
-            onCancel={() => setFlowDialog(null)}
-            onCreated={(path) => {
-              const groupId = flowDialog.groupId
-              setFlowDialog(null)
-              if (groupId) {
-                void useLinkedGroupsStore.getState().refreshGroup(groupId)
-                navigate(linkedFlowUrl(groupId, path))
-              } else {
-                void refresh()
-                navigate(flowPathToUrl(path))
-              }
-            }}
-          />
-        </Suspense>
+        <FlowCreationDialog
+          open
+          baseDir={flowDialog.baseDir}
+          groupId={flowDialog.groupId}
+          onCancel={() => setFlowDialog(null)}
+          onCreated={(path) => {
+            const groupId = flowDialog.groupId
+            setFlowDialog(null)
+            if (groupId) {
+              void useLinkedGroupsStore.getState().refreshGroup(groupId)
+              navigate(linkedFlowUrl(groupId, path))
+            } else {
+              void refresh()
+              navigate(flowPathToUrl(path))
+            }
+          }}
+        />
       ) : null}
 
       <MoveDialog

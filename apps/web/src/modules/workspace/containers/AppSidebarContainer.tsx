@@ -33,7 +33,6 @@ export function AppSidebarContainer({ onCollapse }: AppSidebarContainerProps) {
   const currentPath = routePathFromParam(params['*'])
   const isDocument = location.pathname.startsWith('/doc')
   const isSettings = location.pathname.startsWith('/settings')
-  const isFlowTemplates = location.pathname.startsWith('/flow-templates')
   const [paletteOpen, setPaletteOpen] = useState(false)
   const batchMode = useTreeSelectionStore((state) => state.active)
   const [importPath, setImportPath] = useState('')
@@ -72,10 +71,8 @@ export function AppSidebarContainer({ onCollapse }: AppSidebarContainerProps) {
     <>
       <SidebarView
         isSettings={isSettings}
-        isFlowTemplates={isFlowTemplates}
         onGoHome={() => navigate('/doc')}
         onGoSettings={() => navigate('/settings')}
-        onGoFlowTemplates={() => navigate('/flow-templates')}
         onOpenFolder={() => void openFolderPicker()}
         onRevealWorkspace={() => void revealWorkspace()}
         onCreateFolder={() => window.dispatchEvent(new CustomEvent(APP_EVENT.createFolder))}

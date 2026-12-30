@@ -4,9 +4,9 @@ import { loadConfig, loadPreferences, savePreferences, type AppConfig } from './
 import { ApiError } from './errors'
 import { IndexService, type PathChange } from './index/index.service'
 import { RealtimeHub } from './realtime'
-import { ensureSeeded as seedFlowTemplates } from './services/flow-templates'
 import { ImportsService } from './services/imports'
 import { LinkedGroupsService } from './services/linked-groups'
+import { VaultLocksService } from './services/locks'
 import { join, resolve } from 'node:path'
 import { canonicalAbsolutePath } from './vault/paths'
 import { isSelfWrite } from './vault/writer'
@@ -16,6 +16,7 @@ export class AppContext {
   readonly config: AppConfig
   readonly indexService: IndexService
   readonly linkedGroups: LinkedGroupsService
+  readonly locks: VaultLocksService
   readonly imports: ImportsService
   readonly realtime: RealtimeHub
   private watcher: VaultWatcher
@@ -25,6 +26,7 @@ export class AppContext {
     this.config = loadConfig()
     this.indexService = new IndexService(this.config)
     this.linkedGroups = new LinkedGroupsService(this.config)
+    this.locks = new VaultLocksService(this.config)
     this.realtime = new RealtimeHub()
     this.imports = new ImportsService(this.config, this.indexService, (changes) => {
       this.broadcastChanges(changes, false)
@@ -89,7 +91,6 @@ export class AppContext {
     preferences.vault_path = canonical
     preferences.last_doc_path = null
     savePreferences(this.config, preferences)
-    seedFlowTemplates(this.config)
     this.watcher = this.createWatcher()
     if (this.started && this.config.watchEnabled) this.watcher.start()
     await this.indexService.scanNow()
@@ -120,7 +121,6 @@ export class AppContext {
   start(server: Server): void {
     if (this.started) return
     this.started = true
-    seedFlowTemplates(this.config)
     this.realtime.attach(server)
     if (this.config.watchEnabled) this.watcher.start()
     if (this.config.indexOnStartup) {

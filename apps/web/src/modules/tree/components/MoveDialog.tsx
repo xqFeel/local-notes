@@ -41,7 +41,7 @@ export function MoveDialog({
     <Modal
       open={open}
       onClose={onCancel}
-      overlayClassName="flow-create-overlay"
+      overlayClassName="move-dialog-overlay"
       className="move-dialog-panel"
       labelledBy={titleId}
       closeOnBackdrop
@@ -67,7 +67,7 @@ export function MoveDialog({
         </select>
       </label>
       {error ? <p className="move-dialog-error">{error}</p> : null}
-      <div className="flow-create-actions">
+      <div className="move-dialog-actions">
         <Button variant="secondary" onClick={onCancel} disabled={busy}>
           取消
         </Button>

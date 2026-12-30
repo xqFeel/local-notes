@@ -5,17 +5,17 @@ import {
   opendirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmdirSync,
   rmSync,
   statSync,
   unlinkSync,
 } from 'node:fs'
-import { dirname, extname, join, relative, resolve, sep } from 'node:path'
+import { extname, join, relative, resolve, sep } from 'node:path'
 import type { AppConfig } from '../config'
 import { ApiError } from '../errors'
 import { cleanupNoteAssets } from '../vault/assets'
 import { dumpFlow, isFlowName, validateFlow } from '../vault/flows'
+import { moveErrorMessage, movePath } from '../vault/fsMove'
 import {
   canonicalAbsolutePath,
   isInside,
@@ -25,7 +25,6 @@ import {
   PathError,
   resolveInRoot,
 } from '../vault/paths'
-import { withNoteId } from '../vault/notes'
 import {
   ALLOWED_IMAGE_SUFFIXES,
   atomicWriteText,
@@ -581,12 +580,12 @@ export class LinkedGroupsService {
       atomicWriteText(target, dumpFlow(flow))
       return this.flowPayload(rel, target, flow)
     }
-    const content = withNoteId(typeof body.content === 'string' ? body.content : '')
+    const content = typeof body.content === 'string' ? body.content : ''
     atomicWriteText(target, content)
     return this.markdownPayload(rel, target, content)
   }
 
-  renameFile(id: string, body: Record<string, unknown>): { from: string; to: string } {
+  async renameFile(id: string, body: Record<string, unknown>): Promise<{ from: string; to: string }> {
     const group = this.get(id)
     this.assertPermission(group, 'full')
     const fromRaw = (body.from ?? body.source) as unknown
@@ -613,8 +612,11 @@ export class LinkedGroupsService {
     if (existsSync(targetInfo.target)) {
       throw new ApiError(409, 'CONFLICT', `target already exists: ${targetInfo.rel}`)
     }
-    mkdirSync(dirname(targetInfo.target), { recursive: true })
-    renameSync(source.target, targetInfo.target)
+    try {
+      await movePath(source.target, targetInfo.target)
+    } catch (error) {
+      throw new ApiError(400, 'BAD_REQUEST', moveErrorMessage(error))
+    }
     return { from: source.rel, to: targetInfo.rel }
   }
 
@@ -657,7 +659,7 @@ export class LinkedGroupsService {
     return { path: rel }
   }
 
-  renameFolder(id: string, body: Record<string, unknown>): { from: string; to: string } {
+  async renameFolder(id: string, body: Record<string, unknown>): Promise<{ from: string; to: string }> {
     const group = this.get(id)
     this.assertPermission(group, 'full')
     const fromRaw = (body.from ?? body.source) as unknown
@@ -683,10 +685,9 @@ export class LinkedGroupsService {
       throw new ApiError(400, 'BAD_REQUEST', 'cannot move a folder into itself')
     }
     try {
-      mkdirSync(dirname(target.target), { recursive: true })
-      renameSync(source.target, target.target)
+      await movePath(source.target, target.target)
     } catch (error) {
-      throw new ApiError(400, 'BAD_REQUEST', error instanceof Error ? error.message : String(error))
+      throw new ApiError(400, 'BAD_REQUEST', moveErrorMessage(error))
     }
     return { from: source.rel, to: target.rel }
   }

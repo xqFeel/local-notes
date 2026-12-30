@@ -4,23 +4,15 @@ import {
   Delete,
   Get,
   HttpCode,
-  Param,
   Post,
   Put,
   Query,
 } from '@nestjs/common'
-import { existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { existsSync, statSync, unlinkSync } from 'node:fs'
 import { ctx } from '../context'
 import { ApiError } from '../errors'
-import {
-  createTemplate,
-  deleteTemplate,
-  getTemplate,
-  listTemplates,
-  updateTemplate,
-} from '../services/flow-templates'
 import { dumpFlow, validateFlow } from '../vault/flows'
+import { moveErrorMessage, movePath } from '../vault/fsMove'
 import {
   atomicWriteText,
   readText,
@@ -30,7 +22,6 @@ import { invalidateTreeCache } from '../vault/treeCache'
 import {
   bodyRecord,
   errorMessage,
-  optionalBody,
   vaultFlowTarget,
 } from './helpers'
 
@@ -91,6 +82,7 @@ export class FlowsController {
     if (typeof body.path !== 'string') throw new ApiError(400, 'BAD_REQUEST', 'path is required')
     const { rel, target } = vaultFlowTarget(body.path)
     if (existsSync(target)) throw new ApiError(409, 'CONFLICT', `flow already exists: ${rel}`)
+    ctx().locks.assertWritable(rel, '创建')
     const flow = validateFlow(body.flow)
     atomicWriteText(target, dumpFlow(flow))
     return flowPayload(rel, target, flow)
@@ -103,6 +95,7 @@ export class FlowsController {
     const { rel, target } = vaultFlowTarget(body.path)
     if (!existsSync(target)) throw new ApiError(404, 'NOT_FOUND', `flow not found: ${rel}`)
     if (!statSync(target).isFile()) throw new ApiError(400, 'BAD_REQUEST', `not a file: ${rel}`)
+    ctx().locks.assertWritable(rel, '修改')
     const flow = validateFlow(body.flow)
     if (typeof body.base_hash === 'string' && body.base_hash) {
       let current: string
@@ -121,7 +114,7 @@ export class FlowsController {
 
   @Post('flows/rename')
   @HttpCode(200)
-  renameFlow(@Body() rawBody: unknown) {
+  async renameFlow(@Body() rawBody: unknown) {
     const body = bodyRecord(rawBody)
     const source = vaultFlowTarget(String(body.from ?? ''))
     const target = vaultFlowTarget(String(body.to ?? ''))
@@ -134,11 +127,12 @@ export class FlowsController {
     if (existsSync(target.target)) {
       throw new ApiError(409, 'CONFLICT', `target already exists: ${target.rel}`)
     }
+    ctx().locks.assertWritable(source.rel, '移动')
+    ctx().locks.assertWritable(target.rel, '移动')
     try {
-      mkdirSync(dirname(target.target), { recursive: true })
-      renameSync(source.target, target.target)
+      await movePath(source.target, target.target)
     } catch (error) {
-      throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
+      throw new ApiError(400, 'BAD_REQUEST', moveErrorMessage(error))
     }
     invalidateTreeCache()
     return { from: source.rel, to: target.rel }
@@ -153,38 +147,12 @@ export class FlowsController {
     const { rel, target } = vaultFlowTarget(rawPath)
     if (!existsSync(target)) throw new ApiError(404, 'NOT_FOUND', `flow not found: ${rel}`)
     if (!statSync(target).isFile()) throw new ApiError(400, 'BAD_REQUEST', `not a file: ${rel}`)
+    ctx().locks.assertWritable(rel, '删除')
     try {
       unlinkSync(target)
     } catch (error) {
       throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
     }
     invalidateTreeCache()
-  }
-
-  // ---- flow templates ------------------------------------------------
-  @Get('flow-templates')
-  listTemplates() {
-    return listTemplates(ctx().config)
-  }
-
-  @Post('flow-templates')
-  createTemplate(@Body() rawBody: unknown) {
-    return createTemplate(ctx().config, bodyRecord(rawBody))
-  }
-
-  @Get('flow-templates/:templateId')
-  getTemplate(@Param('templateId') templateId: string) {
-    return getTemplate(ctx().config, templateId)
-  }
-
-  @Put('flow-templates/:templateId')
-  updateTemplate(@Param('templateId') templateId: string, @Body() rawBody: unknown) {
-    return updateTemplate(ctx().config, templateId, optionalBody(rawBody))
-  }
-
-  @Delete('flow-templates/:templateId')
-  @HttpCode(204)
-  deleteTemplate(@Param('templateId') templateId: string) {
-    deleteTemplate(ctx().config, templateId)
   }
 }

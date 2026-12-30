@@ -18,18 +18,19 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  renameSync,
   rmSync,
   rmdirSync,
   statSync,
   unlinkSync,
 } from 'node:fs'
-import { dirname, extname, relative, resolve, sep } from 'node:path'
+import { extname, relative, resolve, sep } from 'node:path'
 import { ctx } from '../context'
 import { ApiError } from '../errors'
 import type { PathChange } from '../index/index.service'
 import { revealTarget } from '../reveal'
 import { cleanupNoteAssets } from '../vault/assets'
+import { exportVaultPath } from '../vault/exporter'
+import { moveErrorMessage, movePath } from '../vault/fsMove'
 import {
   isInside,
   nextAvailableSiblingName,
@@ -37,7 +38,6 @@ import {
   PathError,
   resolveInRoot,
 } from '../vault/paths'
-import { withNoteId } from '../vault/notes'
 import {
   ALLOWED_IMAGE_SUFFIXES,
   atomicWriteText,
@@ -99,6 +99,7 @@ export class VaultFilesController {
     const rel = nextAvailableSiblingName(requested.rel, (candidate) =>
       existsSync(vaultFolderTarget(candidate).target),
     )
+    ctx().locks.assertWritable(rel, '创建')
     const { target } = vaultFolderTarget(rel)
     try {
       mkdirSync(target, { recursive: true })
@@ -114,7 +115,7 @@ export class VaultFilesController {
 
   @Post('folders/rename')
   @HttpCode(200)
-  renameFolder(@Body() rawBody: unknown) {
+  async renameFolder(@Body() rawBody: unknown) {
     const body = bodyRecord(rawBody)
     const source = vaultFolderTarget(stringParam(body.from, 'from'))
     const target = vaultFolderTarget(stringParam(body.to, 'to'))
@@ -122,6 +123,8 @@ export class VaultFilesController {
     if (source.target === target.target) {
       throw new ApiError(400, 'BAD_REQUEST', 'source and target are the same')
     }
+    ctx().locks.assertTreeWritable(source.rel, '移动')
+    ctx().locks.assertWritable(target.rel, '移动')
     if (existsSync(target.target)) {
       throw new ApiError(409, 'CONFLICT', `target already exists: ${target.rel}`)
     }
@@ -129,10 +132,9 @@ export class VaultFilesController {
       throw new ApiError(400, 'BAD_REQUEST', 'cannot move a folder into itself')
     }
     try {
-      mkdirSync(dirname(target.target), { recursive: true })
-      renameSync(source.target, target.target)
+      await movePath(source.target, target.target)
     } catch (error) {
-      throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
+      throw new ApiError(400, 'BAD_REQUEST', moveErrorMessage(error))
     }
     invalidateTreeCache()
     return { from: source.rel, to: target.rel }
@@ -143,6 +145,7 @@ export class VaultFilesController {
   deleteFolder(@Query('path') rawPath?: string, @Query('recursive') recursive?: string) {
     const { rel, target } = vaultFolderTarget(stringParam(rawPath, 'path'))
     this.requireFolder(rel, target)
+    ctx().locks.assertTreeWritable(rel, '删除')
     const recursiveDelete = recursive === '1' || recursive === 'true'
     if (recursiveDelete) {
       try {
@@ -205,6 +208,7 @@ export class VaultFilesController {
     const { rel, target } = vaultMarkdownTarget(body.path)
     if (!existsSync(target)) throw new ApiError(404, 'NOT_FOUND', `file not found: ${rel}`)
     if (!statSync(target).isFile()) throw new ApiError(400, 'BAD_REQUEST', `not a file: ${rel}`)
+    ctx().locks.assertWritable(rel, '修改')
 
     const content = body.content
     const newHash = sha256Bytes(Buffer.from(content, 'utf8'))
@@ -235,7 +239,8 @@ export class VaultFilesController {
     if (typeof body.path !== 'string') throw new ApiError(400, 'BAD_REQUEST', 'path is required')
     const { rel, target } = vaultMarkdownTarget(body.path)
     if (existsSync(target)) throw new ApiError(409, 'CONFLICT', `file already exists: ${rel}`)
-    const content = withNoteId(typeof body.content === 'string' ? body.content : '')
+    ctx().locks.assertWritable(rel, '创建')
+    const content = typeof body.content === 'string' ? body.content : ''
     atomicWriteText(target, content)
     return filePayload(rel, target, content)
   }
@@ -252,11 +257,12 @@ export class VaultFilesController {
     if (existsSync(target.target)) {
       throw new ApiError(409, 'CONFLICT', `target already exists: ${target.rel}`)
     }
+    ctx().locks.assertWritable(source.rel, '移动')
+    ctx().locks.assertWritable(target.rel, '移动')
     try {
-      mkdirSync(dirname(target.target), { recursive: true })
-      renameSync(source.target, target.target)
+      await movePath(source.target, target.target)
     } catch (error) {
-      throw new ApiError(400, 'BAD_REQUEST', errorMessage(error))
+      throw new ApiError(400, 'BAD_REQUEST', moveErrorMessage(error))
     }
     invalidateTreeCache()
     let changes: PathChange[] = []
@@ -275,6 +281,7 @@ export class VaultFilesController {
     const { rel, target } = vaultMarkdownTarget(stringParam(rawPath, 'path'))
     if (!existsSync(target)) throw new ApiError(404, 'NOT_FOUND', `file not found: ${rel}`)
     if (!statSync(target).isFile()) throw new ApiError(400, 'BAD_REQUEST', `not a file: ${rel}`)
+    ctx().locks.assertWritable(rel, '删除')
     let content = ''
     try {
       content = readFileSync(target, 'utf8')
@@ -295,6 +302,27 @@ export class VaultFilesController {
     }
   }
 
+  // ---- export --------------------------------------------------------
+  @Get('export')
+  exportPath(@Query('path') rawPath: string | undefined, @Res() res: Response) {
+    const exported = exportVaultPath(ctx().config, stringParam(rawPath, 'path'))
+    const fallback = exported.filename
+      .replace(/[^\x20-\x7e]/g, '_')
+      .replace(/["\\]/g, '_')
+    const encoded = encodeURIComponent(exported.filename).replace(
+      /['()*]/g,
+      (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+    )
+    res.setHeader('Content-Type', exported.contentType)
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`,
+    )
+    res.setHeader('Content-Length', String(exported.data.length))
+    res.setHeader('Cache-Control', 'no-store')
+    res.send(exported.data)
+  }
+
   // ---- assets --------------------------------------------------------
   @Post('assets')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 100 * 1024 * 1024 } }))
@@ -307,6 +335,7 @@ export class VaultFilesController {
     if (!existsSync(target) || !statSync(target).isFile()) {
       throw new ApiError(404, 'NOT_FOUND', `note not found: ${rel}`)
     }
+    ctx().locks.assertWritable(rel, '修改')
     if (!file) throw new ApiError(400, 'BAD_REQUEST', 'file is required')
     const data = file.buffer ?? Buffer.alloc(0)
     const maxMb = ctx().config.maxAssetMb

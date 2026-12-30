@@ -7,6 +7,7 @@ import {
   Param,
   Post,
   Put,
+  Query,
 } from '@nestjs/common'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
@@ -19,8 +20,13 @@ import { ctx } from '../context'
 import { ApiError } from '../errors'
 import { all, connect } from '../index/db'
 import { ensureSchema } from '../index/schema'
-import { canonicalAbsolutePath, isMarkdownName } from '../vault/paths'
-import { bodyRecord, errorMessage } from './helpers'
+import {
+  canonicalAbsolutePath,
+  isMarkdownName,
+  normalizeRelPath,
+  resolveInRoot,
+} from '../vault/paths'
+import { bodyRecord, errorMessage, stringParam } from './helpers'
 
 const VERSION = '0.1.0'
 
@@ -274,6 +280,26 @@ export class SystemController {
   @HttpCode(200)
   pickFolder() {
     return ctx().imports.pickFolder()
+  }
+
+  @Get('system/path')
+  resolvePath(@Query('path') rawPath?: string) {
+    let rel: string
+    try {
+      rel = normalizeRelPath(stringParam(rawPath, 'path'))
+    } catch (error) {
+      throw new ApiError(400, 'INVALID_PATH', errorMessage(error))
+    }
+    let target: string
+    try {
+      target = resolveInRoot(ctx().config.vault, rel)
+    } catch (error) {
+      throw new ApiError(403, 'PATH_OUTSIDE_VAULT', errorMessage(error))
+    }
+    if (!existsSync(target)) {
+      throw new ApiError(404, 'NOT_FOUND', `path not found: ${rel}`)
+    }
+    return { path: target, relative: rel }
   }
 
   @Post('workspace/inspect')

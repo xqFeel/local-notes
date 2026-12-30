@@ -5,6 +5,7 @@ import {
   EditIcon,
   GraphViewIcon,
   IconButton,
+  LockIcon,
   MoreIcon,
   StatusDot,
   Tooltip,
@@ -22,14 +23,19 @@ export interface DocumentTopbarProps {
   conflict?: boolean
   hasSaved?: boolean
   hasAttachments?: boolean
+  locked?: boolean
   canEditName?: boolean
   canRename?: boolean
   canDelete?: boolean
+  canCopyPath?: boolean
+  canExport?: boolean
   showGraph?: boolean
   onChangeView: (view: ViewMode) => void
   onEditName: () => void
   onRename: () => void
   onAttachments: () => void
+  onCopyPath?: () => void
+  onExport?: () => void
   onDelete: () => void
 }
 
@@ -57,21 +63,31 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
     view,
     title,
     hasAttachments = false,
+    locked = false,
     canEditName = true,
     canRename = true,
     canDelete = true,
+    canCopyPath = false,
+    canExport = false,
     showGraph = true,
     onChangeView,
     onEditName,
     onRename,
     onAttachments,
+    onCopyPath,
+    onExport,
     onDelete,
   } = props
   const status = statusOf(props)
   const viewButtons = showGraph
     ? VIEW_BUTTONS
     : VIEW_BUTTONS.filter((item) => item.value !== 'graph')
-  const hasMoreActions = canRename || hasAttachments || canDelete
+  const hasMoreActions =
+    canRename ||
+    hasAttachments ||
+    canDelete ||
+    (canCopyPath && Boolean(onCopyPath)) ||
+    (canExport && Boolean(onExport))
 
   return (
     <header className="doc-topbar">
@@ -96,14 +112,23 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
           {title}
         </span>
         <StatusDot tone={status.tone} className="doc-status-dot" title={status.label} />
+        {locked ? (
+          <Tooltip content="已锁定">
+            <span className="doc-lock-badge" aria-label="已锁定">
+              <LockIcon />
+            </span>
+          </Tooltip>
+        ) : null}
 
         {canEditName ? (
           <IconButton label="修改文件名" onClick={onEditName}>
             <EditIcon />
           </IconButton>
         ) : null}
+      </div>
 
-        {hasMoreActions ? (
+      {hasMoreActions ? (
+        <div className="topbar-right">
           <DropdownMenu
             trigger={({ toggle }) => (
               <IconButton
@@ -141,6 +166,28 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
                     显示相关附件
                   </button>
                 ) : null}
+                {canCopyPath && onCopyPath ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close()
+                      onCopyPath()
+                    }}
+                  >
+                    复制路径
+                  </button>
+                ) : null}
+                {canExport && onExport ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close()
+                      onExport()
+                    }}
+                  >
+                    导出
+                  </button>
+                ) : null}
                 {canDelete ? (
                   <>
                     <div className="topbar-menu-divider" />
@@ -159,8 +206,8 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
               </div>
             )}
           </DropdownMenu>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </header>
   )
 }

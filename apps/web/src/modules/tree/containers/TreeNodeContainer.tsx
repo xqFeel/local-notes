@@ -34,6 +34,12 @@ import {
   type TreeDragItem,
 } from '../store/treeDragStore'
 import type { TreeNode } from '../model/types'
+import { copyVaultPath, downloadVaultExport } from '../model/vaultActions'
+import {
+  hasDirectLockIn,
+  isPathLockedBy,
+  useLocksStore,
+} from '../store/lockStore'
 import { TreeNodeView } from '../components/TreeNodeView'
 import { TreeExpansionContext } from '../context/TreeExpansionContext'
 import { useTreeRouteStore } from '../store/treeRouteStore'
@@ -127,6 +133,14 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
   const flowNode = isFlowNode(node)
   const isLinked = Boolean(groupId)
   const canManage = !isLinked || permission === 'full'
+  const directlyLocked = useLocksStore((state) =>
+    hasDirectLockIn(state.paths, node.path),
+  )
+  const locked = useLocksStore((state) =>
+    isPathLockedBy(state.paths, state.unlocks, node.path),
+  )
+  const lockAction: 'lock' | 'unlock' = locked ? 'unlock' : 'lock'
+  const canModify = canManage && !locked
   const targetKey = dragItemKey(groupId, node.path)
   const selectionKey = treeSelectionKey(groupId, node.path)
   const placementChain = useContext(TreeExpansionContext)
@@ -198,7 +212,7 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
   }, [dropTarget])
 
   function toggleBatchSelection() {
-    if (!canManage) return
+    if (!canModify) return
     useTreeSelectionStore.getState().toggleNode({ node, groupId }, ancestors)
   }
 
@@ -233,7 +247,7 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
   }
 
   function onDragStart(event: DragEvent<HTMLDivElement>) {
-    if (renaming || batchActive || !event.dataTransfer || !canManage) {
+    if (renaming || batchActive || !event.dataTransfer || !canModify) {
       event.preventDefault()
       return
     }
@@ -266,21 +280,31 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
 
   function onDragOver(event: DragEvent<HTMLDivElement>) {
     const state = useTreeDragStore.getState()
-    // Keep the event away from the root drop zone for every row.
-    event.stopPropagation()
     const item = state.dragging
-    if (!item || !canManage) {
-      if (state.target === ROOT_DROP_TARGET) state.setTarget(null)
+    if (!item) return
+    if (!canManage || locked) {
+      event.stopPropagation()
+      if (state.target === targetKey || state.target === ROOT_DROP_TARGET) {
+        state.setTarget(null)
+      }
       return
     }
-    if (node.type !== 'dir') return
+    if (node.type !== 'dir') {
+      // Let file rows bubble to the tree container so dropping there can move
+      // the item to the root directory.
+      if (state.target === targetKey) state.setTarget(null)
+      return
+    }
     if ((item.groupId ?? '') !== (groupId ?? '') || !isValidMoveTarget(node.path, item)) {
       clearExpandTimer()
-      if (state.target === targetKey) state.setTarget(null)
-      if (state.target === ROOT_DROP_TARGET) state.setTarget(null)
+      event.stopPropagation()
+      if (state.target === targetKey || state.target === ROOT_DROP_TARGET) {
+        state.setTarget(null)
+      }
       return
     }
     event.preventDefault()
+    event.stopPropagation()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
     if (state.target !== targetKey) state.setTarget(targetKey)
     if (!open && expandTimerRef.current === undefined) {
@@ -303,23 +327,28 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
     const state = useTreeDragStore.getState()
     const item = state.dragging
     if (!item) return
-    event.preventDefault()
-    event.stopPropagation()
     clearExpandTimer()
     const targetDir = node.type === 'dir' ? node.path : ''
     const valid =
       canManage &&
+      !locked &&
       node.type === 'dir' &&
       (item.groupId ?? '') === (groupId ?? '') &&
       isValidMoveTarget(targetDir, item)
+    if (!valid) {
+      // File rows and invalid targets let the drop bubble to the root drop zone.
+      if (state.target === targetKey) state.setTarget(null)
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
     state.reset()
-    if (!valid) return
     setOpen(true)
     onMoveDrop(item, targetDir)
   }
 
   function startRename() {
-    if (!canManage) return
+    if (!canModify) return
     setRenameValue(node.type === 'file' ? docDisplayName(node.name) : node.name)
     setRenaming(true)
   }
@@ -372,7 +401,7 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
 
   async function commitRename() {
     if (busy || !renaming) return
-    if (!canManage) {
+    if (!canModify) {
       cancelRename()
       return
     }
@@ -431,7 +460,7 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
   }
 
   async function deleteItem() {
-    if (!canManage) return
+    if (!canModify) return
     const confirmed = await confirmAction({
       title: '删除',
       message:
@@ -484,6 +513,37 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
     })
   }, [isLinked, node.path])
 
+  const copyPath = useCallback(() => {
+    void copyVaultPath(node.path)
+      .then(() => notice.success('已复制路径'))
+      .catch((error) => {
+        notice.error(error instanceof Error ? error.message : '复制路径失败')
+      })
+  }, [node.path])
+
+  const exportItem = useCallback(() => {
+    void downloadVaultExport(node.path)
+      .then(() => notice.success('导出成功'))
+      .catch((error) => {
+        notice.error(error instanceof Error ? error.message : '导出失败')
+      })
+  }, [node.path])
+
+  async function toggleLock() {
+    try {
+      const state = useLocksStore.getState()
+      if (isPathLockedBy(state.paths, state.unlocks, node.path)) {
+        await state.unlock(node.path)
+        notice.success('已解锁')
+      } else {
+        await state.lock(node.path)
+        notice.success('已上锁')
+      }
+    } catch (error) {
+      notice.error(error instanceof Error ? error.message : '锁定操作失败')
+    }
+  }
+
   const prefetch = useCallback(() => {
     cancelPrefetch()
     if (node.type !== 'file' || flowNode || node.is_markdown === false) return
@@ -533,6 +593,10 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
       renameValue={renameValue}
       busy={busy}
       canManage={canManage}
+      locked={locked}
+      directlyLocked={directlyLocked}
+      lockAction={lockAction}
+      showVaultActions={!isLinked}
       dragging={dragging}
       dropTarget={dropTarget}
       batchMode={batchActive}
@@ -551,6 +615,9 @@ export const TreeNodeContainer = memo(function TreeNodeContainer({
       onStartRename={startRename}
       onMoveRequest={() => onMoveRequest(node, groupId)}
       onReveal={isLinked ? undefined : revealInFolder}
+      onCopyPath={isLinked ? undefined : copyPath}
+      onExport={isLinked ? undefined : exportItem}
+      onToggleLock={isLinked ? undefined : () => void toggleLock()}
       onCreateFolder={() => onCreateFolder(node, groupId)}
       onAddDoc={() => onAddDoc(node, groupId)}
       onAddFlow={() => onAddFlow(node, groupId)}

@@ -33,7 +33,13 @@ import {
 } from '@/modules/folder-import'
 import { useEventsStore } from '@/modules/realtime'
 import { useSettingsStore } from '@/modules/settings'
-import { useTreeStore } from '@/modules/tree'
+import {
+  copyVaultPath,
+  downloadVaultExport,
+  isPathLockedBy,
+  useLocksStore,
+  useTreeStore,
+} from '@/modules/tree'
 import { AutosaveController, type AutosaveOutcome } from '../model/autosave'
 import { AttachmentDialog, type AttachmentItem } from '../components/AttachmentDialog'
 import { DocumentOutline } from '../components/DocumentOutline'
@@ -105,9 +111,17 @@ export function DocumentViewContainer() {
     if (groupId && !linkedGroupsLoaded) void useLinkedGroupsStore.getState().load()
   }, [groupId, linkedGroupsLoaded])
   const linkedPermission: LinkedPermission = linkedGroup?.permission ?? 'readonly'
+  const lockPaths = useLocksStore((state) => state.paths)
+  const lockUnlocks = useLocksStore((state) => state.unlocks)
+  const locksLoaded = useLocksStore((state) => state.loaded)
+  useEffect(() => {
+    if (!locksLoaded) void useLocksStore.getState().load()
+  }, [locksLoaded])
+  const documentLocked =
+    !isLinked && Boolean(path) && isPathLockedBy(lockPaths, lockUnlocks, path)
   const canEditContent = !isLinked || linkedPermission === 'edit' || linkedPermission === 'full'
-  const readOnly = !canEditContent
-  const canManageFiles = !isLinked || linkedPermission === 'full'
+  const readOnly = !canEditContent || documentLocked
+  const canManageFiles = (!isLinked || linkedPermission === 'full') && !documentLocked
 
   const lineParam = useMemo(() => {
     const raw = searchParams.get('line')
@@ -951,6 +965,31 @@ export function DocumentViewContainer() {
     }
   }
 
+  async function copyCurrentPath() {
+    if (!path || isLinked) return
+    try {
+      await copyVaultPath(path)
+      toast.success('已复制路径')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '复制路径失败')
+    }
+  }
+
+  async function exportCurrentDocument() {
+    if (!path || isLinked) return
+    try {
+      const flushed = await flushActiveDocument()
+      if (flushed === 'conflict' || flushed === 'error') {
+        toast.error('当前文档保存失败，已取消导出。')
+        return
+      }
+      await downloadVaultExport(path)
+      toast.success('导出成功')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '导出失败')
+    }
+  }
+
   async function deleteCurrent() {
     if (!path || !canManageFiles) return
     const confirmed = await confirmAction({
@@ -1261,14 +1300,19 @@ export function DocumentViewContainer() {
             conflict={conflict}
             hasSaved={hasSaved}
             hasAttachments={!isLinked && attachments.some((item) => item.referenced)}
+            locked={documentLocked}
             canEditName={canManageFiles}
             canRename={canManageFiles}
             canDelete={canManageFiles}
+            canCopyPath={!isLinked}
+            canExport={!isLinked}
             showGraph={!isLinked}
             onChangeView={changeView}
             onEditName={() => setRenameOpen(true)}
             onRename={() => setRenameOpen(true)}
             onAttachments={openAttachments}
+            onCopyPath={() => void copyCurrentPath()}
+            onExport={() => void exportCurrentDocument()}
             onDelete={() => void deleteCurrent()}
           />
         }

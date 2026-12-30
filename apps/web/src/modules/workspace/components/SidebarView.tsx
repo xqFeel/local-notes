@@ -19,7 +19,6 @@ import type { ReactNode } from 'react'
 
 export interface SidebarViewProps {
   isSettings: boolean
-  isFlowTemplates: boolean
   treeSlot: ReactNode
   paletteSlot: ReactNode
   batchActionSlot?: ReactNode
@@ -27,7 +26,6 @@ export interface SidebarViewProps {
   initialState: boolean
   onGoHome: () => void
   onGoSettings: () => void
-  onGoFlowTemplates: () => void
   onOpenFolder: () => void
   onRevealWorkspace: () => void
   onCreateFolder: () => void
@@ -42,7 +40,6 @@ export interface SidebarViewProps {
 /** Presentational application sidebar shell. */
 export function SidebarView({
   isSettings,
-  isFlowTemplates,
   treeSlot,
   paletteSlot,
   batchActionSlot,
@@ -50,7 +47,6 @@ export function SidebarView({
   initialState,
   onGoHome,
   onGoSettings,
-  onGoFlowTemplates,
   onOpenFolder,
   onRevealWorkspace,
   onCreateFolder,
@@ -101,7 +97,7 @@ export function SidebarView({
                 trigger={({ open, toggle }) => (
                   <Tooltip content="功能模块">
                     <button
-                      className={clsx('quick-action', (open || isFlowTemplates) && 'active')}
+                      className={clsx('quick-action', open && 'active')}
                       type="button"
                       aria-label="功能模块"
                       onClick={toggle}
@@ -113,16 +109,6 @@ export function SidebarView({
               >
                 {(close) => (
                   <div className="quick-menu">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        close()
-                        onGoFlowTemplates()
-                      }}
-                    >
-                      <ActivityViewIcon />
-                      流程模板管理
-                    </button>
                     <button
                       type="button"
                       onClick={() => {

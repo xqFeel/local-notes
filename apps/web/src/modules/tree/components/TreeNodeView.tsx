@@ -2,6 +2,7 @@ import {
   ChevronDownIcon,
   DropdownMenu,
   FolderIcon,
+  LockIcon,
   Tooltip,
   type DropdownMenuProps,
 } from '@local-notes/ui'
@@ -19,6 +20,10 @@ export interface TreeNodeViewProps {
   renameValue: string
   busy: boolean
   canManage?: boolean
+  locked?: boolean
+  directlyLocked?: boolean
+  lockAction?: 'lock' | 'unlock' | null
+  showVaultActions?: boolean
   dragging?: boolean
   dropTarget?: boolean
   batchMode?: boolean
@@ -38,6 +43,9 @@ export interface TreeNodeViewProps {
   onStartRename: () => void
   onMoveRequest: () => void
   onReveal?: () => void
+  onCopyPath?: () => void
+  onExport?: () => void
+  onToggleLock?: () => void
   onCreateFolder: () => void
   onAddDoc: () => void
   onAddFlow: () => void
@@ -57,6 +65,10 @@ export const TreeNodeView = memo(function TreeNodeView({
   renameValue,
   busy,
   canManage = true,
+  locked = false,
+  directlyLocked = false,
+  lockAction = null,
+  showVaultActions = false,
   dragging = false,
   dropTarget = false,
   batchMode = false,
@@ -76,6 +88,9 @@ export const TreeNodeView = memo(function TreeNodeView({
   onStartRename,
   onMoveRequest,
   onReveal,
+  onCopyPath,
+  onExport,
+  onToggleLock,
   onCreateFolder,
   onAddDoc,
   onAddFlow,
@@ -88,8 +103,9 @@ export const TreeNodeView = memo(function TreeNodeView({
   const isFlow = node.type === 'file' && node.fileKind === 'flow'
   const isMarkdown =
     node.type === 'file' && !isFlow && (node.fileKind === 'markdown' || node.is_markdown !== false)
+  const canModify = canManage && !locked
   const canMove =
-    canManage &&
+    canModify &&
     (node.type === 'dir' || (node.type === 'file' && (isFlow || node.is_markdown !== false)))
   const dragEnabled = canMove && !renaming && !batchMode
   const label = node.type === 'file' ? docDisplayName(node.name) : node.name
@@ -107,6 +123,7 @@ export const TreeNodeView = memo(function TreeNodeView({
           selected && 'selected',
           batchMode && 'batch-mode',
           batchSelected && 'batch-selected',
+          locked && 'locked',
           dragging && 'dragging',
           dropTarget && 'drop-target',
           node.type === 'file' && node.is_markdown === false && !isFlow && 'muted',
@@ -135,12 +152,12 @@ export const TreeNodeView = memo(function TreeNodeView({
             type="checkbox"
             className="tree-checkbox"
             checked={batchSelected}
-            disabled={!canManage}
+            disabled={!canManage || locked}
             aria-checked={batchIndeterminate ? 'mixed' : batchSelected}
             aria-label={`选择 ${label}`}
             onClick={(event) => event.stopPropagation()}
             onChange={() => {
-              if (canManage) onToggleBatch?.()
+              if (canModify) onToggleBatch?.()
             }}
           />
         ) : null}
@@ -209,16 +226,29 @@ export const TreeNodeView = memo(function TreeNodeView({
               </span>
             ) : null}
             <span className="tree-label">{label}</span>
+            {locked ? (
+              <Tooltip content={directlyLocked ? '已锁定' : '上级文件夹已锁定'}>
+                <span className="tree-lock-icon" aria-label="已锁定">
+                  <LockIcon />
+                </span>
+              </Tooltip>
+            ) : null}
           </>
         )}
 
         {!renaming && canManage ? (
           <TreeNodeMenu
             canMove={canMove}
-            canAddChildren={node.type === 'dir'}
+            canModify={canModify}
+            canAddChildren={node.type === 'dir' && canModify}
+            lockAction={lockAction}
+            showVaultActions={showVaultActions}
             onStartRename={onStartRename}
             onMoveRequest={onMoveRequest}
             onReveal={onReveal}
+            onCopyPath={onCopyPath}
+            onExport={onExport}
+            onToggleLock={onToggleLock}
             onCreateFolder={onCreateFolder}
             onAddDoc={onAddDoc}
             onAddFlow={onAddFlow}
@@ -238,10 +268,16 @@ export const TreeNodeView = memo(function TreeNodeView({
 
 interface TreeNodeMenuProps {
   canMove: boolean
+  canModify: boolean
   canAddChildren: boolean
+  lockAction: 'lock' | 'unlock' | null
+  showVaultActions: boolean
   onStartRename: () => void
   onMoveRequest: () => void
   onReveal?: () => void
+  onCopyPath?: () => void
+  onExport?: () => void
+  onToggleLock?: () => void
   onCreateFolder: () => void
   onAddDoc: () => void
   onAddFlow: () => void
@@ -266,10 +302,16 @@ const trigger: DropdownMenuProps['trigger'] = ({ toggle }) => (
 
 function TreeNodeMenu({
   canMove,
+  canModify,
   canAddChildren,
+  lockAction,
+  showVaultActions,
   onStartRename,
   onMoveRequest,
   onReveal,
+  onCopyPath,
+  onExport,
+  onToggleLock,
   onCreateFolder,
   onAddDoc,
   onAddFlow,
@@ -279,15 +321,17 @@ function TreeNodeMenu({
     <DropdownMenu trigger={trigger} className="tree-more-wrap">
       {(close) => (
         <div className="tree-menu" onClick={(event) => event.stopPropagation()}>
-          <button
-            type="button"
-            onClick={() => {
-              close()
-              onStartRename()
-            }}
-          >
-            重命名
-          </button>
+          {canModify ? (
+            <button
+              type="button"
+              onClick={() => {
+                close()
+                onStartRename()
+              }}
+            >
+              重命名
+            </button>
+          ) : null}
           {canMove ? (
             <button
               type="button"
@@ -341,17 +385,54 @@ function TreeNodeMenu({
               打开所在目录
             </button>
           ) : null}
-          <div className="tree-menu-divider" />
-          <button
-            type="button"
-            className="danger"
-            onClick={() => {
-              close()
-              onDelete()
-            }}
-          >
-            删除
-          </button>
+          {showVaultActions && onCopyPath ? (
+            <button
+              type="button"
+              onClick={() => {
+                close()
+                onCopyPath()
+              }}
+            >
+              复制路径
+            </button>
+          ) : null}
+          {showVaultActions && onExport ? (
+            <button
+              type="button"
+              onClick={() => {
+                close()
+                onExport()
+              }}
+            >
+              导出
+            </button>
+          ) : null}
+          {showVaultActions && onToggleLock && lockAction ? (
+            <button
+              type="button"
+              onClick={() => {
+                close()
+                onToggleLock()
+              }}
+            >
+              {lockAction === 'unlock' ? '解锁' : '上锁'}
+            </button>
+          ) : null}
+          {canModify ? (
+            <>
+              <div className="tree-menu-divider" />
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  close()
+                  onDelete()
+                }}
+              >
+                删除
+              </button>
+            </>
+          ) : null}
         </div>
       )}
     </DropdownMenu>

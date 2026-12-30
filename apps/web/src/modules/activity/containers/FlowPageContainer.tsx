@@ -10,6 +10,7 @@ import {
   DropdownMenu,
   EditIcon,
   IconButton,
+  LockIcon,
   MoreIcon,
   PromptDialog,
   StatusDot,
@@ -26,6 +27,12 @@ import {
   type LinkedPermission,
 } from '@/modules/folder-import'
 import { GlossaryPanelContainer } from '@/modules/glossary'
+import {
+  copyVaultPath,
+  downloadVaultExport,
+  isPathLockedBy,
+  useLocksStore,
+} from '@/modules/tree'
 import { ActivityView } from '../components/ActivityView'
 import {
   deleteFlowFile,
@@ -78,8 +85,16 @@ export function FlowPageContainer() {
     if (groupId && !linkedGroupsLoaded) void useLinkedGroupsStore.getState().load()
   }, [groupId, linkedGroupsLoaded])
   const linkedPermission: LinkedPermission = linkedGroup?.permission ?? 'readonly'
-  const readOnly = isLinked && linkedPermission === 'readonly'
-  const canManageFiles = !isLinked || linkedPermission === 'full'
+  const lockPaths = useLocksStore((state) => state.paths)
+  const lockUnlocks = useLocksStore((state) => state.unlocks)
+  const locksLoaded = useLocksStore((state) => state.loaded)
+  useEffect(() => {
+    if (!locksLoaded) void useLocksStore.getState().load()
+  }, [locksLoaded])
+  const documentLocked =
+    !isLinked && Boolean(path) && isPathLockedBy(lockPaths, lockUnlocks, path)
+  const readOnly = (isLinked && linkedPermission === 'readonly') || documentLocked
+  const canManageFiles = (!isLinked || linkedPermission === 'full') && !documentLocked
   const canvasRef = useRef<ActivityCanvasHandle>(null)
 
   const [loading, setLoading] = useState(true)
@@ -335,6 +350,31 @@ export function FlowPageContainer() {
     }
   }
 
+  async function copyCurrentPath() {
+    if (!path || isLinked) return
+    try {
+      await copyVaultPath(path)
+      notice.success('已复制路径')
+    } catch (err) {
+      notice.error(err instanceof Error ? err.message : '复制路径失败')
+    }
+  }
+
+  async function exportCurrentFlow() {
+    if (!path || isLinked) return
+    const session = activeSessionRef.current
+    if (session && !(await session.flushAll())) {
+      notice.error('当前修改尚未保存，已取消导出。')
+      return
+    }
+    try {
+      await downloadVaultExport(path)
+      notice.success('导出成功')
+    } catch (err) {
+      notice.error(err instanceof Error ? err.message : '导出失败')
+    }
+  }
+
   function reloadConflictFromDisk() {
     activeSessionRef.current?.cancel()
     window.location.reload()
@@ -397,6 +437,11 @@ export function FlowPageContainer() {
             </span>
           ) : null}
           <StatusDot tone={tone} className="doc-status-dot" title={statusLabel} />
+          {documentLocked ? (
+            <span className="doc-lock-badge" aria-label="已锁定">
+              <LockIcon />
+            </span>
+          ) : null}
           <IconButton
             label="撤销"
             title="撤销 (Ctrl+Z)"
@@ -430,25 +475,30 @@ export function FlowPageContainer() {
             </svg>
           </IconButton>
           {canManageFiles ? (
-            <>
-              <IconButton label="修改文件名" onClick={() => setRenameOpen(true)}>
-                <EditIcon />
-              </IconButton>
-              <DropdownMenu
-                trigger={({ toggle }) => (
-                  <IconButton
-                    label="更多"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      toggle()
-                    }}
-                  >
-                    <MoreIcon />
-                  </IconButton>
-                )}
-              >
-                {(close) => (
-                  <div className="topbar-menu">
+            <IconButton label="修改文件名" onClick={() => setRenameOpen(true)}>
+              <EditIcon />
+            </IconButton>
+          ) : null}
+        </div>
+
+        {!isLinked || canManageFiles ? (
+          <div className="topbar-right">
+            <DropdownMenu
+              trigger={({ toggle }) => (
+                <IconButton
+                  label="更多"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    toggle()
+                  }}
+                >
+                  <MoreIcon />
+                </IconButton>
+              )}
+            >
+              {(close) => (
+                <div className="topbar-menu">
+                  {canManageFiles ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -458,23 +508,49 @@ export function FlowPageContainer() {
                     >
                       重命名
                     </button>
-                    <div className="topbar-menu-divider" />
-                    <button
-                      type="button"
-                      className="danger"
-                      onClick={() => {
-                        close()
-                        void deleteCurrent()
-                      }}
-                    >
-                      删除
-                    </button>
-                  </div>
-                )}
-              </DropdownMenu>
-            </>
-          ) : null}
-        </div>
+                  ) : null}
+                  {!isLinked ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close()
+                          void copyCurrentPath()
+                        }}
+                      >
+                        复制路径
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close()
+                          void exportCurrentFlow()
+                        }}
+                      >
+                        导出
+                      </button>
+                    </>
+                  ) : null}
+                  {canManageFiles ? (
+                    <>
+                      <div className="topbar-menu-divider" />
+                      <button
+                        type="button"
+                        className="danger"
+                        onClick={() => {
+                          close()
+                          void deleteCurrent()
+                        }}
+                      >
+                        删除
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              )}
+            </DropdownMenu>
+          </div>
+        ) : null}
       </header>
 
       {conflict ? (

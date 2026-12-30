@@ -3,7 +3,6 @@ import { ApiError } from '../errors'
 export const FLOW_SUFFIX = '.flow.json'
 export const FLOW_KIND = 'local-notes.flow'
 export const FLOW_SCHEMA_VERSION = 1
-export const FLOW_TEMPLATE_KIND = 'local-notes.flow-template'
 // Files created before the project rename keep working; reads normalize them.
 const LEGACY_FLOW_KIND = ['custom', 'notes'].join('-') + '.flow'
 
