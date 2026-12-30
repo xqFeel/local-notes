@@ -1178,6 +1178,38 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
 
       const host = hostRef.current
       if (host) {
+        const ensureCaretVisible = () => {
+          if (propsRef.current.readOnly) return
+          const selection = window.getSelection()
+          let caretRect: DOMRect | null = null
+          if (selection && selection.rangeCount > 0) {
+            const range = selection.getRangeAt(0)
+            const rects = range.getClientRects()
+            const last = rects.length > 0 ? rects[rects.length - 1] : range.getBoundingClientRect()
+            if (last && (last.height > 0 || last.width > 0)) caretRect = last
+          }
+          if (!caretRect) {
+            const active = document.activeElement
+            const block =
+              active instanceof Element ? active.closest<HTMLElement>('[data-block-id]') : null
+            if (block && host.contains(block)) caretRect = block.getBoundingClientRect()
+          }
+          if (!caretRect) return
+          const hostRect = host.getBoundingClientRect()
+          const margin = Math.min(48, host.clientHeight * 0.18)
+          if (caretRect.bottom > hostRect.bottom - margin) {
+            host.scrollTop += caretRect.bottom - (hostRect.bottom - margin)
+          } else if (caretRect.top < hostRect.top + margin) {
+            host.scrollTop -= hostRect.top + margin - caretRect.top
+          }
+        }
+        const enterScrollHandler = (event: Event) => {
+          const keyEvent = event as KeyboardEvent
+          if (keyEvent.key !== 'Enter' || keyEvent.isComposing) return
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(ensureCaretVisible)
+          })
+        }
         const inputHandler = () => {
           if (propsRef.current.readOnly) return
           userEditedRef.current = true
@@ -1247,6 +1279,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
 
         host.addEventListener('pointerdown', inputHandler, true)
         host.addEventListener('keydown', inputHandler, true)
+        host.addEventListener('keydown', enterScrollHandler, true)
         host.addEventListener('keydown', readonlyKeyHandler, true)
         host.addEventListener('click', readonlyClickHandler, true)
         host.addEventListener('beforeinput', beforeInputHandler, true)
@@ -1264,6 +1297,7 @@ export const BlockSuiteEditorContainer = forwardRef<EditorHandle, BlockSuiteEdit
           dispose: () => {
             host.removeEventListener('pointerdown', inputHandler, true)
             host.removeEventListener('keydown', inputHandler, true)
+            host.removeEventListener('keydown', enterScrollHandler, true)
             host.removeEventListener('keydown', readonlyKeyHandler, true)
             host.removeEventListener('click', readonlyClickHandler, true)
             host.removeEventListener('beforeinput', beforeInputHandler, true)

@@ -99,9 +99,38 @@ function refreshImageWhenBlobUrlArrives(code, filePath) {
   }
   const needle = 'this.disposables.add(this.resourceController.subscribe());'
   if (!code.includes(needle)) return code
+  if (code.includes('this.resourceController.blobUrl$.subscribe')) return code
   return code.replace(
     needle,
     `${needle}\n      this.disposables.add(this.resourceController.blobUrl$.subscribe(() => this.requestUpdate()));`,
+  )
+}
+
+/**
+ * Paragraph/list rich text scrolls its caret into view using
+ * `getViewportElement()`, which returns the nearest `.affine-page-viewport`.
+ * In this app the actual scroll container is an ancestor outside that
+ * viewport, so Enter-created empty blocks move the caret off-screen without
+ * scrolling. Return the nearest scrollable ancestor of the viewport instead.
+ */
+function fixCaretScrollContainer(code, filePath) {
+  const normalized = filePath.replace(/\\/g, '/')
+  if (!normalized.endsWith('/@blocksuite/affine-shared/dist/utils/dom/viewport.js')) {
+    return code
+  }
+  const needle =
+    'return editorHost.closest(".affine-page-viewport") ?? editorHost.closest(".affine-edgeless-viewport");'
+  if (!code.includes(needle)) return code
+  return code.replace(
+    needle,
+    `const viewport = editorHost.closest(".affine-page-viewport") ?? editorHost.closest(".affine-edgeless-viewport");
+  let container = viewport;
+  while (container) {
+    const overflowY = window.getComputedStyle(container).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll") return container;
+    container = container.parentElement;
+  }
+  return viewport;`,
   )
 }
 
@@ -121,8 +150,11 @@ async function walk(dir) {
       loader: 'js',
       legalComments: 'none',
     })
-    const next = refreshImageWhenBlobUrlArrives(
-      breakKnownCycles(translate(transpiled.code), path),
+    const next = fixCaretScrollContainer(
+      refreshImageWhenBlobUrlArrives(
+        breakKnownCycles(translate(transpiled.code), path),
+        path,
+      ),
       path,
     )
     if (next !== source) {
