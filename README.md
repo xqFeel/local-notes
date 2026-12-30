@@ -1,6 +1,6 @@
 # local-notes
 
-知笺：纯本地、文件优先的 Markdown 知识库。`.md` 文件和同级 `assets/` 是唯一数据源；SQLite 只是可删除、可重建的索引。
+笺术：纯本地、文件优先的 Markdown 知识库。`.md` 文件和同级 `assets/` 是唯一数据源；SQLite 只是可删除、可重建的索引。
 
 前端为 React 18 + Vite 的 pnpm monorepo，后端为 NestJS + Express + Node 内置 SQLite（FTS5）+ chokidar + 原生 WebSocket；桌面端使用 Electron 打包 Windows 应用。
 

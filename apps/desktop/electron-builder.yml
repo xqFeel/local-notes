@@ -1,5 +1,5 @@
 appId: com.localnotes.desktop
-productName: 知笺
+productName: 笺术
 artifactName: local-notes-${version}-${arch}.${ext}
 directories:
   output: release
@@ -33,5 +33,5 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: 知笺
+  shortcutName: 笺术
   deleteAppDataOnUninstall: false

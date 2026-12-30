@@ -164,7 +164,7 @@ async function publishToGitee(version, assets) {
 
   if (!release) {
     const body = [
-      `知笺 v${version}`,
+      `笺术 v${version}`,
       '',
       'Windows 10/11 x64 桌面安装包。',
       '源码压缩包见附件。',
@@ -176,7 +176,7 @@ async function publishToGitee(version, assets) {
       body: JSON.stringify({
         tag_name: tagName,
         target_commitish: 'master',
-        name: `知笺 v${version}`,
+        name: `笺术 v${version}`,
         body,
         prerelease: false,
         draft: false,
@@ -254,7 +254,7 @@ async function publishToGithub(version, assets) {
 
   if (!release) {
     const body = [
-      `知笺 v${version}`,
+      `笺术 v${version}`,
       '',
       'Windows 10/11 x64 桌面安装包。',
       '源码压缩包见附件。',
@@ -266,7 +266,7 @@ async function publishToGithub(version, assets) {
       body: JSON.stringify({
         tag_name: tagName,
         target_commitish: 'master',
-        name: `知笺 v${version}`,
+        name: `笺术 v${version}`,
         body,
         prerelease: false,
         draft: false,

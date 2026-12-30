@@ -171,7 +171,7 @@ function createMainWindow(port: number): BrowserWindow {
     minWidth: 1080,
     minHeight: 680,
     show: false,
-    title: '知笺',
+    title: '笺术',
     backgroundColor: '#eef4ff',
     autoHideMenuBar: true,
     webPreferences: {
@@ -244,7 +244,7 @@ async function bootstrap(): Promise<void> {
     runningServer = await startServer(createNativeBridge(() => mainWindow))
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    dialog.showErrorBox('知笺启动失败', `本地服务启动失败：${message}`)
+    dialog.showErrorBox('笺术启动失败', `本地服务启动失败：${message}`)
     app.quit()
     return
   }
@@ -301,7 +301,7 @@ void main().catch((error) => {
   console.error('[desktop] failed to start:', error)
   if (!isSmokeTest) {
     dialog.showErrorBox(
-      '知笺启动失败',
+      '笺术启动失败',
       error instanceof Error ? error.message : String(error),
     )
   }

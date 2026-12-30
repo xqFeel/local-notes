@@ -2,7 +2,7 @@
 
 ## 1. 总览
 
-知笺（代码仓库 `local-notes`）是单用户、纯本地的 Markdown 知识库：
+笺术（代码仓库 `local-notes`）是单用户、纯本地的 Markdown 知识库：
 
 - **Markdown 文件是唯一事实来源**；SQLite 只保存可删除、可重建的索引。
 - 前端：React 18 + Vite 6 + TypeScript + zustand + react-router-dom + BlockSuite 0.22 + `@xyflow/react`。

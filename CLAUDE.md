@@ -4,7 +4,7 @@
 
 ## 项目概览
 
-- 产品名：知笺，仓库名 `local-notes`；单用户、本地优先 Markdown 知识库，无鉴权。
+- 产品名：笺术，仓库名 `local-notes`；单用户、本地优先 Markdown 知识库，无鉴权。
 - Markdown 是唯一事实来源；SQLite 只保存可删除、可重建的索引。
 - 前端：React 18 + Vite 6 + TypeScript + zustand + BlockSuite 0.22 + `@xyflow/react`。
 - 后端：NestJS 11 + Express + `node:sqlite`（FTS5）+ chokidar + `ws`，位于 `apps/server`。

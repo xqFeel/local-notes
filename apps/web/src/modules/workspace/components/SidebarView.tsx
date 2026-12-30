@@ -85,7 +85,7 @@ export function SidebarView({
                 </span>
               </span>
             </Tooltip>
-            <span className="brand-name">知笺</span>
+            <span className="brand-name">笺术</span>
           </div>
           <SidebarToggleButton collapsed={false} onClick={onCollapse} />
         </div>

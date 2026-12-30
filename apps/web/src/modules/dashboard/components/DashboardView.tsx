@@ -213,7 +213,7 @@ function WorkspaceSetup({
         <p>
           {bound
             ? '可以切换工作区，或在这个工作区中新建目录、文档和流程。'
-            : '工作区是知笺管理本地文档的目录。指定目录并确认绑定后，即可使用全部功能。'}
+            : '工作区是笺术管理本地文档的目录。指定目录并确认绑定后，即可使用全部功能。'}
         </p>
       </header>
 
@@ -356,7 +356,7 @@ export function DashboardView({
                 <BrandLogo size={70} />
               </span>
               <div>
-                <h1>知笺</h1>
+                <h1>笺术</h1>
                 <p>本地优先的 Markdown 知识库</p>
               </div>
             </div>
@@ -388,7 +388,7 @@ export function DashboardView({
                 <BrandLogo size={70} />
               </span>
               <div>
-                <h1>知笺</h1>
+                <h1>笺术</h1>
                 <p>本地优先的 Markdown 知识库</p>
               </div>
             </div>

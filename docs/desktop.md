@@ -36,7 +36,7 @@ pnpm run pack:desktop:win # 只生成 win-unpacked 目录
 
 `electron-builder.yml` 配置：
 
-- `appId: com.localnotes.desktop`、`productName: 知笺`、`artifactName: local-notes-${version}-${arch}.${ext}`
+- `appId: com.localnotes.desktop`、`productName: 笺术`、`artifactName: local-notes-${version}-${arch}.${ext}`
 - `extraResources` 将 `../web/dist` 复制为 `resources/web`，并附带根目录 `LICENSE` 与 `THIRD_PARTY_LICENSES.md`
 - `asar: true`、`npmRebuild: false`
 - Windows 目标：`nsis` x64，`executableName: local-notes`，非 oneClick 安装器，允许选择安装目录
@@ -101,7 +101,7 @@ interface NativeBridge {
 
 ### 窗口与安全
 
-- `BrowserWindow`：1440×900，最小 1080×680，标题“知笺”，背景 `#eef4ff`，`autoHideMenuBar: true`。
+- `BrowserWindow`：1440×900，最小 1080×680，标题“笺术”，背景 `#eef4ff`，`autoHideMenuBar: true`。
 - `webPreferences`：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`、`webSecurity: true`、`backgroundThrottling: false`；preload 仅暴露 `window.localNotesDesktop = { isDesktop: true, platform }`。
 - `setWindowOpenHandler` 拒绝新窗口，`http/https` 外链交给 `shell.openExternal`。
 - `will-navigate` 仅允许 `http://127.0.0.1:<port>`，其余拦截（外链交给系统浏览器）。
