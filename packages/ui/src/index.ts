@@ -4,9 +4,7 @@ import './styles/organisms.css'
 import './styles/templates.css'
 
 export { BrandLogo } from './atoms/BrandLogo'
-export { BrandLogoAnimated } from './atoms/BrandLogoAnimated'
 export type { BrandLogoProps } from './atoms/BrandLogo'
-export type { BrandLogoAnimatedProps } from './atoms/BrandLogoAnimated'
 export {
   Button,
   Chip,

@@ -68,3 +68,15 @@ SQLite is in the public domain.
 `vite`, `typescript`, `vue-tsc`, `vitest`, `eslint`, `@vitejs/plugin-vue`,
 `pytest`, `httpx`, and `ruff` are used only for building/testing and are not
 required at runtime. Their licenses are available in their respective packages.
+
+## Brand logo glyphs
+
+The five-bamboo-slip brand mark includes outlined glyphs derived from:
+
+| Source | License |
+|---|---|
+| 鏡原甲骨文字庫 / Oracular — https://oracular.azurewebsites.net/ | SIL OFL 1.1 |
+| Kaiyuan Small Seal Font / ShuowenSeal — https://github.com/frankslin/kaiyuan-small-seal-font | SIL OFL 1.1 |
+
+License texts are stored in `packages/ui/src/assets/licenses/` and are included
+in desktop builds under `resources/licenses/`.

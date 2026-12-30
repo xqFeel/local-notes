@@ -7,7 +7,7 @@ import {
   type MenuItemConstructorOptions,
   type OpenDialogOptions,
 } from 'electron'
-import { mkdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 interface NativeBridge {
@@ -164,6 +164,14 @@ function setupMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
+function resolveWindowIcon(): string | undefined {
+  if (process.platform !== 'win32') return undefined
+  const devIcon = resolve(__dirname, '..', 'resources', 'icon.ico')
+  if (existsSync(devIcon)) return devIcon
+  const packagedIcon = join(process.resourcesPath, 'icon.ico')
+  return existsSync(packagedIcon) ? packagedIcon : undefined
+}
+
 function createMainWindow(port: number): BrowserWindow {
   const window = new BrowserWindow({
     width: 1440,
@@ -172,6 +180,7 @@ function createMainWindow(port: number): BrowserWindow {
     minHeight: 680,
     show: false,
     title: '笺术',
+    icon: resolveWindowIcon(),
     backgroundColor: '#eef4ff',
     autoHideMenuBar: true,
     webPreferences: {

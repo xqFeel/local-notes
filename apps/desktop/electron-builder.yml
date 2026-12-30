@@ -3,6 +3,7 @@ productName: 笺术
 artifactName: local-notes-${version}-${arch}.${ext}
 directories:
   output: release
+  buildResources: resources
 files:
   - dist/main.cjs
   - dist/preload.cjs
@@ -15,6 +16,10 @@ extraResources:
     to: LICENSE
   - from: ../../THIRD_PARTY_LICENSES.md
     to: THIRD_PARTY_LICENSES.md
+  - from: resources/icon.ico
+    to: icon.ico
+  - from: ../../packages/ui/src/assets/licenses
+    to: licenses
 asar: true
 npmRebuild: false
 electronLanguages:
@@ -26,6 +31,7 @@ win:
     - target: nsis
       arch:
         - x64
+  icon: icon.ico
   executableName: local-notes
 nsis:
   oneClick: false
@@ -34,4 +40,6 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: 笺术
+  installerIcon: icon.ico
+  uninstallerIcon: icon.ico
   deleteAppDataOnUninstall: false
