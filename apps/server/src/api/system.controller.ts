@@ -28,7 +28,7 @@ import {
 } from '../vault/paths'
 import { bodyRecord, errorMessage, stringParam } from './helpers'
 
-const VERSION = '0.3.0'
+const VERSION = '0.4.0'
 
 const BUILTIN_THEMES = [
   { id: 'light', name: '浅色', builtin: true },
