@@ -79,13 +79,10 @@
 
 /* Use the available width and keep the right gutter for the outline rail. */
 .bs-editor-host .affine-page-root-block-container {
-  width: auto;
-  max-width: none;
+  max-width: 68vw;
   height: 100%;
   min-height: 100%;
-  margin-top: 0;
-  margin-left: 80px;
-  margin-right: calc(clamp(24px, 2vw, 30px) + clamp(16px, 2vw, 24px) + 15px);
+  margin: auto;
   padding-top: 20px;
   padding-right: 0;
   padding-bottom: 32px;
