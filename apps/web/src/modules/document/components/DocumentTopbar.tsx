@@ -1,3 +1,4 @@
+import { DOCUMENT_SHORTCUT_GROUPS } from '@local-notes/shared'
 import {
   CodeViewIcon,
   DocumentViewIcon,
@@ -7,6 +8,7 @@ import {
   IconButton,
   LockIcon,
   MoreIcon,
+  ShortcutHelpMenu,
   StatusDot,
   Tooltip,
   type StatusTone,
@@ -127,8 +129,9 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
         ) : null}
       </div>
 
-      {hasMoreActions ? (
-        <div className="topbar-right">
+      <div className="topbar-right">
+        <ShortcutHelpMenu groups={DOCUMENT_SHORTCUT_GROUPS} />
+        {hasMoreActions ? (
           <DropdownMenu
             trigger={({ toggle }) => (
               <IconButton
@@ -206,8 +209,8 @@ export function DocumentTopbar(props: DocumentTopbarProps) {
               </div>
             )}
           </DropdownMenu>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </header>
   )
 }

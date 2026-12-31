@@ -1,5 +1,6 @@
 import {
   APP_EVENT,
+  FLOW_SHORTCUT_GROUPS,
   flowDisplayName,
   flowPathToUrl,
   normalizeEntryName,
@@ -13,6 +14,7 @@ import {
   LockIcon,
   MoreIcon,
   PromptDialog,
+  ShortcutHelpMenu,
   StatusDot,
   type StatusTone,
 } from '@local-notes/ui'
@@ -481,8 +483,9 @@ export function FlowPageContainer() {
           ) : null}
         </div>
 
-        {!isLinked || canManageFiles ? (
-          <div className="topbar-right">
+        <div className="topbar-right">
+          <ShortcutHelpMenu groups={FLOW_SHORTCUT_GROUPS} />
+          {!isLinked || canManageFiles ? (
             <DropdownMenu
               trigger={({ toggle }) => (
                 <IconButton
@@ -549,8 +552,8 @@ export function FlowPageContainer() {
                 </div>
               )}
             </DropdownMenu>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </header>
 
       {conflict ? (

@@ -2,6 +2,11 @@ export { api } from './api/client'
 export type { ApiErrorBody } from './api/client'
 export { APP_EVENT, DND_MIME } from './constants/dnd'
 export {
+  DOCUMENT_SHORTCUT_GROUPS,
+  FLOW_SHORTCUT_GROUPS,
+} from './constants/shortcuts'
+export type { ShortcutEntry, ShortcutGroup } from './constants/shortcuts'
+export {
   FLOW_SUFFIX,
   docDisplayName,
   docPathToUrl,

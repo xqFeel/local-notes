@@ -44,6 +44,12 @@ export { PromptDialog } from './molecules/PromptDialog'
 export type { PromptDialogProps } from './molecules/PromptDialog'
 export { SearchField } from './molecules/SearchField'
 export type { SearchFieldProps } from './molecules/SearchField'
+export { ShortcutHelpMenu } from './molecules/ShortcutHelpMenu'
+export type {
+  ShortcutEntry,
+  ShortcutGroup,
+  ShortcutHelpMenuProps,
+} from './molecules/ShortcutHelpMenu'
 
 export { DocumentSkeleton } from './organisms/DocumentSkeleton'
 export type { DocumentSkeletonProps } from './organisms/DocumentSkeleton'

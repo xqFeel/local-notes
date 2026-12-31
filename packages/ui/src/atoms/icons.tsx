@@ -362,3 +362,17 @@ export function TrashIcon(props: IconProps) {
     </IconBase>
   )
 }
+
+export function KeyboardIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="3" y="6" width="18" height="12" rx="2.2" stroke="currentColor" strokeWidth="1.6" />
+      <path
+        d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M7 13.5h10"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </IconBase>
+  )
+}
