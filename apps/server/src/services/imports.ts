@@ -529,6 +529,12 @@ public static class LocalNotesFolderPicker {
   [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
   private static extern int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, ref Guid riid, out IShellItem ppv);
 
+  [DllImport("user32.dll")]
+  private static extern IntPtr GetForegroundWindow();
+
+  [DllImport("user32.dll")]
+  private static extern bool SetForegroundWindow(IntPtr hWnd);
+
   public static string Pick(string title, string initialFolder) {
     try {
       var dialog = (IFileOpenDialog)new FileOpenDialogComObject();
@@ -545,7 +551,9 @@ public static class LocalNotesFolderPicker {
           Marshal.ReleaseComObject(folder);
         }
       }
-      int hr = dialog.Show(IntPtr.Zero);
+      IntPtr owner = GetForegroundWindow();
+      if (owner != IntPtr.Zero) SetForegroundWindow(owner);
+      int hr = dialog.Show(owner);
       if (hr == unchecked((int)0x800704C7)) {
         Marshal.ReleaseComObject(dialog);
         return "__CANCELLED__";
@@ -650,6 +658,8 @@ public static class LocalNotesFolderPicker {
   private async pickFolderMac(): Promise<{ cancelled: boolean; path?: string }> {
     try {
       const out = await runExecutable('osascript', [
+        '-e',
+        'tell application "System Events" to activate',
         '-e',
         'POSIX path of (choose folder with prompt "选择要打开或导入的文件夹")',
       ])
