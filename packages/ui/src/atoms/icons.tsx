@@ -347,6 +347,20 @@ export function LockIcon(props: IconProps) {
   )
 }
 
+export function KeyboardIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="3" y="6" width="18" height="12" rx="2.2" stroke="currentColor" strokeWidth="1.6" />
+      <path
+        d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M7 13.5h10"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </IconBase>
+  )
+}
+
 export function TrashIcon(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -362,17 +376,86 @@ export function TrashIcon(props: IconProps) {
     </IconBase>
   )
 }
-
-export function KeyboardIcon(props: IconProps) {
+export function PaletteIcon(props: IconProps) {
   return (
     <IconBase {...props}>
-      <rect x="3" y="6" width="18" height="12" rx="2.2" stroke="currentColor" strokeWidth="1.6" />
       <path
-        d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M7 13.5h10"
+        d="M12 3.5a8.5 8.5 0 1 0 0 17c1.1 0 1.8-.7 1.8-1.6 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.1 0-.9.7-1.6 1.6-1.6h1.7A3.4 3.4 0 0 0 20.5 12 8.5 8.5 0 0 0 12 3.5Z"
         stroke="currentColor"
-        strokeWidth="1.8"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <circle cx="8" cy="11" r="1.05" fill="currentColor" />
+      <circle cx="10.8" cy="7.8" r="1.05" fill="currentColor" />
+      <circle cx="15.2" cy="8.2" r="1.05" fill="currentColor" />
+    </IconBase>
+  )
+}
+
+export function TypeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path
+        d="M5 7V5h14v2M12 5v14M8.5 19h7"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </IconBase>
+  )
+}
+
+export function WrenchIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path
+        d="M14.7 6.3a4.2 4.2 0 0 0-5.4 5.4L4.6 16.4a1.6 1.6 0 0 0 2.3 2.3l4.7-4.7a4.2 4.2 0 0 0 5.4-5.4l-2.5 2.5-2.3-2.3 2.5-2.5Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </IconBase>
+  )
+}
+
+export function DatabaseIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <ellipse cx="12" cy="6" rx="7" ry="3" stroke="currentColor" strokeWidth="1.6" />
+      <path
+        d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"
+        stroke="currentColor"
+        strokeWidth="1.6"
         strokeLinecap="round"
       />
+    </IconBase>
+  )
+}
+
+export function InfoIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="1.6" />
+      <path d="M12 11v6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <circle cx="12" cy="7.8" r="1.05" fill="currentColor" />
+    </IconBase>
+  )
+}
+
+export function HelpIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="1.6" />
+      <path
+        d="M9.6 9.4a2.5 2.5 0 1 1 3.9 2c-.9.6-1.5 1-1.5 2"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="16.2" r="1" fill="currentColor" />
     </IconBase>
   )
 }

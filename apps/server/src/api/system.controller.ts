@@ -28,7 +28,7 @@ import {
 } from '../vault/paths'
 import { bodyRecord, errorMessage, stringParam } from './helpers'
 
-const VERSION = '0.1.0'
+const VERSION = '0.3.0'
 
 const BUILTIN_THEMES = [
   { id: 'light', name: '浅色', builtin: true },
@@ -193,6 +193,22 @@ export class SystemController {
         data.ui.sidebar_width = Math.round(ui.sidebar_width)
       }
       if (typeof ui.graph_mode === 'string') data.ui.graph_mode = ui.graph_mode
+      if (
+        typeof ui.custom_theme_color === 'string' &&
+        /^#[0-9a-fA-F]{6}$/.test(ui.custom_theme_color)
+      ) {
+        data.ui.custom_theme_color = ui.custom_theme_color
+      }
+      const numericUi: Array<[string, number, number]> = [
+        ['view_font_size', 13, 20],
+        ['ui_font_size', 12, 17],
+      ]
+      for (const [key, min, max] of numericUi) {
+        const value = ui[key]
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          data.ui[key] = Math.min(max, Math.max(min, value))
+        }
+      }
     }
     if (body.editor && typeof body.editor === 'object' && !Array.isArray(body.editor)) {
       const editor = body.editor as Record<string, unknown>
@@ -202,6 +218,27 @@ export class SystemController {
         Number.isFinite(editor.autosave_debounce_ms)
       ) {
         data.editor.autosave_debounce_ms = Math.max(100, Math.round(editor.autosave_debounce_ms))
+      }
+    }
+    if (body.cache && typeof body.cache === 'object' && !Array.isArray(body.cache)) {
+      const cache = body.cache as Record<string, unknown>
+      if (
+        typeof cache.doc_max_age_ms === 'number' &&
+        Number.isFinite(cache.doc_max_age_ms)
+      ) {
+        data.cache.doc_max_age_ms = Math.min(
+          300_000,
+          Math.max(5_000, Math.round(cache.doc_max_age_ms / 1000) * 1000),
+        )
+      }
+      if (
+        typeof cache.doc_max_entries === 'number' &&
+        Number.isFinite(cache.doc_max_entries)
+      ) {
+        data.cache.doc_max_entries = Math.min(
+          120,
+          Math.max(8, Math.round(cache.doc_max_entries)),
+        )
       }
     }
     return savePreferences(config, data)

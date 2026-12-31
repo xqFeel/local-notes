@@ -12,11 +12,33 @@ interface CacheEntry {
   bytes: number
 }
 
-const DEFAULT_MAX_AGE_MS = 15_000
-const MAX_ENTRIES = 24
-const MAX_TOTAL_BYTES = 8 * 1024 * 1024
+export interface DocContentCacheConfig {
+  maxAgeMs: number
+  maxEntries: number
+}
+
+export const DOC_CONTENT_CACHE_DEFAULTS: DocContentCacheConfig = {
+  maxAgeMs: 15_000,
+  maxEntries: 24,
+}
+
+export const DOC_CONTENT_CACHE_LIMITS = {
+  maxAgeMs: { min: 5_000, max: 300_000, step: 5_000 },
+  maxEntries: { min: 8, max: 120, step: 4 },
+} as const
+
+export interface DocContentCacheStats {
+  entries: number
+  totalBytes: number
+  maxAgeMs: number
+  maxEntries: number
+  maxTotalBytes: number
+}
+
+const MIN_TOTAL_BYTES = 4 * 1024 * 1024
+const MAX_TOTAL_BYTES = 40 * 1024 * 1024
+const BYTES_PER_ENTRY = Math.floor((8 * 1024 * 1024) / 24)
 const MAX_ENTRY_BYTES = 2 * 1024 * 1024
-const SWEEP_INTERVAL_MS = 30_000
 const MAX_GENERATION_KEYS = 256
 
 const contentCache = new Map<string, CacheEntry>()
@@ -25,6 +47,85 @@ const keyGenerations = new Map<string, number>()
 let globalGeneration = 0
 let totalBytes = 0
 let sweepTimer: number | undefined
+let sweepIntervalMs = 0
+
+function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
+  const number = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(number)) return fallback
+  return Math.min(max, Math.max(min, number))
+}
+
+function normalizeCacheConfig(
+  patch: Partial<DocContentCacheConfig>,
+  base: DocContentCacheConfig,
+): DocContentCacheConfig {
+  const maxAgeMs = clampNumber(
+    patch.maxAgeMs,
+    base.maxAgeMs,
+    DOC_CONTENT_CACHE_LIMITS.maxAgeMs.min,
+    DOC_CONTENT_CACHE_LIMITS.maxAgeMs.max,
+  )
+  const maxEntries = clampNumber(
+    patch.maxEntries,
+    base.maxEntries,
+    DOC_CONTENT_CACHE_LIMITS.maxEntries.min,
+    DOC_CONTENT_CACHE_LIMITS.maxEntries.max,
+  )
+  return {
+    maxAgeMs: Math.round(maxAgeMs / 1000) * 1000,
+    maxEntries: Math.round(maxEntries),
+  }
+}
+
+let cacheConfig: DocContentCacheConfig = { ...DOC_CONTENT_CACHE_DEFAULTS }
+
+/** Total memory budget derived from the configured maximum entry count. */
+export function docContentCacheBytesLimit(maxEntries: number): number {
+  const normalized = clampNumber(
+    maxEntries,
+    DOC_CONTENT_CACHE_DEFAULTS.maxEntries,
+    DOC_CONTENT_CACHE_LIMITS.maxEntries.min,
+    DOC_CONTENT_CACHE_LIMITS.maxEntries.max,
+  )
+  return Math.min(MAX_TOTAL_BYTES, Math.max(MIN_TOTAL_BYTES, normalized * BYTES_PER_ENTRY))
+}
+
+export function getDocContentCacheConfig(): DocContentCacheConfig {
+  return { ...cacheConfig }
+}
+
+export function getDocContentCacheStats(): DocContentCacheStats {
+  return {
+    entries: contentCache.size,
+    totalBytes,
+    maxAgeMs: cacheConfig.maxAgeMs,
+    maxEntries: cacheConfig.maxEntries,
+    maxTotalBytes: docContentCacheBytesLimit(cacheConfig.maxEntries),
+  }
+}
+
+/** Update runtime cache limits and trim entries that exceed the new budget. */
+export function configureDocContentCache(
+  patch: Partial<DocContentCacheConfig>,
+): DocContentCacheConfig {
+  cacheConfig = normalizeCacheConfig(patch, cacheConfig)
+  const limit = docContentCacheBytesLimit(cacheConfig.maxEntries)
+  sweepExpired()
+  while (contentCache.size > cacheConfig.maxEntries || totalBytes > limit) {
+    const oldest = contentCache.keys().next().value
+    if (oldest === undefined) break
+    deleteEntry(oldest)
+  }
+  if (sweepTimer !== undefined && typeof window !== 'undefined') {
+    const nextInterval = Math.max(5_000, Math.min(30_000, cacheConfig.maxAgeMs))
+    if (nextInterval !== sweepIntervalMs) {
+      window.clearInterval(sweepTimer)
+      sweepTimer = undefined
+    }
+  }
+  ensureSweeper()
+  return { ...cacheConfig }
+}
 
 export function docContentCacheKey(path: string, groupId?: string): string {
   return `${groupId ?? '__vault__'}\u0000${path}`
@@ -43,13 +144,14 @@ function deleteEntry(key: string): void {
 
 function sweepExpired(now = Date.now()): void {
   for (const [key, entry] of contentCache) {
-    if (now - entry.at > DEFAULT_MAX_AGE_MS) deleteEntry(key)
+    if (now - entry.at > cacheConfig.maxAgeMs) deleteEntry(key)
   }
 }
 
 function ensureSweeper(): void {
   if (typeof window === 'undefined' || sweepTimer !== undefined) return
-  sweepTimer = window.setInterval(() => sweepExpired(), SWEEP_INTERVAL_MS)
+  sweepIntervalMs = Math.max(5_000, Math.min(30_000, cacheConfig.maxAgeMs))
+  sweepTimer = window.setInterval(() => sweepExpired(), sweepIntervalMs)
 }
 
 function keyGeneration(key: string): number {
@@ -70,7 +172,7 @@ function bumpKeyGeneration(key: string): void {
 export function peekCachedDocContent(
   path: string,
   groupId?: string,
-  maxAgeMs = DEFAULT_MAX_AGE_MS,
+  maxAgeMs = cacheConfig.maxAgeMs,
 ): CachedDocContent | null {
   const key = docContentCacheKey(path, groupId)
   const entry = contentCache.get(key)
@@ -100,7 +202,8 @@ export function setCachedDocContent(
   sweepExpired()
   contentCache.set(key, { data, at: Date.now(), bytes })
   totalBytes += bytes
-  while (contentCache.size > MAX_ENTRIES || totalBytes > MAX_TOTAL_BYTES) {
+  const totalLimit = docContentCacheBytesLimit(cacheConfig.maxEntries)
+  while (contentCache.size > cacheConfig.maxEntries || totalBytes > totalLimit) {
     const oldest = contentCache.keys().next().value
     if (oldest === undefined) break
     deleteEntry(oldest)

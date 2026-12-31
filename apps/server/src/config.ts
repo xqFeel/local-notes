@@ -185,8 +185,16 @@ export interface Preferences {
   vault_path: string | null
   theme: string
   last_doc_path: string | null
-  ui: { sidebar_width: number; graph_mode: string; [key: string]: unknown }
+  ui: {
+    sidebar_width: number
+    graph_mode: string
+    custom_theme_color: string
+    view_font_size: number
+    ui_font_size: number
+    [key: string]: unknown
+  }
   editor: { autosave: boolean; autosave_debounce_ms: number; [key: string]: unknown }
+  cache: { doc_max_age_ms: number; doc_max_entries: number; [key: string]: unknown }
   [key: string]: unknown
 }
 
@@ -195,8 +203,15 @@ export function defaultPreferences(): Preferences {
     vault_path: null,
     theme: 'light-blue',
     last_doc_path: null,
-    ui: { sidebar_width: 280, graph_mode: 'local' },
+    ui: {
+      sidebar_width: 280,
+      graph_mode: 'local',
+      custom_theme_color: '#2563eb',
+      view_font_size: 15,
+      ui_font_size: 14,
+    },
     editor: { autosave: true, autosave_debounce_ms: 1500 },
+    cache: { doc_max_age_ms: 15000, doc_max_entries: 24 },
   }
 }
 
@@ -217,6 +232,9 @@ export function loadPreferences(config: AppConfig): Preferences {
         }
         if (stored.editor && typeof stored.editor === 'object' && !Array.isArray(stored.editor)) {
           data.editor = { ...defaultPreferences().editor, ...(stored.editor as object) }
+        }
+        if (stored.cache && typeof stored.cache === 'object' && !Array.isArray(stored.cache)) {
+          data.cache = { ...defaultPreferences().cache, ...(stored.cache as object) }
         }
       }
     } catch {

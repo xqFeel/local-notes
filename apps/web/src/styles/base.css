@@ -22,8 +22,8 @@ body {
     'PingFang SC',
     'Microsoft YaHei',
     sans-serif;
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: var(--ui-font-size, 14px);
+  line-height: var(--ui-line-height, 1.6);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }

@@ -30,13 +30,23 @@ export {
 } from './utils/paths'
 export { readRecentDocs, rememberRecentDoc } from './utils/recent'
 export {
+  DOC_CONTENT_CACHE_DEFAULTS,
+  DOC_CONTENT_CACHE_LIMITS,
+  configureDocContentCache,
+  docContentCacheBytesLimit,
   docContentCacheKey,
+  getDocContentCacheConfig,
+  getDocContentCacheStats,
   invalidateCachedDocContent,
   loadCachedDocContent,
   peekCachedDocContent,
   setCachedDocContent,
 } from './utils/docContentCache'
-export type { CachedDocContent } from './utils/docContentCache'
+export type {
+  CachedDocContent,
+  DocContentCacheConfig,
+  DocContentCacheStats,
+} from './utils/docContentCache'
 export { markWorkspaceReady, readWorkspaceReady } from './utils/workspace'
 export { AutosaveController } from './utils/autosave'
 export type { AutosaveControllerOptions, AutosaveOutcome } from './utils/autosave'

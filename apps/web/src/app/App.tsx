@@ -7,11 +7,6 @@ const DocumentViewContainer = lazy(() =>
     default: module.DocumentViewContainer,
   })),
 )
-const SettingsContainer = lazy(() =>
-  import('@/modules/settings').then((module) => ({
-    default: module.SettingsContainer,
-  })),
-)
 const FlowPageContainer = lazy(() =>
   import('@/modules/activity').then((module) => ({
     default: module.FlowPageContainer,
@@ -65,14 +60,6 @@ export function App() {
           element={
             <Suspense fallback={null}>
               <GlobalGraphPageContainer />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/settings"
-          element={
-            <Suspense fallback={null}>
-              <SettingsContainer />
             </Suspense>
           }
         />

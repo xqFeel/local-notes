@@ -13,6 +13,7 @@ import {
   useLinkedGroupsStore,
 } from '@/modules/folder-import'
 import { CommandPaletteContainer } from '@/modules/search'
+import { useSettingsStore } from '@/modules/settings'
 import {
   BatchDeleteActionContainer,
   FileTreeContainer,
@@ -32,7 +33,8 @@ export function AppSidebarContainer({ onCollapse }: AppSidebarContainerProps) {
   const params = useParams()
   const currentPath = routePathFromParam(params['*'])
   const isDocument = location.pathname.startsWith('/doc')
-  const isSettings = location.pathname.startsWith('/settings')
+  const isSettings = useSettingsStore((state) => state.modalOpen)
+  const openSettings = useSettingsStore((state) => state.openModal)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const batchMode = useTreeSelectionStore((state) => state.active)
   const [importPath, setImportPath] = useState('')
@@ -72,7 +74,7 @@ export function AppSidebarContainer({ onCollapse }: AppSidebarContainerProps) {
       <SidebarView
         isSettings={isSettings}
         onGoHome={() => navigate('/doc')}
-        onGoSettings={() => navigate('/settings')}
+        onGoSettings={openSettings}
         onOpenFolder={() => void openFolderPicker()}
         onRevealWorkspace={() => void revealWorkspace()}
         onCreateFolder={() => window.dispatchEvent(new CustomEvent(APP_EVENT.createFolder))}

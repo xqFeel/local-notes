@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
 import { ConfirmHostContainer, NoticeHostContainer } from '@/modules/feedback'
 import { useEventsStore } from '@/modules/realtime'
-import { useSettingsStore } from '@/modules/settings'
+import { SettingsContainer, useSettingsStore } from '@/modules/settings'
 import { AppSidebarContainer } from './AppSidebarContainer'
 import { OnboardingTourContainer } from './OnboardingTourContainer'
 import { WorkspaceShellProvider } from '../context/WorkspaceShellContext'
@@ -51,6 +51,7 @@ export function WorkspaceLayout() {
           <NoticeHostContainer />
           <ConfirmHostContainer />
           <OnboardingTourContainer />
+          <SettingsContainer />
         </>
       }
       collapsed={sidebar.collapsed}
